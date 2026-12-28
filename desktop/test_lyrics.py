@@ -21,6 +21,8 @@ TRACK = dict(title='Rain / Glass', artist='Moss & Chalk', album='Dry Season',
              duration=151.7, online=True, localName='Moss & Chalk - Rain Glass')
 RECORD = dict(trackName=TRACK['title'], artistName=TRACK['artist'], duration=152,
               albumName=TRACK['album'], syncedLyrics='[00:01.000]Steam on the sill')
+REFERENCE = dict(RECORD, duration=161.7, plainLyrics='Window\nDesk',
+                 syncedLyrics='[offset:+100]\n[02:38][00:10]Window\n[00:12]\n[00:15.9]Desk')
 
 
 class LyricsTest(unittest.TestCase):
@@ -141,6 +143,142 @@ class LyricsTest(unittest.TestCase):
         result = lyrics.lookup(TRACK)
         self.assertEqual(result['source'], 'LRCLIB')
         self.assertTrue(result['synced'])
+
+    def test_recording_beats_availability_of_timestamps(self):
+        exact = dict(RECORD, syncedLyrics=None, plainLyrics='Album words')
+        for other in [dict(RECORD, albumName='Early Takes', duration=151.7),
+                      dict(RECORD, duration=151)]:
+            with self.subTest(other=other):
+                self.reply(exact, [other])
+                self.assertEqual(lyrics.lookup(TRACK)['lines'], [{'text': 'Album words', 'time': None}])
+
+    def test_player_precision_and_album_decide_between_editions(self):
+        # The rounded duration sent to the exact endpoint is not sufficient.
+        near = dict(RECORD, duration=151.75, syncedLyrics='[00:03]Near')
+        other = dict(RECORD, duration=151.7, albumName='Another edition')
+        self.reply(dict(RECORD, duration=151), [other, near])
+        self.assertEqual(lyrics.lookup(TRACK)['lines'], [{'time': 3000, 'text': 'Near'}])
+        self.assertEqual(self.http.call_count, 2)
+
+    def test_uncertain_recordings_remain_readable(self):
+        for record in [dict(RECORD, albumName='Live'), dict(RECORD, albumName=None),
+                       dict(RECORD, duration=153), dict(RECORD, syncedLyrics='[03:09]Too late')]:
+            with self.subTest(record=record):
+                self.reply(record, [record])
+                result = lyrics.lookup(TRACK)
+                self.assertFalse(result['synced'])
+                self.assertIsNone(result['lines'][0]['time'])
+                self.assertTrue(result['lines'][0]['text'])
+        self.reply([RECORD])
+        self.assertFalse(lyrics.lookup(dict(TRACK, duration=0))['synced'])
+
+    def test_conflicting_timelines_and_duplicates(self):
+        shifted = dict(RECORD, albumName='Another edition', syncedLyrics='[00:07]Steam on the sill')
+        for candidates in ([RECORD, shifted], [shifted, RECORD]):
+            self.reply(candidates)
+            result = lyrics.lookup(dict(TRACK, album=''))
+            self.assertEqual(result['lines'], [{'text': 'Steam on the sill', 'time': None}])
+        self.reply([RECORD, RECORD])
+        self.assertTrue(lyrics.lookup(dict(TRACK, album=''))['synced'])
+
+    def test_browser_without_album_can_keep_consistent_rapid_cues(self):
+        # Compilations often differ in punctuation, silence markers and
+        # hundredths of a second. Preserve one real, ordered set of cues.
+        a = dict(RECORD, syncedLyrics='[00:01]Lamp\n[00:01.33]Shade\n[00:01.72]Bulb\n[00:02.04]Table')
+        b = dict(a, albumName='Other release',
+                 syncedLyrics='[00:00.5]\n[00:01.05]Lamp!\n[00:01.35]Shade\n[00:01.85]Bulb\n[00:02.12]Table')
+        for album in ['', 'Radio playlist']:
+            request = dict(TRACK, album=album, relative=True)
+            self.reply(*([404] if album else []), [a, b])
+            result = lyrics.lookup(request)
+            self.assertTrue(result['synced'])
+            self.assertEqual(result['lines'], lyrics.parse(a['syncedLyrics'], 'test')['lines'])
+            self.reply(*([404] if album else []), [b, a])
+            self.assertEqual(lyrics.lookup(request), result)
+        self.reply([a, b])
+        self.assertFalse(lyrics.lookup(dict(TRACK, album=''))['synced'])
+
+    def test_cross_release_check_rejects_unrelated_or_outvoted_cues(self):
+        a = dict(RECORD, syncedLyrics='[00:01]Lamp\n[00:01.33]Shade\n[00:01.72]Bulb\n[00:02.04]Table')
+        b = dict(a, albumName='Other release')
+        late = dict(b, albumName='Edited', syncedLyrics='[offset:-800]\n' + b['syncedLyrics'])
+        request = dict(TRACK, album='Playlist', relative=True)
+        for records in ([a, a], [a, late], [a, dict(b, trackName=TRACK['title']+' (Live)')],
+                        [a, dict(b, duration=152.5)], [a, dict(b, artistName='Other band')],
+                        [a, dict(b, syncedLyrics=b['syncedLyrics'].replace('Table', 'Shelf'))]):
+            self.reply(404, records)
+            self.assertFalse(lyrics.lookup(request)['synced'])
+        self.reply(404, [late] * 3 + [a, b])
+        self.assertEqual(lyrics.lookup(request)['lines'][0]['time'], 1000)
+        self.reply(404, [a, b, dict(a, albumName='Playlist', syncedLyrics=None, plainLyrics='Other text')])
+        self.assertFalse(lyrics.lookup(request)['synced'])
+
+    def test_relative_cues_are_ordered_separate_and_opt_in(self):
+        self.reply(404, [REFERENCE])
+        result = lyrics.lookup(dict(TRACK, relative=True))
+        self.assertEqual(result, dict(
+            source='LRCLIB', status='ok', synced=False, extraMs=0, relative=[9900, 15800, 157900],
+            lines=[{'text': s, 'time': None} for s in ('Window', 'Desk', 'Window')]))
+        for call in self.http.call_args_list:
+            self.assertNotIn('relative', parse_qs(urlsplit(call.args[0].full_url).query))
+        for flag in (None, False, 1, 'yes'):
+            self.reply(404, [REFERENCE], {'lyrics': 'Readable'})
+            result = lyrics.lookup(dict(TRACK, relative=flag))
+            self.assertEqual(result['source'], 'lyrics.ovh')
+            self.assertNotIn('relative', result)
+
+    def test_relative_cue_bounds(self):
+        for duration, gap, allowed in [(151.7, 1.3, True), (151.7, 30, True),
+                                      (151.7, 30.001, False), (40, -8, True),
+                                      (40, -8.001, False), (0, 12, False)]:
+            with self.subTest(duration=duration, gap=gap):
+                row = dict(RECORD, duration=duration + gap, syncedLyrics='[00:01]Window\n[00:04]Desk')
+                if duration:
+                    self.reply(404, [row], {'lyrics': 'Readable'})
+                else:
+                    self.reply([row])
+                result = lyrics.lookup(dict(TRACK, relative=True, duration=duration))
+                self.assertFalse(result['synced'])
+                self.assertEqual('relative' in result, allowed)
+                if allowed:
+                    self.assertEqual(result['extraMs'], max(0, round(-gap * 1000)))
+
+    def test_relative_cues_never_displace_a_closer_record(self):
+        for closer in (RECORD, dict(RECORD, syncedLyrics=None, plainLyrics='This recording'),
+                       dict(RECORD, duration=155, syncedLyrics=None, plainLyrics='This recording')):
+            for rows in ([closer, REFERENCE], [REFERENCE, closer]):
+                self.reply(404, rows)
+                result = lyrics.lookup(dict(TRACK, relative=True))
+                self.assertNotIn('relative', result)
+                self.assertEqual(result['synced'], closer is RECORD)
+                if closer is not RECORD:
+                    self.assertEqual(result['lines'], [{'time': None, 'text': 'This recording'}])
+
+    def test_relative_rejects_other_editions_and_invalid_cues(self):
+        for changed in (dict(trackName='Rain / Glass (Live)'), dict(artistName='Other'),
+                        dict(albumName='Remixes'), dict(albumName=''), dict(duration=None),
+                        dict(syncedLyrics='[00:03]Desk\n[03:40]Late'),
+                        dict(syncedLyrics='[00:01]Only one')):
+            with self.subTest(changed=changed):
+                self.reply(404, [REFERENCE | changed], {'lyrics': 'Readable'})
+                result = lyrics.lookup(dict(TRACK, relative=True))
+                self.assertFalse(result['synced'])
+                self.assertNotIn('relative', result)
+
+    def test_relative_ambiguity_and_identical_duplicates(self):
+        conflict = dict(REFERENCE, syncedLyrics='[00:09]Window\n[00:11]Desk')
+        for rows in ([REFERENCE, conflict], [conflict, REFERENCE]):
+            self.reply(404, rows)
+            result = lyrics.lookup(dict(TRACK, relative=True))
+            self.assertFalse(result['synced'])
+            self.assertNotIn('relative', result)
+            self.assertTrue(all(line['time'] is None for line in result['lines']))
+        self.reply(REFERENCE, [REFERENCE])
+        self.assertEqual(lyrics.lookup(dict(TRACK, relative=True))['relative'], [9900, 15800, 157900])
+
+    def test_unverified_fallback_cannot_supply_timing(self):
+        self.reply(404, [], {'lyrics': '[00:07]Fallback'})
+        self.assertEqual(lyrics.lookup(TRACK)['lines'], [{'text': 'Fallback', 'time': None}])
 
     def test_instrumental(self):
         self.reply(dict(RECORD, instrumental=True, syncedLyrics=None))

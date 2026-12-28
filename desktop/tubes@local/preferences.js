@@ -107,8 +107,10 @@ export function fillWindow(window,settings) {
         GLib.file_test(runtime+'/native/playback.py',GLib.FileTest.IS_REGULAR) &&
         GLib.file_test(runtime+'/Pico-Scribe-Song/dist/song/song-v1.zst',GLib.FileTest.IS_REGULAR);
     const model=toggle(lyrics,'lyrics-model','Match lyrics to the vocals',present ?
-        'Use the English model instead of supplied timestamps.' :
+        'Use the English model with the audio sources below.' :
         'Select Pico Scribe Song in Matrix Setup to install the English model.',present);
+    const check=toggle(lyrics,'lyrics-check-timing','Start with matching timestamps',
+        'Match the intro and recheck later verses. Turn off to use audio alone.');
     const sources=group('Audio sources');
     sources.description='Live matching runs only while Lyrics is open. Browsers can mix sound from multiple tabs.';
     toggle(sources,'lyrics-local-worker','Matching local files','Use a trusted copy of the song to time every line.');
@@ -118,7 +120,7 @@ export function fillWindow(window,settings) {
     const refresh=()=>{
         lookup.sensitive=enabled.active;
         model.sensitive=present && enabled.active;
-        sources.visible=present && enabled.active && model.active;
+        check.visible=sources.visible=present && enabled.active && model.active;
     };
     enabled.connect('notify::active',refresh);
     model.connect('notify::active',refresh);

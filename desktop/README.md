@@ -51,6 +51,7 @@ Run the offline tests and schema checks from `desktop/` with Python 3.11 or late
 
 ```bash
 python3 -B -m unittest -q test_sensors test_lyrics
+gjs -m test_timing.js
 glib-compile-schemas --strict --dry-run tubes@local/schemas
 glib-compile-schemas --strict --dry-run shortcuts@matrix.local/schemas
 ```

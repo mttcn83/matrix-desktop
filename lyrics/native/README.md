@@ -28,6 +28,10 @@ Play locally at normal speed, select the player in Matrix, then open the lyrics 
 
 The helper waits up to six seconds for a single running stream that matches the selected player. It targets the stream's object serial and verifies the incoming links. It never requests a microphone or the desktop mix. Matching relies on app metadata in the local session. Clients can supply their own labels. Packages with missing or conflicting labels, remote playback, and streams marked with nonmusic roles may be unavailable. If the selected stream disappears, changes or becomes ambiguous, reopen the reader once playback is stable.
 
-The helper analyzes a rolling window of up to 3.84 seconds in memory. It returns a line number and, when observations agree, a new estimated start time in milliseconds. Previous timestamps are ignored. A match can take a few seconds or fail on repeated lyrics, silence or masked vocals. No audio file is saved or sent over the network.
+The helper keeps up to 2.88 seconds of audio in memory. It receives untimed words and returns a line number and, for a reliable match, an estimated start in milliseconds. Ordinarily the model uses 20 ms frames. If it loses its place during dense vocals and the model supports a finer stride, it uses 10 ms frames over 1.92 seconds of audio. This keeps one inference per block and leaves playback unchanged. A strong opening can yield a measurement on its first pass. Weaker openings require agreement across overlapping windows.
+
+With **Start with matching timestamps** on, the reader compares the measurements with the existing timing. When a timeline is already active, checks stop after two distinct starts agree or after 18 seconds. The first check can extend to 42 seconds for a long intro. The worker then rests for at least 22 seconds of forward playback after a match or 12 seconds after a miss. A backward seek can start a fresh check.
+
+While the reader has no usable timeline, live matching continues without these breaks. Pausing or leaving the reader stops the worker. A repeated phrase, silence or masked vocals can still delay or prevent a match. No audio file is saved or sent over the network.
 
 Run `python3 -IB lyrics/native/test_native.py -v` from the source tree to test the stream guard with simulated PipeWire events. This test opens no audio streams.

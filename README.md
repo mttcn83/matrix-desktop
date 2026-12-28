@@ -2,7 +2,7 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
-[Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v0.1.1 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -74,7 +74,7 @@ Use the nine dots beside the camera in **Quick Settings**, search **Matrix Setti
 
 <img src="docs/screenshots/settings.png" width="440" alt="Matrix Settings with icon previews, island auto-hide and separate lyric controls">
 
-Press **Super + Shift + Y** during playback. [Pico Scribe Song](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. Choose audio sources in Matrix Settings. Loose timing, masked vocals and mixed browser tabs can affect recognition. No browser extension is required.
+Press **Super + Shift + Y** during playback. [Pico Scribe Song](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. For automatic timing correction, select **Match lyrics to the vocals** and **Start with matching timestamps** in Matrix Settings, then allow your player under **Audio sources**. Loose timing, masked vocals and mixed browser tabs can affect recognition. No browser extension is required.
 
 ### Recovery and privacy
 

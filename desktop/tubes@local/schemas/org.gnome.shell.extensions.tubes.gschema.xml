@@ -22,6 +22,10 @@
       <default>true</default>
       <summary>Use the installed model to generate new line timings</summary>
     </key>
+    <key name="lyrics-check-timing" type="b">
+      <default>false</default>
+      <summary>Start with matching timestamps and check their offset against playback</summary>
+    </key>
     <key name="lyrics-online" type="b">
       <default>false</default>
       <summary>Look up missing lyrics online using track metadata</summary>

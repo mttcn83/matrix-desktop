@@ -9,14 +9,16 @@ export function recording(entry) {
     const title=entry.hasTitle ? entry.title.trim() : '';
     const artist=entry.artist.trim();
     const album=entry.album.trim();
-    const duration=Math.round(entry.length);
+    // Keep the player's precision when distinguishing different recordings.
+    const duration=Math.round(entry.length*1000)/1000;
     const identity=JSON.stringify([artist,title,album,duration]);
     const key=GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256,identity,-1);
     let localName=[artist,title].filter(Boolean).join(' - ').replace(/[\/\\\x00-\x1f]/gu,'_');
     if (!localName || new TextEncoder().encode(localName).length>240)
         localName=key;
     // The path stays outside request, which is the metadata lookup input.
-    return {key,app:playbackApp(entry),audio:entry.audio ?? null,request:{title,artist,album,duration,localName}};
+    return {key,app:playbackApp(entry),audio:entry.audio ?? null,
+        player:entry.name,trackId:entry.track,request:{title,artist,album,duration,localName}};
 }
 
 const now=()=>GLib.get_monotonic_time()/1000;
@@ -44,7 +46,7 @@ export class LyricSource {
             this.cancel();
             this.deliver(this.track,this.original);
         };
-        this.timingIds=['lyrics-model','lyrics-local-worker',...outputKeys].map(key=>
+        this.timingIds=['lyrics-model','lyrics-check-timing','lyrics-local-worker',...outputKeys].map(key=>
             this.settings.connect('changed::'+key,changeTiming));
     }
 
@@ -77,7 +79,7 @@ export class LyricSource {
 
     load(track,force=false) {
         if (!track || (!force && this.track?.key===track.key && this.track.audio===track.audio &&
-            this.track.app===track.app)) return;
+            this.track.player===track.player && this.track.trackId===track.trackId)) return;
         this.cancel();
         this.track=track;
         this.original=null;
@@ -132,8 +134,8 @@ export class LyricSource {
         });
     }
 
-    // In acoustic mode the supplied timeline is never displayed, even for
-    // one frame. Keep the unmodified result for turning the feature off.
+    // Keep the original timeline immutable. A correction belongs to this
+    // playback session, never to a cache shared by different players.
     deliver(track,data) {
         this.original=data;
         const local=this.settings.get_boolean('lyrics-local-worker');
@@ -145,11 +147,15 @@ export class LyricSource {
         const words=data.words ?? data.lines.map(line=>line.text);
         const lines=words.filter(text=>text && !/^\[.*\]$/.test(text));
         const display=lines.length ? lines : words;
-        // Probe the local worker first. A cache hit or complete local match
-        // never opens PipeWire or starts a second copy of the acoustic model.
-        const probe=local && !!lines.length && GLib.file_test(this.reader[2],GLib.FileTest.IS_REGULAR);
-        const plain={...data,synced:false,lines:display.map(text=>({text,time:null}))};
-        this.onChange({...plain,live:live && !probe});
+        const check=(data.synced || (live && !!data.relative)) &&
+            this.settings.get_boolean('lyrics-check-timing');
+        // With a usable streaming timeline, check the actual player. A
+        // similarly named file in Music could be a different recording.
+        const probe=local && (!check || !!track.audio) && !!lines.length &&
+            GLib.file_test(this.reader[2],GLib.FileTest.IS_REGULAR);
+        const initial=check ? data :
+            {...data,synced:false,relative:null,lines:display.map(text=>({text,time:null}))};
+        this.onChange({...initial,live:live && !probe});
         if (this.track!==track || !probe) return;
         const {duration,localName}=track.request;
         const music=GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC);
@@ -158,7 +164,7 @@ export class LyricSource {
             if (!Array.isArray(times) || times.length!==lines.length ||
                 times.some((t,i)=>!Number.isSafeInteger(t) || t<0 || t>=86400000 ||
                     (duration>0 && t>=(duration+1)*1000) || (i && t<=times[i-1]))) {
-                if (live) this.onChange({...plain,live:true});
+                if (live) this.onChange({...initial,live:true});
                 return;
             }
             this.onChange({...data,synced:true,aligned:true,
@@ -168,7 +174,9 @@ export class LyricSource {
 
     run(track) {
         const online=this.settings.get_boolean('lyrics-online') && !(this.limitedUntil>now());
-        this.invoke(['/usr/bin/python3','-I',this.path],{...track.request,online},16000,data=>{
+        const relative=this.settings.get_boolean('lyrics-model') &&
+            this.settings.get_boolean('lyrics-check-timing') && permitted(track.app,this.settings);
+        this.invoke(['/usr/bin/python3','-I',this.path],{...track.request,online,relative},16000,data=>{
             if (!Array.isArray(data?.lines)) data=empty('failed');
             if (data.retryAfter) this.limitedUntil=now()+1000*data.retryAfter;
             else if (data.status==='limited') this.limitedUntil=now()+60000;

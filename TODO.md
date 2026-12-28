@@ -1,15 +1,20 @@
 # Matrix Desktop checklist
 
-[Version 1.1.0](https://github.com/mttcn83/matrix-desktop/releases/tag/v1.1.0) is available for Fedora Workstation 45 with GNOME Shell 51.
+[Version 0.1.1](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.1) is available for Fedora Workstation 45 with GNOME Shell 51.
 
 ## Next up
 
 - [ ] Test English singing with authorized playback in Brave and the Spotify desktop app. Compare measured line starts with the vocals through a long intro, repeated chorus, pause and seek.
-- [ ] Measure how far live highlighting falls behind under CPU load. Compare it with supplied timestamps by switching off **Match lyrics to the vocals** while leaving **Show lyrics** on.
+- [ ] Measure live highlighting under CPU load on authorized singing. Compare audio-only timing with **Start with matching timestamps**.
 - [ ] Recheck peak and steady memory on longer sessions. Confirm the worker exits after pausing, closing Lyrics or revoking playback access.
 - [ ] Verify the native audio decoder's patch status for the pinned SoundFile wheel. Use trusted recordings for local matching.
 
-## Shipped in 1.1.0
+## Shipped in 0.1.1
+
+- [x] Test adaptive timing with synthetic fixtures for different intros, conflicting cues, later edits, seeking back and worker timeouts.
+- [x] Test dense cues, conflicting release metadata, noisy openings and recovery with synthetic speech at 240 and 300 words per minute.
+
+## Shipped in 0.1.0
 
 - [x] Open Matrix Settings from Quick Settings, the launcher, Extensions or the setup tour.
 - [x] Hide the panel over maximized windows by default. Allow a floating panel without resizing windows.

@@ -170,38 +170,151 @@ def fetch(url, timeout_seconds=3):
 
 
 def seconds(value):
-    return value if isinstance(value, (int, float)) and 0 < value < 86400 else 0
+    return value if type(value) in (int, float) and 0 < value < 86400 else 0
 
 
-def matching(records, title, artist, album, duration):
-    """Prefer the album requested and never transfer timing across editions."""
+def text_only(result):
+    """Keep the words for reading or acoustic matching without borrowed cues."""
+    if result and 'relative' in result:
+        return response('ok', result['source'], result['lines'])
+    if not result or not result['synced']:
+        return result
+    return response('ok', result['source'], [{'text': s, 'time': None} for s in result['words']])
+
+
+def relative_lines(result, length, duration):
+    """Keep reference spacing separate until playback confirms an alignment."""
+    # Use the sorted LRC lines directly. Plain text can group repeats or omit
+    # sections, which would misalign its indices with the reference timeline.
+    cues = [line for line in result['lines'] if line['text']]
+    if len(cues) < 2 or cues[-1]['time'] > (length + 1) * 1000:
+        return text_only(result)
+    lines = [{'text': line['text'], 'time': None} for line in cues]
+    return dict(response('ok', result['source'], lines),
+                extraMs=max(0, round((duration - length) * 1000)),
+                relative=[line['time'] for line in cues])
+
+
+def cue_distance(a, b):
+    """Compare the ordered words and starts, ignoring empty LRC markers."""
+    i = j = count = error = 0
+    while i < len(a) and j < len(b):
+        ta, word_a = a[i]
+        tb, word_b = b[j]
+        if abs(ta - tb) <= 220 and word_a == word_b:
+            error += abs(ta - tb)
+            i += 1
+            j += 1
+            count += 1
+        elif ta < tb:
+            i += 1
+        else:
+            j += 1
+    size = max(len(a), len(b))
+    if count * 10 < 9 * size:
+        return None
+    return (error + 220 * (size - count)) / size
+
+
+def shared_timing(candidates):
+    """Keep one real timeline when independent release labels agree closely."""
+    albums = {}
+    for album, result in candidates:
+        cues = [(line['time'], key(line['text'])) for line in result['lines'] if line['text']]
+        if len({text for _, text in cues if text}) < 4:
+            continue
+        # Repeated uploads for one album get at most one vote.
+        if album not in albums:
+            albums[album] = (cues, result)
+        elif albums[album]:
+            if cue_distance(cues, albums[album][0]) is None:
+                albums[album] = None
+            elif cues < albums[album][0]:
+                albums[album] = (cues, result)
+    if len(albums) < 2:
+        return None
+    # Prefer the actual recording closest to the others. The API can
+    # reorder results, so settle remaining ties by a stable album key.
+    best, rank = None, (0, 0)
+    for album in sorted(albums):
+        item = albums[album]
+        if item is None:
+            continue
+        distances = [cue_distance(item[0], row[0]) for row in albums.values() if row]
+        matches = [d for d in distances if d is not None]
+        score = (len(matches), -sum(matches))
+        if score > rank and len(matches) * 2 > len(albums):
+            best, rank = item[1], score
+    return best
+
+
+def matching(records, title, artist, album, duration, *, relative=False):
+    """Rank recordings before checking whether the best one supplies cues."""
     if isinstance(records, dict):
         records = [records]
     if not isinstance(records, list):
         return None
-    best, score = None, None
+    best, score, ambiguous = None, None, False
+    releases = []
+    target_album = key(album)
     for row in records[:50]:
         if not isinstance(row, dict) or key(row.get('artistName')) != key(artist):
             continue
         if key(row.get('trackName') or row.get('name')) != key(title):
             continue
         length = seconds(row.get('duration'))
-        delta = abs(length - duration) if duration else 0
-        if duration and (not length or delta > 2):
+        delta = round(abs(length - duration), 3) if duration else 0
+        same_album = bool(target_album and target_album == key(row.get('albumName')))
+        candidate = (relative is True and (not album or same_album)
+                     and 1 < delta <= min(30, duration * .2))
+        if duration and (not length or (delta > 2 and not candidate)):
             continue
+        # The catalogue can round durations to whole seconds. Keep the wider
+        # two-second window for text, but require a close match for timing.
+        trusted = duration and delta <= 1 and (not album or same_album)
         if row.get('instrumental') is True:
+            if not trusted:
+                continue
             result = response('instrumental', 'LRCLIB')
         else:
             plain = parse(row.get('plainLyrics'), 'LRCLIB')
-            result = parse(row.get('syncedLyrics'), 'LRCLIB') or plain
+            timed = parse(row.get('syncedLyrics'), 'LRCLIB')
+            result = timed or plain
             if result and plain and result is not plain:
                 # Plain text can expand repeats that share one LRC source line.
                 result['words'] = plain.get('words') or [line['text'] for line in plain['lines']]
+            if (relative is True and duration and delta <= 1 and timed and timed['synced']
+                    and timed['lines'][-1]['time'] <= (duration + 1) * 1000):
+                label = key(row.get('albumName'))
+                if label and label != 'null':
+                    releases.append((label, timed, delta))
+            if candidate and timed and timed['synced']:
+                result = relative_lines(timed, length, duration)
+            elif result and result['synced'] and (not trusted or
+                    result['lines'][-1]['time'] > (duration + 1) * 1000):
+                result = text_only(result)
         if result:
-            rank = (bool(album and key(album) == key(row.get('albumName'))), result['synced'], -delta)
+            rank = (same_album, -delta)
             if score is None or rank > score:
-                best, score = result, rank
-    return best
+                best, score, ambiguous = result, rank, False
+            elif rank == score:
+                # Two equally plausible timelines must not be resolved by
+                # whichever search result happened to arrive first.
+                if (best['status'] != result['status'] or
+                        (('relative' in best or 'relative' in result) and best != result) or
+                        (best['synced'] and result['synced'] and best['lines'] != result['lines'])):
+                    ambiguous = True
+                if not best['synced'] and (result['synced'] or best['status'] == 'instrumental'):
+                    best = result
+    # A browser may omit the album or identify a playlist instead. Retain
+    # timing only with corroboration at the closest duration. Never promote
+    # a different pressing over an explicit matching album or instrumental.
+    if (score and not score[0] and (ambiguous or not best['synced'])
+            and best['status'] == 'ok' and len(releases) >= 2):
+        shared = shared_timing((label, timed) for label, timed, delta in releases if delta == -score[1])
+        if shared:
+            return shared
+    return text_only(best) if ambiguous else best
 
 
 def lookup(request):
@@ -212,6 +325,7 @@ def lookup(request):
         return response('local-only')
     title, artist, album = metadata(request)
     duration = seconds(request.get('duration'))
+    relative = request.get('relative') is True
     if (any(LOCATION.search(value) for value in (artist, title, album))
             or not key(artist) or not key(title) or title in ('Media', 'Unknown Title')
             or artist.casefold() in ('unknown', 'unknown artist')):
@@ -219,19 +333,25 @@ def lookup(request):
 
     # https://lrclib.net/docs.txt — exact signature first when supplied.
     params = {'track_name': title, 'artist_name': artist}
+    exact_rows = []
     if album and 1 <= duration <= 3600:
         exact = dict(params, album_name=album, duration=round(duration))
         status, data = fetch('https://lrclib.net/api/get?' + urlencode(exact))
-        result = matching(data, title, artist, album, duration)
-        if result and (result['synced'] or result['status'] == 'instrumental'):
+        if isinstance(data, dict):
+            exact_rows.append(data)
+        result = matching(exact_rows, title, artist, album, duration, relative=relative)
+        if (result and (result['synced'] or result['status'] == 'instrumental')
+                and abs(seconds(data.get('duration')) - duration) <= .5):
             return result
     else:
         status = 'missing'
     if status in ('missing', 'ok'):
         status, data = fetch('https://lrclib.net/api/search?' + urlencode(params))
-        found = matching(data, title, artist, album, duration)
-        if found and (not result or found['synced']):
-            result = found
+        if status == 'ok':
+            # Compare both responses together so a different pressing with
+            # timestamps cannot displace a closer, plain-text match.
+            rows = data[:50] if isinstance(data, list) else [data]
+            result = matching(exact_rows + rows, title, artist, album, duration, relative=relative)
         if result:
             if status == 'limited':
                 result['retryAfter'] = data
@@ -246,7 +366,7 @@ def lookup(request):
     if fallback == 'limited':
         delay = max(delay, data)
     if isinstance(data, dict):
-        result = parse(data.get('lyrics'), 'lyrics.ovh')
+        result = text_only(parse(data.get('lyrics'), 'lyrics.ovh'))
     if not result:
         errors = [s for s in ('limited', 'offline', 'invalid') if s in (status, fallback)]
         result = response(errors[0] if errors else 'missing')

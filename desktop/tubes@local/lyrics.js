@@ -1,7 +1,7 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
-import {PlaybackSync} from './playbackSync.js';
+import {PlaybackSync,TimingCheck} from './playbackSync.js';
 import {led} from './display.js';
 import {LyricSource,recording} from './lyricSource.js';
 
@@ -144,23 +144,77 @@ export class Lyrics {
     }
 
     syncPlayback() {
+        this.drawer.cancel('checkStart');
+        if (this.check) {
+            const running=this.player.playing && this.player.selected?.rate===1;
+            if (this.check.started && (!running || this.live.moved(this.player))) {
+                this.drawer.cancel('checkEnd');
+                this.live.stop();
+                this.check.started=false;
+                this.check.observed.clear();
+            }
+            if (this.check.started) return;
+            this.useLive=false;
+            if (!running) return;
+            const position=this.player.position*1000;
+            // No cooldown while live matches are the only source of timing.
+            const delay=this.synced ? this.check.delay(position) : 0;
+            if (delay===null || (this.player.length && position+delay>=this.player.length*1000)) return;
+            if (delay>0) {
+                this.drawer.after('checkStart',delay,()=>this.syncPlayback());
+                return;
+            }
+            this.useLive=true;
+            this.check.started=true;
+            if (this.synced)
+                this.drawer.after('checkEnd',this.check.windowMs(position),()=>this.finishCheck(false));
+        }
         if (this.useLive) this.live.sync(this.player,this.lines,this.settings);
         else this.live.stop();
     }
 
+    finishCheck(success) {
+        this.drawer.cancel('checkEnd');
+        this.live.stop();
+        this.check.started=false;
+        this.check.finish(this.player.position*1000,success);
+        this.syncPlayback();
+    }
+
+    stopPlayback() {
+        this.drawer.cancel('checkStart');
+        this.drawer.cancel('checkEnd');
+        this.live.stop();
+        this.check=null;
+        this.held=null;
+        this.useLive=false;
+    }
+
     receive(data) {
         if (!this.drawer.opened || !this.root.visible) return;
+        this.stopPlayback();
+        this.shift=0;
+        this.useLive=!!data.live;
+        if (data.live && (data.synced || data.relative)) {
+            this.check=new TimingCheck(data.lines,data.relative,data.extraMs);
+            if (data.relative && this.check.introEnd===null) this.check=null;
+            // A local file probe returned no match. Start checking the
+            // timeline already on screen without replaying its entrance.
+            if (this.lines===data.lines && this.synced && data.synced) {
+                this.syncPlayback();
+                this.tick();
+                return;
+            }
+        }
         this.drawer.cancel('cue');
         const browsing=(data.aligned || data.live) && (this.browsing || (this.synced && !this.following));
         const cursor=browsing ? Math.min(this.cursor,data.lines.length-1) : null;
         this.browsing=!!browsing;
-        this.live.stop();
         this.liveIndex=null;
         this.liveTimes.clear();
         this.lines=data.lines;
-        this.useLive=!!data.live;
-        this.syncPlayback();
         this.synced=data.synced && this.lines.length>0;
+        this.syncPlayback();
         this.following=this.synced && !browsing;
         this.index=-1;
         this.cursor=cursor;
@@ -205,7 +259,21 @@ export class Lyrics {
     }
 
     onVocal(index,start) {
-        if (this.synced || !this.root.visible || !this.drawer.opened || !this.player.playing) return;
+        if (!this.root.visible || !this.drawer.opened || !this.player.playing) return;
+        if (this.check) {
+            const shift=this.check.observe(index,start);
+            if (shift!==undefined) {
+                const previous=this.synced ? this.index : -1;
+                this.shift=shift;
+                this.synced=true;
+                this.following=!this.browsing;
+                this.painted=null;
+                this.finishCheck(true);
+                this.updateResume();
+                this.tick(previous);
+            }
+        }
+        if (this.synced) return;
         // Identify a phrase even before its onset is known. Only offer seeking
         // to lines with a measured start during this session.
         if (start!==undefined && this.liveTimes.get(index)!==start) {
@@ -233,14 +301,22 @@ export class Lyrics {
         else this.display(this.liveIndex);
     }
 
-    tick() {
+    tick(previous=-1) {
         this.drawer.cancel('cue');
         if (!this.synced || !this.source.track || !this.drawer.opened) return;
         const ms=this.player.position*1000;
-        this.index=cueAt(this.lines,ms);
+        const timeline=this.check?.timeline ?? this.lines;
+        const active=cueAt(timeline,ms);
+        // A small correction can put an already visible line just ahead
+        // of the clock. Avoid flashing the previous line. A seek wins.
+        if (previous===active+1 && timeline[previous]?.time-ms<=300)
+            this.held={index:previous,revision:this.player.selected?.revision};
+        if (this.held && (active!==this.held.index-1 ||
+            this.held.revision!==this.player.selected?.revision)) this.held=null;
+        this.index=this.held?.index ?? active;
         this.display(this.following ? this.index : this.cursor);
         const rate=this.player.selected?.rate;
-        const next=this.lines[this.index+1];
+        const next=timeline[active+1];
         if (this.player.playing && rate>0 && next) {
             // One wake-up at the next cue, never a frame loop. Player signals
             // replace the deadline after pauses, rate changes and seeks.
@@ -260,9 +336,17 @@ export class Lyrics {
         this.display(next);
     }
 
+    seekTime(index) {
+        const timeline=this.check?.timeline ?? this.lines;
+        const ms=this.synced ? timeline[index]?.time : this.liveTimes.get(index);
+        if (!Number.isSafeInteger(ms) || ms<0 || (this.player.length && ms>=this.player.length*1000))
+            return null;
+        return ms/1000;
+    }
+
     seek(index) {
-        const ms=this.synced ? this.lines[index]?.time : this.liveTimes.get(index);
-        if (Number.isSafeInteger(ms) && this.player.canSeek && this.player.seekTo(ms/1000))
+        const seconds=this.seekTime(index);
+        if (seconds!==null && this.player.canSeek && this.player.seekTo(seconds))
             this.follow();
     }
 
@@ -281,6 +365,13 @@ export class Lyrics {
         const s=scale();
         const width=Math.max(130,this.drawer.surface.width/s-86);
         const anim=this.root.mapped && St.Settings.get().enable_animations;
+        // Light the active text and dot while the row is moving. Leave
+        // most of a rapid cue available for reading at rest.
+        const cues=this.check?.timeline ?? this.lines;
+        const gap=this.synced ? Math.min(
+            cues[cursor]?.time-cues[cursor-1]?.time || Infinity,
+            cues[cursor+1]?.time-cues[cursor]?.time || Infinity) : 480;
+        const travel=Math.clamp(Math.round(gap*.23/(this.player.selected?.rate || 1)),62,190);
         const pool=this.rows.slice();
         const heights=[];
         const ordered=Array.from({length:5},(_,i)=>this.rows.find(b=>b.line===cursor+i-2));
@@ -294,11 +385,11 @@ export class Lyrics {
             b.visible=!!line || before;
             if (!b.visible) { heights.push(0); return b; }
             const active=(this.synced || this.liveIndex!=null) && n===this.index;
-            b.mark.ease({opacity:active ? 255 : 0,duration:anim && existing ? 140 : 0,
+            b.mark.ease({opacity:active ? 255 : 0,duration:anim && existing ? 42 : 0,
                 mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
             b.copy.text=line?.text || '•  •  •';
             b.copy.set_style('width: '+width+'px;');
-            b.can_focus=b.reactive=canSeek && !!line && (this.synced || this.liveTimes.has(n));
+            b.can_focus=b.reactive=canSeek && !!line && this.seekTime(n)!==null;
             b.accessible_name=b.copy.text;
             // Measure with the same finite width that BinLayout will allocate.
             // Measuring unconstrained returns a single line even for wrapped text.
@@ -336,8 +427,10 @@ export class Lyrics {
                 b.translation_y=target+(movement ? Math.sign(movement)*30 : 8)*s;
                 b.opacity=0;
             }
-            b.ease({translation_y:target,opacity,
-                duration:anim ? (this.following?310:190) : 0,
+            b.ease({translation_y:target,
+                duration:anim ? (this.following ? travel : 190) : 0,
+                mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+            b.ease({opacity,duration:anim ? (active ? 42 : 100) : 0,
                 mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
         });
     }
@@ -362,14 +455,13 @@ export class Lyrics {
     }
 
     stop() {
-        this.live.stop();
-        this.useLive=false;
+        this.stopPlayback();
         this.source.stop();
         this.drawer.cancel('cue');
     }
 
     destroy() {
-        this.live.stop();
+        this.stopPlayback();
         this.source.destroy();
     }
 }
