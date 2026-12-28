@@ -3,8 +3,8 @@
 set -euo pipefail
 
 install_matrix() {
-    local version=v0.1.1
-    local sha256=0755d9925cb48f02acdde278a2bb56457d8307614170df94d614f05a0fcdd7eb
+    local version=v0.1.2
+    local sha256=1ad2f4cbd493a4301c931cdbbd7d9981268336b87c2f94a465023cb03741d079
     local bundle=Matrix-Setup-Fedora-x86_64.tar.gz
     local packages=(python3-gobject python3-cairo gtk4 libadwaita fish ptyxis desktop-file-utils pipewire-utils wireplumber)
     command -v uv >/dev/null || packages+=(uv)
@@ -51,12 +51,13 @@ except Exception as error:
 print(f"Matrix is installed. Recovery folder: {backup}")
 PY
 
-    echo 'Open Matrix Settings in the launcher to choose icons and allow live lyric matching.'
-    echo 'Save your work, then log out and back in to load Matrix.'
-    local answer
-    if [[ -t 1 ]] && read -r -p 'Open the GNOME logout dialog now? [y/N] ' answer </dev/tty &&
-       [[ ${answer,,} == y || ${answer,,} == yes ]]; then
-        /usr/bin/gnome-session-quit --logout || echo 'Use the GNOME system menu to log out.'
+    local tour="${XDG_DATA_HOME:-$HOME/.local/share}/matrix-tour/tour.py"
+    echo 'Opening Matrix Tour. Search for Matrix Tour in the launcher to replay it.'
+    echo 'Save your work, then log out and back in when you are ready.'
+    # The tour owns the optional logout prompt. Keep stdin separate from curl | bash.
+    if ! /usr/bin/python3 -IB "$tour" --welcome </dev/null; then
+        echo 'Matrix is installed, but the tour could not open. Launch Matrix Tour from your desktop.' >&2
+        return 1
     fi
 }
 
