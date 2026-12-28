@@ -4,6 +4,7 @@ import {Logos} from './logos.js';
 import {Glyph} from './glyph.js';
 import Meta from 'gi://Meta';
 import {Launcher} from './launcher.js';
+import {installOverviewChord} from './overviewChord.js';
 import {Feedback} from './feedback.js';
 import {Island} from './island.js';
 import {ClockPlacement, matrixClock} from './matrix.js';
@@ -151,6 +152,7 @@ export default class Tubes extends Extension {
             if (action !== Meta.KeyBindingAction.NONE) this.bindings.add(key);
             else console.warn('Matrix shortcut unavailable: '+key);
         };
+        this.removeOverviewChord=installOverviewChord(this.config,this.sticky,()=>this.openOverview());
         bind('tubes-overview',()=>this.openOverview());
         bind('tubes-launcher',()=>this.toggleLauncher());
         bind('tubes-monitor',()=>{
@@ -625,6 +627,8 @@ export default class Tubes extends Extension {
     }
 
     disable() {
+        this.removeOverviewChord?.();
+        this.removeOverviewChord=null;
         this.removeSettings?.();
         this.removeSettings=null;
         for (const [obj,id] of this.signals) obj.disconnect(id);

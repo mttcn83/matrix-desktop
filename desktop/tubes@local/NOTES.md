@@ -19,6 +19,10 @@ Click a row to expand its history and click again to fold it away. White dots sh
 
 Hovering starts no sensor reads. The collector starts when you open System and stops as soon as you leave that view. Samples stay in memory for that view. CPU shows the change in busy time across all threads. RAM uses available memory, and its temperature is the highest reading from the DIMMs. With Nouveau the island reads device-wide VRAM directly and shows the GPU fan speed where available. A dash means a sensor didn't report a value. NVIDIA's driver enables the NVML path for GPU use and temperature. VRAM temperature appears only if reported. The monitor skips a sleeping graphics card.
 
+## Shortcut choices
+
+Open **Matrix Tour** and advance to **Choose your shortcuts** to enable or disable each combination. Super + F uses GNOME’s fullscreen binding. The optional Super + Ctrl gesture opens Overview after both keys lift. It ignores extra keys and stays off with Sticky Keys. Existing modifier-only Overview bindings migrate when the extension starts. Other accelerators are preserved. Super + Ctrl + Q force quits the focused app and may discard unsaved work.
+
 ## Captures and Quick Settings
 
 With **Matrix Shortcuts** enabled, **Super + Shift + S** and **Super + Shift + X** capture the monitor under the pointer. The Quick Settings camera takes the same shot while leaving the menu open. A camera and check mark appear on the captured screen. GNOME controls storage and clipboard policy. The shortcut excludes lock and login screens. The extension leaves the Print key at your existing setting.

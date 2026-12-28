@@ -72,7 +72,12 @@ def check_tour(data):
         assert proc.wait(timeout=10) == 0
     assert not any(Path(os.environ['TMPDIR']).glob('tmp.*/Matrix'))
     subprocess.run(['gio', 'launch', data/'applications/io.github.mttcn83.MatrixTour.desktop'], check=True)
-    press('Skip to settings', {'Welcome to Matrix'})
+    press('Take the tour', {'Welcome to Matrix'})
+    press('Next', {'Inside the island', 'App icons'})
+    press('Next', {'Choose your shortcuts', 'Toggle fullscreen', 'Close window under pointer'})
+    press('Next', {'Lyrics and timing', 'Use Pico Scribe Song', 'Find missing lyrics online'})
+    press('Next', {'Explore Matrix Files'})
+    press('Next', {'Meet PicoFetch'})
     press('Finish', {'Matrix Settings', 'GNOME Settings'})
     print('QUICK SETUP PASS')
 

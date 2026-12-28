@@ -2,7 +2,7 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
-[v0.1.2 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v0.1.3 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -44,11 +44,18 @@ Select any screenshot to see it at full size. Files and PicoFetch show sample da
   <a href="docs/screenshots/tour-settings.png"><img width="49%" src="docs/screenshots/tour-settings.png" alt="Matrix Tour with separate buttons for Matrix Settings and GNOME Settings"></a>
 </p>
 
+<p align="center">
+  <a href="docs/screenshots/tour-shortcuts.png"><img width="49%" src="docs/screenshots/tour-shortcuts.png" alt="Matrix Tour with individual switches for window actions, screenshots, launcher and island"></a>
+  <a href="docs/screenshots/tour-lyrics.png"><img width="49%" src="docs/screenshots/tour-lyrics.png" alt="Lyric reader, model and timing options with separate playback permissions"></a>
+</p>
+
+**Pages 2–4 let you set up Matrix directly.** Choose the icon style and island behavior, toggle individual shortcuts, then choose lyric matching and audio sources. Changes in the installed tour save automatically. In guided setup they wait until you choose **Install Matrix** and apply only to selected components. On a fresh setup, disabling lyrics or Pico Scribe Song also deselects the model installation.
+
 Use the graphical installer to pick components or preview Matrix before installing.
 
 1. Download **Matrix-Setup-Fedora-x86_64.tar.gz** from the [latest release](../../releases/latest). This bundle includes the two compiled programs. The automatic GitHub source archives require a build.
 2. Extract the archive. Open the **Matrix** folder, right-click **Matrix-Setup** and choose **Run as a Program**. You can also run `./Matrix-Setup` from that folder.
-3. Take the five-page tour or go straight to **Choose components**. Use **Select all** for the full setup, including the folder handler and the Ptyxis profile. Then choose **Install Matrix**.
+3. Take the seven-page tour or go straight to **Choose components**. Use **Select all** for the full setup, including the folder handler and the Ptyxis profile. Then choose **Install Matrix**.
 4. If you selected **Matrix desktop**, choose **Matrix Settings** for icons, island behavior and lyrics or **GNOME Settings** for system preferences on the final screen.
 5. Save your work. Choose **Log out…** to open GNOME’s confirmation or **Later** to keep working. Sign back in for Shell to pick up the changes.
 
@@ -74,6 +81,10 @@ If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 
 | [Wallpaper](desktop/wallpaper/CREDITS.md) and GTK | The wallpaper option sets the dark artwork in both appearance modes. The GTK option styles supported apps. The desktop option selects GNOME dark mode. |
 | [Matrix Files](files/README.md) | Use tabs, search and bookmarks. Press **Ctrl + U** to find large files and **Ctrl + Shift + D** to compare drives. Changing the folder handler is optional. |
 | [Terminal](terminal/README.md) | Start Fish or run `picofetch --welcome`. The optional Ptyxis profile adjusts terminal preferences and selects Fish inside Ptyxis. Your account login shell stays unchanged. |
+
+### Pick your shortcuts
+
+Search for **Matrix Tour**, choose **Take the tour** and advance to **Choose your shortcuts**. Each switch controls just the listed combination. Keep **Super + W** for Overview or enable **Super + Ctrl** and release both keys together. This gesture stays off when Sticky Keys is on. Add **Super + F** for fullscreen. Choose **Super + Shift + S**, **Super + Shift + X** or **Super + Ctrl + Shift + S** for screenshots. Your other shortcuts, including Print, stay in place.
 
 ### Matrix Settings
 

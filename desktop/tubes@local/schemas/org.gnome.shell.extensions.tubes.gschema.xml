@@ -1,5 +1,9 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.tubes" path="/org/gnome/shell/extensions/tubes/">
+    <key name="overview-modifier-chord" type="b">
+      <default>false</default>
+      <summary>Open Overview on releasing Super and Ctrl together</summary>
+    </key>
     <key name="tubes-launcher" type="as"><default>['&lt;Super&gt;slash']</default></key>
     <key name="tubes-overview" type="as"><default>['&lt;Super&gt;w']</default></key>
     <key name="tubes-island" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;slash']</default></key>

@@ -15,15 +15,20 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from preview import preview, ROOT
+from controls import Preferences, SHORTCUTS
 
 APP_ID = 'io.github.mttcn83.MatrixTour'
 TOUR = [
     ('Welcome to Matrix',
      'Press Super to find apps, pinned shortcuts and open windows. Drag the dot clock to move it. Click its round display to change faces.',
-     'Super + W  ·  Workspaces       F3  ·  Overview from the launcher'),
+     'F3  ·  Overview from the launcher       ←  →  ·  Browse this tour'),
     ('Inside the island',
-     'Click the island to control playback, read notifications or start a focus timer. Open System for processor, memory and temperature readings. Pico Scribe Song can follow vocals locally while Lyrics is open.',
-     'Super + Shift + U  ·  System       Super + Shift + Y  ·  Lyrics'),
+     'Click the island to control playback, read notifications or start a focus timer. Open System to check processor load, memory and temperatures.',
+     ''),
+    ('Choose your shortcuts',
+     'Each screenshot key captures the display under your pointer. With Super + Ctrl enabled, release both keys to open Overview.', ''),
+    ('Lyrics and timing',
+     'Open Lyrics from the island’s player. Live matching runs only while the reader is open. Choose which apps it can listen to.', ''),
     ('Explore Matrix Files',
      'Compare drives in Disks, then choose Analyze to see what fills one up. In Disk Usage, switch to Largest files and use the arrow beside a result to reveal it in its folder.',
      'Ctrl + U  ·  Disk Usage       Ctrl + Shift + D  ·  Disks       Ctrl + F  ·  Search'),
@@ -41,6 +46,7 @@ CSS = b"""
     --accent-bg-color: #d82d20; --accent-fg-color: white; --accent-color: #ff746a; }
   .description { color: #c1c0bd; }
   .keys { color: #e1e0dc; }
+  .matrix-hotkey .subtitle { color: #d3d1ce; opacity: 1; }
   .illustration { background: #070707; box-shadow: 0 0 0 1px #303030; }
   .steps { color: #ff6559; }
 }
@@ -52,6 +58,7 @@ CSS = b"""
 .matrix .title-1 { font-size: 1.83em; font-weight: 650; }
 .footer { border-top: 1px solid rgb(127 127 127 / 20%); padding: 14px 24px; }
 .footer button { min-width: 92px; min-height: 34px; }
+.matrix-hotkey .subtitle { font-size: .9em; font-weight: 550; }
 .choose-row { min-height: 46px; padding-top: 3px; padding-bottom: 3px; }
 """
 
@@ -92,6 +99,7 @@ class TourWindow(Adw.ApplicationWindow):
     def __init__(self, application, *, welcome=False, guided=False):
         super().__init__(application=application, title='Matrix Setup' if guided else 'Matrix Tour',
                          default_width=748, default_height=690)
+        self.set_size_request(430, 360)
         self.add_css_class('matrix')
         self.guided = guided
         self.welcome = welcome
@@ -113,6 +121,8 @@ class TourWindow(Adw.ApplicationWindow):
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect('key-pressed', self.page_key)
         self.add_controller(keys)
+        self.prefs = Preferences(self.data, guided, self.problem, preview='--tour' in sys.argv[1:])
+        self.connect('destroy', lambda *_: self.prefs.disconnect())
         self.tour_pages = []
         self.add_tour()
         self.tour(0)
@@ -144,18 +154,39 @@ class TourWindow(Adw.ApplicationWindow):
             widget.set_paintable(texture)
 
     def add_tour(self):
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 660px'))
         for index, (title, info, keys) in enumerate(TOUR):
             content = page()
-            art = preview(None, index)
-            self.tour_pages.append(art.wallpaper)
-            content.append(art)
+            art_index = (0, 1, None, None, 2, 3, 4)[index]
+            if art_index is not None:
+                art = preview(None, art_index)
+                self.tour_pages.append(art.wallpaper)
+                content.append(art)
             heading = label(title, 'title-1')
             heading.set_margin_top(6)
             content.append(heading)
             content.append(label(info, 'description'))
             if keys:
                 content.append(label(keys, 'keys'))
-            if index == len(TOUR)-1:
+            if index == 1:
+                content.append(self.prefs.appearance())
+                mode = 'Changes apply when you install the selected components.' if self.guided else 'Changes save automatically.'
+                if self.prefs.preview_only:
+                    mode = 'Preview only. Run Matrix Setup to install these options.'
+                content.append(label(mode, 'keys'))
+            elif index == 2:
+                groups = self.prefs.shortcuts()
+                content.append(groups)
+                narrow.add_setter(groups, 'orientation', Gtk.Orientation.VERTICAL)
+
+                content.append(label('Force quit closes the focused app immediately. Unsaved work can be lost.', 'keys'))
+                if not self.prefs.settings[SHORTCUTS]:
+                    content.append(label('Install Matrix Shortcuts to use the close, force quit and screenshot keys.', 'description'))
+            elif index == 3:
+                options, sources = self.prefs.lyrics()
+                narrow.add_setter(sources, 'orientation', Gtk.Orientation.VERTICAL)
+                content.append(options)
+            elif index == len(TOUR)-1:
                 content.append(self.settings_rows(self.settings_app.is_file()))
                 if self.welcome:
                     content.append(label('Save your work and sign back in to load the desktop. '
@@ -163,15 +194,15 @@ class TourWindow(Adw.ApplicationWindow):
             elif index == 0 and self.welcome:
                 content.append(label('Installed for your account. Sign out after the tour to load the new desktop.', 'dim-label'))
             elif not self.guided:
-                if index == 1 and self.settings_app.is_file():
-                    self.add_link(content, 'Choose lyric sources', self.open_settings)
-                elif index == 2 and (self.data/'matrix-files/app.py').is_file():
+                if index == 4 and (self.data/'matrix-files/app.py').is_file():
                     self.add_link(content, 'Open Matrix Files',
                                   lambda: self.launch('Matrix Files', ['/usr/bin/python3', '-IB', str(self.data/'matrix-files/app.py')]))
-                elif index == 3 and (Path.home()/'.local/bin/picofetch').is_file() and shutil.which('ptyxis') and shutil.which('fish'):
+                elif index == 5 and (Path.home()/'.local/bin/picofetch').is_file() and shutil.which('ptyxis') and shutil.which('fish'):
                     self.add_link(content, 'Open Fish in Ptyxis',
                                   lambda: self.launch('Ptyxis', ['ptyxis', '--new-window', '--', 'fish']))
             self.pages.add_named(scroll(content), str(index))
+
+        self.add_breakpoint(narrow)
 
     def add_link(self, content, title, callback):
         link = action(title, callback, 'pill')
@@ -269,6 +300,7 @@ def main(welcome=False):
     app.add_action(quit_action)
     app.set_accels_for_action('app.quit', ['<Control>q'])
     app.connect('activate', activate)
+    app.connect('shutdown', lambda *_: Gio.Settings.sync())
     return app.run([sys.argv[0]])
 
 

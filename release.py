@@ -42,7 +42,8 @@ def export(tree, revision):
     if not os.access(tree / "Matrix-Setup", os.X_OK):
         raise SystemExit("Missing executable Matrix-Setup in HEAD")
     required = (
-        "setup/install.py", "setup/wizard.py", "setup/preview.py", "setup/tour.py", "terminal/koi.py",
+        "setup/install.py", "setup/wizard.py", "setup/preview.py", "setup/tour.py", "setup/controls.py",
+        "desktop/tubes@local/overviewChord.js", "terminal/koi.py",
         "setup/io.github.mttcn83.MatrixTour.desktop", "setup/io.github.mttcn83.MatrixSettings.desktop",
         "desktop/icons/io.github.mttcn83.MatrixTour.svg", "desktop/icons/io.github.mttcn83.MatrixSettings.svg",
         "desktop/tubes@local/sliders.svg", "desktop/tubes@local/settings.js",

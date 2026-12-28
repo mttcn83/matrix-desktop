@@ -1,5 +1,27 @@
 # Matrix Desktop release notes
 
+## [v0.1.3](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.3) · Choose your shortcuts
+
+Choose the keys you actually use, set up your island and decide how lyrics work without leaving **Matrix Tour**. Reopen it from the launcher to change your choices later.
+
+### What changed
+
+- **Inside the island** lets you choose Matrix, Mono or Original app icons and decide whether the island hides over maximized windows.
+- **Choose your shortcuts** gives you 12 independent switches. Pick Super + Q for close under the pointer, Super + F for fullscreen, or Super + Ctrl + Q for force quit. Force quit can discard unsaved work. Choose between three screenshot shortcuts or keep more than one. Each captures the display under the pointer. Other bindings such as Print stay in place.
+- **Super + Ctrl** can now open Overview when you release both keys. Pressing a third key cancels that gesture so longer shortcuts can still work. Super + W, launcher, island, monitor and lyrics keys have their own switches.
+- **Lyrics and timing** lets you enable the reader, online lookup, Pico Scribe Song and automatic timing correction. Pick Spotify desktop, Brave, other supported players or matching local files separately. Online lookup and live playback access start off on a fresh install.
+- **Guided setup** holds choices until you install the selected components. On a new setup, turning off lyrics or the model also deselects the timing component. The installed tour saves changes as you make them.
+
+### Install or update
+
+On Fedora Workstation 45 with GNOME Shell 51 (x86-64), run this in a desktop terminal as your regular user for the full suite.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/v0.1.3/install.sh | bash
+```
+
+Full setup selects Matrix Files as the default folder handler and Fish in Ptyxis. For a desktop-only update, extract **Matrix-Setup-Fedora-x86_64.tar.gz**, run **Matrix-Setup** and select **Matrix desktop** and **Desktop shortcuts**. Save your work and sign out and back in to load the updated Shell extension.
+
 ## [v0.1.2](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.2) · A tour you can come back to
 
 The one-command installer now opens **Matrix Tour** as soon as installation finishes. You can set up your desktop before signing out and replay the tour later by searching for **Matrix Tour**.

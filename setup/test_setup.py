@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tour
+from controls import SHELL, SHORTCUTS, WINDOWS, extension_settings
 from tour import Adw, GLib, Gtk
 import wizard
 from wizard import Setup
@@ -40,7 +41,32 @@ def suite():
     w=app.get_active_window()
     assert isinstance(w,Setup)
     yield from wait_for(lambda: w.tour_pages[0].get_paintable() is not None)
-    assert len(tour.TOUR)==5
+    assert len(tour.TOUR)==7
+    assert w.prefs.changes()==[]
+    live=extension_settings(tour.ROOT/'desktop/tubes@local', SHELL)
+    hotkeys=extension_settings(tour.ROOT/'desktop/shortcuts@matrix.local', SHORTCUTS)
+    native=tour.Gio.Settings.new(WINDOWS)
+    # The guided tour is a preview until Install is pressed.
+    icon=w.prefs.rows['icon-style']
+    icon.set_selected(1)
+    assert live.get_string('icon-style')=='matrix'
+    assert (SHELL,'icon-style',None,"'mono'") in w.prefs.changes()
+    icon.set_selected(0)
+    w.prefs.rows['Super + Q'].set_active(False)
+    w.prefs.rows['Super + F'].set_active(True)
+    w.prefs.rows['Super + Ctrl'].set_active(True)
+    w.prefs.rows['lyrics-check-timing'].set_active(True)
+    assert hotkeys.get_strv('matrix-close-under-pointer')==['<Super>q']
+    assert '<Super>f' not in native.get_strv('toggle-fullscreen')
+    assert not live.get_boolean('lyrics-check-timing')
+    w.prefs.rows['lyrics-enabled'].set_active(False)
+    assert not w.toggles['timing'].get_active()
+    w.prefs.rows['lyrics-enabled'].set_active(True)
+    assert w.toggles['timing'].get_active()
+    w.prefs.rows['lyrics-model'].set_active(False)
+    assert not w.toggles['timing'].get_active()
+    w.prefs.rows['lyrics-model'].set_active(True)
+    assert w.toggles['timing'].get_active()
     for n in range(len(tour.TOUR)):
         yield 350
         assert w.pages.get_visible_child_name()==str(n)
@@ -74,7 +100,7 @@ def suite():
                  'applications/io.github.mttcn83.MatrixTour.desktop',
                  'icons/hicolor/scalable/apps/io.github.mttcn83.MatrixSettings.svg',
                  'icons/hicolor/scalable/apps/io.github.mttcn83.MatrixTour.svg',
-                 'matrix-tour/tour.py','matrix-tour/preview.py','matrix-tour/koi.py',
+                 'matrix-tour/controls.py','matrix-tour/tour.py','matrix-tour/preview.py','matrix-tour/koi.py',
                  'gnome-shell/extensions/tubes@local/prefs.js',
                  'gnome-shell/extensions/tubes@local/settings.js',
                  'tubes-matrix/pico/Pico-Scribe-Song/dist/song/song-v1.zst',
@@ -93,6 +119,26 @@ def suite():
         assert launch.call_args_list[0].args[1][-1]==str(w.settings_app)
         assert launch.call_args_list[1].args[1]==['gnome-control-center']
     schemas=data/'gnome-shell/extensions/tubes@local/schemas'
+    def read(schema,key):
+        directory=data/'gnome-shell/extensions/shortcuts@matrix.local/schemas' if schema==SHORTCUTS else schemas
+        return subprocess.check_output(['gsettings','--schemadir',directory,'get',schema,key],text=True).strip()
+    assert read(SHORTCUTS,'matrix-close-under-pointer')=='@as []'
+    assert read(WINDOWS,'toggle-fullscreen')=="['<Super>f']"
+    assert read(SHELL,'overview-modifier-chord')=='true'
+    assert read(SHELL,'lyrics-check-timing')=='true'
+    dry=tour.Preferences(data, False, w.problem, preview=True)
+    dry.shortcuts()
+    dry.rows['Super + F'].set_active(False)
+    assert read(WINDOWS,'toggle-fullscreen')=="['<Super>f']"
+    dry.disconnect()
+    missing=tour.Preferences(data, False, w.problem)
+    missing.model_available=False
+    missing.shortcuts()
+    missing.lyrics()
+    assert not missing.rows['lyrics-model'].get_sensitive()
+    assert not missing.rows['lyrics-model'].get_active()
+    assert read(SHELL,'lyrics-model')=='true'
+    missing.disconnect()
     for key, expected in {'lyrics-local-worker':'true','lyrics-online':'false',
                           'lyrics-spotify-output':'false','lyrics-brave-output':'false',
                           'lyrics-other-outputs':'false','lyrics-model':'true','lyrics-enabled':'true',
@@ -107,6 +153,34 @@ def suite():
         viewer.present()
         yield from wait_for(lambda: viewer.tour_pages[0].get_paintable() is not None)
         if welcome:
+            rows=viewer.prefs.rows
+            assert not rows['Super + Q'].get_active() and rows['Super + F'].get_active()
+            assert rows['Super + Ctrl'].get_active()
+            capture_key='matrix-monitor-shot'
+            actual=viewer.prefs.settings[SHORTCUTS]
+            actual.set_strv(capture_key, ['Print','<Shift><Super>s','<Super><Shift>x'])
+            rows['Super + Shift + S'].set_active(False)
+            assert actual.get_strv(capture_key)==['Print','<Super><Shift>x']
+            assert rows['Super + Shift + X'].get_active()
+            rows['Super + Shift + S'].set_active(True)
+            assert actual.get_strv(capture_key)==['Print','<Super><Shift>x','<Super><Shift>s']
+            rows['lyrics-enabled'].set_active(False)
+            assert not rows['lyrics-model'].get_visible() and not rows['Super + Shift + Y'].get_visible()
+            rows['lyrics-enabled'].set_active(True)
+            rows['lyrics-model'].set_active(False)
+            assert not rows['lyrics-check-timing'].get_visible()
+            rows['lyrics-model'].set_active(True)
+            assert rows['lyrics-check-timing'].get_visible()
+            rows['Super + Q'].set_active(True)
+            rows['Super + F'].set_active(False)
+            rows['Super + Ctrl'].set_active(False)
+            rows['lyrics-check-timing'].set_active(False)
+            rows['icon-style'].set_selected(2)
+            rows['island-hide-maximized'].set_active(False)
+            tour.Gio.Settings.sync()
+            assert read(SHELL,'icon-style')=="'original'"
+            assert read(WINDOWS,'toggle-fullscreen')=='@as []'
+            assert read(SHORTCUTS,'matrix-close-under-pointer')=="['<Super>q']"
             for n in range(len(tour.TOUR)):
                 yield from wait_for(lambda: not viewer.pages.get_transition_running())
                 yield 50
@@ -118,6 +192,10 @@ def suite():
                 viewer.foot.get_last_child().get_prev_sibling().emit('clicked')
                 confirm.assert_not_called()
         else:
+            assert viewer.prefs.rows['icon-style'].get_selected()==2
+            assert not viewer.prefs.rows['island-hide-maximized'].get_active()
+            assert not viewer.prefs.rows['lyrics-online'].get_active()
+            assert not viewer.prefs.rows['lyrics-brave-output'].get_active()
             assert viewer.page_key(None,tour.Gdk.KEY_Right,0,0) and viewer.index==1
             assert viewer.page_key(None,tour.Gdk.KEY_Left,0,0) and viewer.index==0
             jump=viewer.foot.get_last_child().get_prev_sibling()

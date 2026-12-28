@@ -106,7 +106,7 @@ class Plan:
     def desktop_apps(self):
         # Replay uses its own small runtime and never needs the extracted installer.
         tour = self.data/'matrix-tour'
-        for source in (ROOT/'setup/tour.py', ROOT/'setup/preview.py', TERMINAL/'koi.py'):
+        for source in (ROOT/'setup/tour.py', ROOT/'setup/controls.py', ROOT/'setup/preview.py', TERMINAL/'koi.py'):
             self.file('shell', source, tour/source.name)
         for app, script in [('MatrixSettings', self.extensions/'tubes@local/settings.js'),
                             ('MatrixTour', tour/'tour.py')]:
@@ -282,7 +282,9 @@ class Transaction:
         (self.backup/'restore.json').write_text(json.dumps(data, indent=2))
 
     def gsettings(self, method, schema, key, *value):
-        flags = ['--schemadir', DESKTOP/'tubes@local/schemas'] if schema == 'org.gnome.shell.extensions.tubes' else []
+        folders = {'org.gnome.shell.extensions.tubes': 'tubes@local',
+                   'org.gnome.shell.extensions.matrix-shortcuts': 'shortcuts@matrix.local'}
+        flags = ['--schemadir', DESKTOP/folders[schema]/'schemas'] if schema in folders else []
         return run('gsettings', *flags, method, schema, key, *value)
 
     def get(self, schema, key):
@@ -364,6 +366,13 @@ def install_files(plan, tx, tmp):
         plan.launcher.symlink_to(plan.runtime/'app.py')
 
 
+def local_settings(root):
+    from gi.repository import Gio
+    schema = json.loads((root/'metadata.json').read_text())['settings-schema']
+    source = Gio.SettingsSchemaSource.new_from_directory(str(root/'schemas'), None, False)
+    return Gio.Settings.new_full(source.lookup(schema, False), None, None)
+
+
 def migrate_shortcuts(plan, tx, enabled):
     """Retain customized bindings only from the exact pre-release companion."""
     for uuid in enabled:
@@ -374,11 +383,6 @@ def migrate_shortcuts(plan, tx, enabled):
         if not script.is_file() or digest(script) != 'e160e9f2a81e6b270583357f8d1324b145509a732bb8a033e9a3cc7fde466e7a':
             continue
         from gi.repository import Gio
-
-        def local_settings(root):
-            schema = json.loads((root/'metadata.json').read_text())['settings-schema']
-            source = Gio.SettingsSchemaSource.new_from_directory(str(root/'schemas'), None, False)
-            return Gio.Settings.new_full(source.lookup(schema, False), None, None)
 
         old = local_settings(legacy)
         new = local_settings(plan.extensions/EXTENSIONS['shortcuts'])
@@ -422,12 +426,30 @@ def install_extensions(plan, tx, progress):
         tx.set('org.gnome.desktop.interface', 'color-scheme', "'prefer-dark'")
 
 
-def install(selected: set[str], progress) -> str | None:
+def apply_tour(tx, edits, has_worker):
+    if not edits:
+        return
+    from controls import SHELL, SHORTCUTS, WINDOWS, merge_shortcut
+    for schema, key, accel, value in edits:
+        component = {SHELL: 'shell', SHORTCUTS: 'shortcuts', WINDOWS: 'shortcuts'}[schema]
+        if component not in tx.plan.selected:
+            continue
+        if schema == SHELL and key.startswith('lyrics-') and key not in (
+                'lyrics-enabled', 'lyrics-online', 'lyrics-model') and not has_worker:
+            continue
+        if accel:
+            current = ast.literal_eval(tx.get(schema, key).removeprefix('@as '))
+            value = repr(merge_shortcut(current, accel, value))
+        tx.set(schema, key, value)
+
+
+def install(selected: set[str], progress, edits=()) -> str | None:
     plan = Plan(selected)
     errors = plan.prepare()
     if errors:
         raise ValueError('\n'.join(errors))
     tx = Transaction(plan)
+    existing_worker = (plan.pico/timing.MARKER).is_file()
     try:
         with tempfile.TemporaryDirectory(prefix='matrix-setup-') as temp:
             tmp = Path(temp)
@@ -437,8 +459,11 @@ def install(selected: set[str], progress) -> str | None:
                 progress('Installing Matrix Files')
                 install_files(plan, tx, tmp)
             install_extensions(plan, tx, progress)
-            if 'timing' in selected:
-                tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
+            if 'timing' in selected and not existing_worker:
+                shell = local_settings(plan.extensions/EXTENSIONS['shell'])
+                if shell.get_user_value('lyrics-local-worker') is None:
+                    tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
+            apply_tour(tx, edits, existing_worker or 'timing' in selected)
             names = {'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
                      'shell': 'desktop apps and fonts', 'wallpaper': 'wallpaper'}
             previous = None

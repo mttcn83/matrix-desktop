@@ -13,10 +13,10 @@ from preview import dot, RED
 
 OPTIONS = [
     ('shell','Matrix desktop','GNOME 51 panel, launcher, Matrix Settings, tour, fonts and dark mode',True),
-    ('timing','Pico Scribe Song','Generate fresh English lyric timings from local audio. Downloads Python dependencies. Choose live sources in Matrix Settings.',True),
+    ('timing','Pico Scribe Song','Match English lyrics to vocals on this computer. Downloads Python dependencies. Choose audio sources in the tour or Matrix Settings.',True),
     ('wallpaper','Series of Tubes','Dark wallpaper by Jakub Steiner for both appearance modes',True),
     ('gtk','GTK app theme','Matching colors for Settings and other GTK apps',True),
-    ('shortcuts','Desktop shortcuts','Super + Shift + S captures the display under the pointer. Super + Q closes a window. Super + Ctrl + Q forces it to quit.',True),
+    ('shortcuts','Desktop shortcuts','Apply your window and screenshot shortcuts. Launcher and island shortcuts are part of Matrix desktop.',True),
     ('files','Matrix Files','File manager with a Rust engine, disk usage and drive views',True),
     ('defaults','Open folders in Matrix Files','Change the folder handler and adjust the GNOME dock and Home shortcut',False),
     ('terminal','PicoFetch and Fish','Animated greeting, shell prompt and dot font',True),
@@ -43,6 +43,10 @@ class Setup(TourWindow):
         self.toggles = {}
         self.connect('close-request', lambda *_: self.busy)
         self.add_choices()
+        if self.prefs.has_bundle and not self.prefs.model_available:
+            for key in ('lyrics-enabled', 'lyrics-model'):
+                self.prefs.rows[key].connect('notify::active', self.model_changed)
+            self.model_changed()
         self.progress = Adw.StatusPage(title='Installing Matrix')
         self.pages.add_named(self.progress, 'progress')
         self.done = page()
@@ -82,6 +86,11 @@ class Setup(TourWindow):
         self.pages.add_named(scroll(content),'choices')
         self.apply = action('Install Matrix', self.start, 'suggested-action')
         self.changed()
+
+    def model_changed(self, *_):
+        if self.toggles['shell'].get_active():
+            self.toggles['timing'].set_active(all(self.prefs.rows[key].get_active()
+                                                 for key in ('lyrics-enabled', 'lyrics-model')))
 
     def select_all(self):
         for toggle in self.toggles.values():
@@ -126,6 +135,7 @@ class Setup(TourWindow):
 
     def run_install(self, selected, packages):
         self.busy = True
+        edits = self.prefs.changes()
         self.progress.set_description('Checking your installation…')
         self.pages.set_visible_child_name('progress')
         self.footer(Gtk.Spinner(spinning=True,hexpand=True,halign=Gtk.Align.CENTER))
@@ -139,7 +149,7 @@ class Setup(TourWindow):
                 if packages:
                     report('Waiting for Fedora to install the required packages…')
                     subprocess.run(['/usr/bin/pkexec','/usr/bin/dnf','-y','install',*packages],check=True)
-                backup = install.install(selected, report)
+                backup = install.install(selected, report, edits)
             except (Exception, SystemExit) as exc:
                 GLib.idle_add(self.failed, str(exc))
             else:

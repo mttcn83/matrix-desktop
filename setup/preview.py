@@ -156,7 +156,7 @@ def settings(c, t):
 
 def preview(texture, index):
     last = index == 4
-    height = 202 if last else 296
+    height = 202 if last else 216 if index == 1 else 296
     canvas = Gtk.DrawingArea(content_height=height)
     display = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN, css_classes=['illustration'])
     picture = Gtk.Picture(paintable=texture, content_fit=Gtk.ContentFit.COVER, can_shrink=True)
