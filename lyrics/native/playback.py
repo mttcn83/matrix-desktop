@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Follow one explicitly enabled application playback stream on local PipeWire."""
+import contextlib
+import ctypes
+import json
+import math
+import os
+from pathlib import Path
+import selectors
+import signal
+import subprocess
+import sys
+import time
+
+BLOCK = 2 * 7680  # 480 ms at 16 kHz, mono signed 16-bit
+NODE = "PipeWire:Interface:Node"
+LINK = "PipeWire:Interface:Link"
+
+
+def die_with(parent):
+    # Linux PR_SET_PDEATHSIG. Check again in case the parent died during spawn.
+    if parent <= 1 or ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() != parent:
+        os._exit(1)
+
+
+@contextlib.contextmanager
+def pipe(args):
+    parent = os.getpid()
+    # Use the local session only. A remote or inherited target must never win.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PIPEWIRE_")}
+    env["PIPEWIRE_REMOTE"] = "pipewire-0"
+    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env,
+                            preexec_fn=lambda: die_with(parent))
+    try:
+        yield proc.stdout
+    finally:
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+
+
+# Exact PipeWire application names, executables and optional desktop IDs.
+# Require independent clues to identify the app. Never match a track title.
+PLAYERS = {
+    "spotify": ({"spotify"}, {"spotify"}, {"com.spotify.client"}),
+    "brave": ({"brave", "brave browser", "brave web browser"},
+              {"brave", "brave-browser", "brave-browser-stable"}, {"com.brave.browser"}),
+    "firefox": ({"firefox", "mozilla firefox"}, {"firefox", "firefox-bin"}, {"org.mozilla.firefox"}),
+    "chromium": ({"chromium", "chromium browser"}, {"chromium", "chromium-browser"},
+                 {"org.chromium.chromium"}),
+    "chrome": ({"google chrome", "chrome"}, {"google-chrome", "google-chrome-stable"},
+               {"com.google.chrome"}),
+    "edge": ({"microsoft edge", "microsoft edge browser", "edge"},
+             {"msedge", "microsoft-edge", "microsoft-edge-stable"}, {"com.microsoft.edge"}),
+    "vivaldi": ({"vivaldi", "vivaldi browser"}, {"vivaldi", "vivaldi-bin", "vivaldi-stable"},
+                {"com.vivaldi.vivaldi"}),
+    "vlc": ({"vlc", "vlc media player"}, {"vlc"}, {"org.videolan.vlc"}),
+    "rhythmbox": ({"rhythmbox", "rhythmbox music player"}, {"rhythmbox"}, {"org.gnome.rhythmbox3"}),
+    "elisa": ({"elisa"}, {"elisa"}, {"org.kde.elisa"}),
+    "strawberry": ({"strawberry", "strawberry music player"}, {"strawberry"},
+                   {"org.strawberrymusicplayer.strawberry"}),
+    "clementine": ({"clementine", "clementine music player"}, {"clementine"},
+                   {"org.clementine_player.clementine"}),
+    "lollypop": ({"lollypop"}, {"lollypop"}, {"org.gnome.lollypop"}),
+    "audacious": ({"audacious"}, {"audacious"}, {"org.atheme.audacious"}),
+    "mpv": ({"mpv", "mpv media player"}, {"mpv"}, {"io.mpv.mpv"}),
+}
+CHROMIUM_FAMILY = {"brave", "chrome", "chromium", "edge", "vivaldi"}
+
+
+def identity(player, props):
+    """Return True for a match, False for unrelated streams, reject ambiguity."""
+    if props.get("media.class") != "Stream/Output/Audio":
+        return False
+    names, binaries, ids = PLAYERS[player]
+    name, binary, app_id = (str(props.get(k, "")).lower() for k in
+                            ("application.name", "application.process.binary", "application.id"))
+    # Chromium derivatives may share the executable 'chrome'. A bare
+    # 'Chrome' label plus that binary cannot establish which one owns it.
+    shared = binary == "chrome" and player in CHROMIUM_FAMILY
+    if name not in names and binary not in binaries and app_id not in ids:
+        if shared and not any(name in PLAYERS[p][0] and name != "chrome" for p in CHROMIUM_FAMILY):
+            raise ValueError("Unidentified Chromium output")
+        return False
+    identified = binary in binaries or (shared and name != "chrome")
+    if app_id in ids and (not binary or shared or (player == "lollypop" and binary == "python3")):
+        identified = True
+    if name not in names or not identified or (app_id and app_id not in ids):
+        raise ValueError("Inconsistent player identity")
+    if (str(props.get("media.role", "")).lower() not in ("", "music")
+            or props.get("media.category", "Playback") != "Playback"
+            or props.get("media.type", "Audio") != "Audio"):
+        raise ValueError("Unexpected playback role")
+    return True
+
+
+class Graph:
+    """Track node and link changes. Stop on retarget, disconnect or ambiguity."""
+    def __init__(self, player):
+        if player not in PLAYERS:
+            raise ValueError("Unsupported player")
+        self.player = player
+        self.items = {}
+        self.buffer = bytearray()
+        self.source = self.serial = self.recorder = None
+        self.active = False
+        self.label = f"Matrix-Lyrics-{os.getpid()}"
+
+    def update(self, data):
+        self.buffer.extend(data)
+        if len(self.buffer) > 16 * 1024 * 1024:
+            raise ValueError("Oversized PipeWire graph")
+        # pw-dump's default indented JSON puts only the root closing bracket
+        # at column zero. Every array is one update, including removals.
+        while (end := self.buffer.find(b"\n]\n")) >= 0:
+            changes = json.loads(self.buffer[:end+3])
+            del self.buffer[:end+3]
+            for item in changes:
+                ident = item["id"]
+                if not item.get("info"):
+                    if ident in (self.source, self.recorder):
+                        raise ValueError("Stream removed")
+                    self.items.pop(ident, None)
+                elif item["type"] == NODE:
+                    info = item["info"]
+                    props = info.get("props", {})
+                    if identity(self.player, props) or props.get("node.name") == self.label:
+                        self.items[ident] = info
+                    elif ident in (self.source, self.recorder):
+                        raise ValueError("Stream identity changed")
+                    else:
+                        self.items.pop(ident, None)
+                elif item["type"] == LINK:
+                    self.items[ident] = item["info"]
+            self.verify()
+
+    def verify(self):
+        streams = [(i, node) for i, node in self.items.items()
+                   if node.get("props", {}).get("media.class") == "Stream/Output/Audio"]
+        # MPRIS can report playback before PipeWire has created and linked the
+        # output. Wait for graph events only until the initial startup deadline.
+        if not streams and self.source is None:
+            return
+        if len(streams) != 1:
+            raise ValueError("Expected a single playback stream")
+        source, info = streams[0]
+        serial = info["props"]["object.serial"]
+        if type(serial) is not int or not 0 < serial < 0xffffffff:
+            raise ValueError("Invalid target serial")
+        playing = any(link.get("output-node-id") == source and link.get("state") == "active"
+                      and link.get("input-node-id") != self.recorder for link in self.items.values())
+        if info["state"] != "running" or not playing:
+            if self.source is None:
+                return
+            raise ValueError("Playback stopped")
+        if self.source is None:
+            self.source, self.serial = source, serial
+        if (source, serial) != (self.source, self.serial):
+            raise ValueError("Playback stream changed")
+        for i, node in self.items.items():
+            props = node.get("props", {})
+            if props.get("node.name") == self.label:
+                if (self.recorder not in (None, i) or props.get("target.object") != serial
+                        or props.get("media.class") != "Stream/Input/Audio"):
+                    raise ValueError("Unexpected input")
+                self.recorder = i
+        if self.recorder is None:
+            return
+        links = [o for o in self.items.values() if o.get("input-node-id") == self.recorder]
+        if any(o["output-node-id"] != self.source for o in links):
+            raise ValueError("Unexpected source")
+        active = bool(links) and all(o["state"] == "active" for o in links)
+        if self.active and not active:
+            raise ValueError("Link disconnected")
+        self.active = active
+
+    def command(self):
+        if self.serial is None:
+            raise ValueError("No verified target")
+        props = {"node.name": self.label, "node.dont-fallback": True,
+                 "node.dont-reconnect": True, "node.dont-move": True}
+        return ["/usr/bin/pw-record", "--target", str(self.serial), "--raw",
+                "--channels=1", "--rate=16000", "--format=s16", "--latency=40ms",
+                "-P", json.dumps(props), "-"]
+
+
+def follow(spec):
+    folder = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    server = folder / "pipewire-0"
+    if (not folder.is_absolute() or folder.is_symlink() or folder.stat().st_uid != os.getuid()
+            or folder.stat().st_mode & 0o077 or not server.is_socket()
+            or server.is_symlink() or server.stat().st_uid != os.getuid()):
+        raise ValueError("Expected a local PipeWire session")
+    lines = spec["lines"]
+    origin = spec["position"] - spec["anchor"]
+    if not math.isfinite(origin) or not 0 < len(lines) <= 1200 or any(
+            not isinstance(s, str) or len(s) > 512 for s, _ in lines):
+        raise ValueError("Invalid lyric lines")
+    graph = Graph(spec["player"])
+    pending = bytearray()
+    deadline = time.monotonic() + 6
+    audio = follower = None
+    with contextlib.ExitStack() as stack:
+        selector = stack.enter_context(selectors.DefaultSelector())
+        monitor = stack.enter_context(pipe(["/usr/bin/pw-dump", "-N", "-m"]))
+        selector.register(monitor, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            ready = selector.select(remaining)
+            if not ready:
+                return
+            # Always handle graph changes before accepting more audio.
+            for key, _ in sorted(ready, key=lambda e: e[0].fileobj is not monitor):
+                block = os.read(key.fd, 65536)
+                if not block:
+                    return
+                if key.fileobj is monitor:
+                    graph.update(block)
+                    if audio is None and graph.serial and not graph.buffer:
+                        audio = stack.enter_context(pipe(graph.command()))
+                        selector.register(audio, selectors.EVENT_READ)
+                    continue
+                if not graph.active or graph.buffer:
+                    continue
+                if follower is None:
+                    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
+                    import live
+                    import numpy as np
+                    follower = live.Follower(live.network(), lines)
+                    continue
+                pending.extend(block)
+                deadline = time.monotonic() + 5
+                if len(pending) < BLOCK:
+                    continue
+                # Preserve the unconsumed tail if a PipeWire quantum straddles
+                # two blocks. Drop whole stale blocks rather than lag behind.
+                end = len(pending) // BLOCK * BLOCK
+                samples = np.frombuffer(pending[end-BLOCK:end], "<i2").astype("float32") / 32768
+                del pending[:end]
+                match = follower.push(samples, 16000, origin + time.monotonic() - len(pending) / 32000)
+                if match:
+                    print(json.dumps(match), flush=True)
+
+
+if __name__ == "__main__":
+    die_with(os.getppid())
+    try:
+        request = sys.stdin.buffer.readline(384 * 1024 + 1)
+        if request.endswith(b"\n") and len(request) <= 384 * 1024:
+            follow(json.loads(request))
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError, ImportError, subprocess.SubprocessError):
+        # Never echo lyric lines, device names or playback metadata.
+        sys.exit(1)

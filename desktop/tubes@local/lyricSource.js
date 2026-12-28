@@ -1,5 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import {outputKeys,permitted,playbackApp} from './playbackSync.js';
 
 // Only these four fields can leave the machine. In particular, never send an
 // MPRIS URL, browser origin, window title or path to the lookup process.
@@ -15,7 +16,7 @@ export function recording(entry) {
     if (!localName || new TextEncoder().encode(localName).length>240)
         localName=key;
     // The path stays outside request, which is the metadata lookup input.
-    return {key,audio:entry.audio ?? null,request:{title,artist,album,duration,localName}};
+    return {key,app:playbackApp(entry),audio:entry.audio ?? null,request:{title,artist,album,duration,localName}};
 }
 
 const now=()=>GLib.get_monotonic_time()/1000;
@@ -38,11 +39,13 @@ export class LyricSource {
         });
         // Revoking access kills a running job and restores the original cues.
         // Reuse the lookup result so this switch never triggers a web request.
-        this.workerId=this.settings.connect('changed::lyrics-local-worker',()=>{
+        const changeTiming=()=>{
             if (!this.track || !this.original) return;
             this.cancel();
             this.deliver(this.track,this.original);
-        });
+        };
+        this.timingIds=['lyrics-model','lyrics-local-worker',...outputKeys].map(key=>
+            this.settings.connect('changed::'+key,changeTiming));
     }
 
     watch() {
@@ -73,7 +76,8 @@ export class LyricSource {
     }
 
     load(track,force=false) {
-        if (!track || (!force && this.track?.key===track.key && this.track.audio===track.audio)) return;
+        if (!track || (!force && this.track?.key===track.key && this.track.audio===track.audio &&
+            this.track.app===track.app)) return;
         this.cancel();
         this.track=track;
         this.original=null;
@@ -128,20 +132,35 @@ export class LyricSource {
         });
     }
 
-    // Display the existing lines immediately. The optional worker receives
-    // plain text locally and returns times alone. Never replace a local LRC.
+    // In acoustic mode the supplied timeline is never displayed, even for
+    // one frame. Keep the unmodified result for turning the feature off.
     deliver(track,data) {
         this.original=data;
-        this.onChange(data);
-        if (this.track!==track || !data.lines.length || (data.synced && data.source==='Local') ||
-            !this.settings.get_boolean('lyrics-local-worker')) return;
-        const lines=data.lines.map(line=>line.text).filter(text=>text && !/^\[.*\]$/.test(text));
-        if (!lines.length || !GLib.file_test(this.reader[2],GLib.FileTest.IS_REGULAR)) return;
+        const local=this.settings.get_boolean('lyrics-local-worker');
+        const live=permitted(track.app,this.settings);
+        if (!this.settings.get_boolean('lyrics-model') || (!local && !live) || !data.lines.length) {
+            this.onChange(data);
+            return;
+        }
+        const words=data.words ?? data.lines.map(line=>line.text);
+        const lines=words.filter(text=>text && !/^\[.*\]$/.test(text));
+        const display=lines.length ? lines : words;
+        // Probe the local worker first. A cache hit or complete local match
+        // never opens PipeWire or starts a second copy of the acoustic model.
+        const probe=local && !!lines.length && GLib.file_test(this.reader[2],GLib.FileTest.IS_REGULAR);
+        const plain={...data,synced:false,lines:display.map(text=>({text,time:null}))};
+        this.onChange({...plain,live:live && !probe});
+        if (this.track!==track || !probe) return;
         const {duration,localName}=track.request;
         const music=GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC);
         this.invoke(this.reader,{lines,duration,localName,music,audio:track.audio},120000,times=>{
-            if (this.track!==track || !Array.isArray(times) || times.length!==lines.length ||
-                times.some((t,i)=>!Number.isSafeInteger(t) || t<0 || (i && t<=times[i-1]))) return;
+            if (this.track!==track) return;
+            if (!Array.isArray(times) || times.length!==lines.length ||
+                times.some((t,i)=>!Number.isSafeInteger(t) || t<0 || t>=86400000 ||
+                    (duration>0 && t>=(duration+1)*1000) || (i && t<=times[i-1]))) {
+                if (live) this.onChange({...plain,live:true});
+                return;
+            }
             this.onChange({...data,synced:true,aligned:true,
                 lines:lines.map((text,i)=>({text,time:times[i]}))});
         });
@@ -180,11 +199,16 @@ export class LyricSource {
         this.track=null;
     }
 
-    destroy() {
+    suspend() {
         this.stop();
         this.monitor?.cancel();
-        this.settings.disconnect(this.networkId);
-        this.settings.disconnect(this.workerId);
+        this.monitor=null;
         this.cache.clear();
+    }
+
+    destroy() {
+        this.suspend();
+        this.settings.disconnect(this.networkId);
+        for (const id of this.timingIds) this.settings.disconnect(id);
     }
 }

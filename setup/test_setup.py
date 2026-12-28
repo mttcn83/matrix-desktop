@@ -66,8 +66,22 @@ def suite():
     for path in ('matrix-files/matrix-engine','fonts/Matrix/MatrixDots.ttf',
                  'gnome-shell/extensions/tubes@local/schemas/gschemas.compiled',
                  'gnome-shell/extensions/shortcuts@matrix.local/schemas/gschemas.compiled',
-                 'backgrounds/Matrix/tubes-d.jxl'):
+                 'backgrounds/Matrix/tubes-d.jxl',
+                 'applications/io.github.mttcn83.MatrixSettings.desktop',
+                 'gnome-shell/extensions/tubes@local/prefs.js',
+                 'gnome-shell/extensions/tubes@local/settings.js',
+                 'tubes-matrix/pico/Pico-Scribe-Song/dist/song/song-v1.zst',
+                 'tubes-matrix/pico/.venv/bin/python', 'tubes-matrix/pico/reader.py',
+                 'tubes-matrix/pico/live/live.py', 'tubes-matrix/pico/native/playback.py'):
         assert (data/path).is_file(),path
+    assert w.settings_step.get_visible()
+    schemas=data/'gnome-shell/extensions/tubes@local/schemas'
+    for key, expected in {'lyrics-local-worker':'true','lyrics-online':'false',
+                          'lyrics-spotify-output':'false','lyrics-brave-output':'false',
+                          'lyrics-other-outputs':'false','lyrics-model':'true','lyrics-enabled':'true',
+                          'island-hide-maximized':'true','icon-style':"'matrix'"}.items():
+        assert subprocess.check_output(['gsettings','--schemadir',schemas,'get',
+            'org.gnome.shell.extensions.tubes',key],text=True).strip()==expected,key
     assert (Path.home()/'.local/bin/picofetch').is_file()
     for key in ('picture-uri','picture-uri-dark'):
         assert 'tubes-d.jxl' in subprocess.check_output(['gsettings','get','org.gnome.desktop.background',key],text=True)

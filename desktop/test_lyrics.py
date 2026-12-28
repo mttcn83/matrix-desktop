@@ -65,6 +65,18 @@ class LyricsTest(unittest.TestCase):
         self.assertEqual(got['lines'], [{'time': 3100, 'text': 'Blue / Gold'},
                                         {'time': 4100, 'text': 'Mist'}])
 
+    def test_alignment_uses_written_order_without_any_times(self):
+        result = lyrics.parse('[offset:-150]\n[00:46.4]<00:46.6>One\n[00:14]\n'
+                              '[00:03]Two\n[00:03]Three\n[00:12][00:15]Four', 'Local')
+        self.assertEqual(result['words'], ['One', 'Two', 'Three', 'Four'])
+        self.assertEqual(result['lines'][0], {'time': 3150, 'text': 'Two / Three'})
+
+    def test_plain_source_expands_repeats_for_model_only(self):
+        self.reply(dict(RECORD, plainLyrics='A\nB\nA'))
+        result = lyrics.lookup(TRACK)
+        self.assertEqual(result['words'], ['A', 'B', 'A'])
+        self.assertEqual(result['lines'], [{'time': 1000, 'text': 'Steam on the sill'}])
+
     def test_local_priority_and_text_fallback(self):
         self.file.with_suffix('.txt').write_text('Rain\n\n on  glass\x00\u202e')
         result = lyrics.lookup(TRACK)

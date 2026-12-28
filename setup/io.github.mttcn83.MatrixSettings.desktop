@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Matrix Settings
+Comment=Change the island, lyrics and launcher icons
+Icon=preferences-desktop-appearance
+Exec=/usr/bin/gnome-extensions prefs tubes@local
+OnlyShowIn=GNOME;
+Categories=Settings;DesktopSettings;
+Keywords=Matrix;Island;Lyrics;Dock;Launcher;Icons;
+StartupNotify=false

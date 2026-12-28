@@ -42,6 +42,7 @@ def parse(value, source):
     if not isinstance(value, str) or len(value) > MAX_TEXT:
         return None
     cues, plain, offset = [], [], 0
+    words = []
     for raw in value.lstrip('\ufeff').splitlines():
         line = raw.strip()
         shift = OFFSET.fullmatch(line)
@@ -56,6 +57,9 @@ def parse(value, source):
             times.append((60 * int(stamp[1]) + int(stamp[2])) * 1000 + fraction)
             pos = stamp.end()
         text = clean(WORD.sub('', line[pos:]))[:512]
+        # Capture written order before sorting or merging LRC timestamps.
+        if text:
+            words.append(text)
         if times:
             cues.extend((t, text) for t in times)
         elif text:
@@ -76,7 +80,7 @@ def parse(value, source):
                 lines[-1]['text'] = ' / '.join(filter(None, (previous, text)))[:512]
         else:
             lines.append({'time': t, 'text': text})
-    return response('ok', source, lines)
+    return dict(response('ok', source, lines), words=words)
 
 
 def local(name):
@@ -188,7 +192,11 @@ def matching(records, title, artist, album, duration):
         if row.get('instrumental') is True:
             result = response('instrumental', 'LRCLIB')
         else:
-            result = parse(row.get('syncedLyrics'), 'LRCLIB') or parse(row.get('plainLyrics'), 'LRCLIB')
+            plain = parse(row.get('plainLyrics'), 'LRCLIB')
+            result = parse(row.get('syncedLyrics'), 'LRCLIB') or plain
+            if result and plain and result is not plain:
+                # Plain text can expand repeats that share one LRC source line.
+                result['words'] = plain.get('words') or [line['text'] for line in plain['lines']]
         if result:
             rank = (bool(album and key(album) == key(row.get('albumName'))), result['synced'], -delta)
             if score is None or rank > score:

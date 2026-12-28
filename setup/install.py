@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
+import timing
+
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / 'desktop'
 TERMINAL = ROOT / 'terminal'
@@ -62,6 +64,7 @@ class Plan:
         self.icon = self.data/f'icons/hicolor/scalable/apps/{APP}.svg'
         self.launcher = self.bin/'matrix-files'
         self.manifest = self.state/'matrix-setup/installed.json'
+        self.pico = self.data/'tubes-matrix/pico'
         self.profile = self.state/'matrix-terminal/before.json'
         self.defaults = self.state/'matrix-files/before-default/settings.json'
         self.changes = {}
@@ -102,8 +105,13 @@ class Plan:
                     raise ValueError(f'Extension identifier conflict at {root}.')
             run('glib-compile-schemas', '--strict', '--dry-run', src/'schemas')
             if name == 'shell':
+                launcher = ROOT/'setup/io.github.mttcn83.MatrixSettings.desktop'
+                self.file(name, launcher, self.data/'applications'/launcher.name)
                 for filename in ('Geist.ttf', 'Doto.ttf', 'Geist-OFL.txt', 'Doto-OFL.txt'):
                     self.file(name, src/'fonts'/filename, self.fonts/filename)
+        elif name == 'timing':
+            validate(self.pico)
+            timing.check(self.pico)
         elif name == 'wallpaper':
             for filename in ('tubes-d.jxl', 'COPYING', 'CREDITS.md'):
                 self.file(name, DESKTOP/'wallpaper'/filename, self.data/'backgrounds/Matrix'/filename)
@@ -175,8 +183,11 @@ class Plan:
             self.errors.append('Select Terminal to use the Ptyxis profile.')
         if 'defaults' in self.selected and 'files' not in self.selected:
             self.errors.append('Select Matrix Files to change folder defaults.')
+        if 'timing' in self.selected and 'shell' not in self.selected:
+            self.errors.append('Select the Matrix desktop to use lyric timing.')
         requirements = {
-            'shell': ['gnome-shell', 'glib-compile-schemas', 'fc-cache', 'gsettings'],
+            'timing': ['uv', 'python3.12', 'pw-record', 'pw-dump', 'wireplumber'],
+            'shell': ['gnome-shell', 'gnome-extensions', 'gjs', 'glib-compile-schemas', 'fc-cache', 'gsettings'],
             'shortcuts': ['gnome-shell', 'glib-compile-schemas', 'gsettings'],
             'files': ['bash', 'desktop-file-validate', 'update-desktop-database'],
             'defaults': ['gsettings'], 'terminal': ['fish'], 'profile': ['ptyxis', 'gsettings'],
@@ -243,14 +254,18 @@ class Transaction:
                 'settings': self.settings}
         (self.backup/'restore.json').write_text(json.dumps(data, indent=2))
 
+    def gsettings(self, method, schema, key, *value):
+        flags = ['--schemadir', DESKTOP/'tubes@local/schemas'] if schema == 'org.gnome.shell.extensions.tubes' else []
+        return run('gsettings', *flags, method, schema, key, *value)
+
     def get(self, schema, key):
-        value = run('gsettings', 'get', schema, key)
+        value = self.gsettings('get', schema, key)
         self.settings.setdefault(schema, {}).setdefault(key, value)
         return value
 
     def set(self, schema, key, value):
         self.get(schema, key)
-        run('gsettings', 'set', schema, key, value)
+        self.gsettings('set', schema, key, value)
 
     def rollback(self):
         failures = []
@@ -264,14 +279,14 @@ class Transaction:
                         raise ValueError(f'Symbolic link appeared at {path}')
                     path.unlink()
                 elif path.is_dir():
-                    if path not in (self.plan.runtime, *(self.plan.extensions/u for u in EXTENSIONS.values())):
+                    if path not in (self.plan.runtime, self.plan.pico, *(self.plan.extensions/u for u in EXTENSIONS.values())):
                         raise ValueError(f'Directory appeared at {path}')
                     shutil.rmtree(path)
                 else:
                     path.unlink(missing_ok=True)
                 if old:
                     if old.is_dir():
-                        shutil.copytree(old, path)
+                        shutil.copytree(old, path, symlinks=True)
                     else:
                         shutil.copy2(old, path)
             except (OSError, ValueError) as error:
@@ -279,7 +294,7 @@ class Transaction:
         for schema, values in self.settings.items():
             for key, old in values.items():
                 try:
-                    run('gsettings', 'set', schema, key, old)
+                    self.gsettings('set', schema, key, old)
                 except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                     failures.append(str(error))
         if self.plan.appfile in self.paths:
@@ -386,10 +401,14 @@ def install(selected: set[str], progress) -> str | None:
     try:
         with tempfile.TemporaryDirectory(prefix='matrix-setup-') as temp:
             tmp = Path(temp)
+            if 'timing' in selected:
+                timing.stage(plan.pico, tx, progress)
             if 'files' in selected:
                 progress('Installing Matrix Files')
                 install_files(plan, tx, tmp)
             install_extensions(plan, tx, progress)
+            if 'timing' in selected:
+                tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
             names = {'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
                      'shell': 'desktop fonts', 'wallpaper': 'wallpaper'}
             previous = None

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+root=$(dirname -- "$0")
+exec "$root/.venv/bin/python" -IB "$root/run.py" "$@"

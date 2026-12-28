@@ -29,29 +29,13 @@ The companion also binds **Super + Q** to close the window under the pointer and
 
 The reader checks local UTF-8 files first. Put `Artist - Title.lrc` or `Artist - Title.txt` in `$XDG_DATA_HOME/tubes-matrix/lyrics` (normally `~/.local/share/tubes-matrix/lyrics`). Use the MPRIS names before provider cleanup. Join multiple artists with a comma and a space. Omit the prefix when the artist is absent. Replace slashes and backslashes with underscores. Changes are detected automatically. LRC files take priority over plain text. The limit is 256 KiB and 1,200 lines.
 
-Each LRC timestamp marks the start of a line. For example, `[00:01.250]Rain reaches the station` appears at 1.25 seconds. A timestamp on its own marks silence. Positive LRC offsets advance the lyrics. Plain text scrolls manually.
+Open **Matrix Settings** from the launcher, Quick Settings or the extension preferences. **Show lyrics** controls the reader and shortcut. **Find missing lyrics online** sends title, artist, album and duration to [LRCLIB](https://lrclib.net/docs) and may send artist and title to [lyrics.ovh](https://github.com/NTag/lyrics.ovh). Both online lookup and live player access start off. Lookup runs only in the reader and caches up to 12 results in memory.
 
-Three independent options default to off on new installs. An upgrade preserves existing user settings. Run only the command for a feature you want, from the installed `tubes@local` directory. Change `true` to `false` to turn it off.
+With **Match lyrics to the vocals** off, LRC timestamps mark line starts and positive offsets advance the lyrics. Text without timestamps scrolls manually. With an enabled matching source the [English model](../../lyrics/README.md) ignores all supplied times and aligns words to the audio. Local files take priority. For live playback, choose Spotify desktop, Brave or other supported players under **Audio sources**. Browser access covers an app stream that may include several tabs. Close the reader to stop live analysis.
 
-* **Online lookup** can send the title, artist, album and duration to [LRCLIB](https://lrclib.net/docs), then artist and title to [lyrics.ovh](https://github.com/NTag/lyrics.ovh) if needed. Lookup runs only while the reader is open and sends no audio. The reader caches up to 12 results in memory.
+## Appearance
 
-```sh
-gsettings --schemadir "$PWD/schemas" set org.gnome.shell.extensions.tubes lyrics-online true
-```
-
-* **Local timing** runs a separately installed worker with lyric text and available local audio paths. Only enable this if you already have a trusted compatible worker. A timed local file always takes precedence.
-
-```sh
-gsettings --schemadir "$PWD/schemas" set org.gnome.shell.extensions.tubes lyrics-local-worker true
-```
-
-* **Browser timing** sends lyric lines, timestamps and playback position to a compatible local browser bridge for Brave. Only enable this if you have installed and trust the bridge.
-
-```sh
-gsettings --schemadir "$PWD/schemas" set org.gnome.shell.extensions.tubes lyrics-tab-bridge true
-```
-
-Neither optional timing tool ships with Matrix. Closing the reader cancels pending lookups, stops the worker and disconnects from the bridge.
+**Hide over maximized windows** is on by default. Move to the top edge to reveal the panel. Turn it off to keep the panel floating over windows without changing their size. Fullscreen stays clear. Choose Matrix, Mono or Original to change both the dock and launcher. The GNOME overview retains its own icons.
 
 ## GNOME 51 integration
 

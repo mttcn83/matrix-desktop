@@ -5,17 +5,42 @@
     <key name="tubes-island" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;slash']</default></key>
     <key name="tubes-lyrics" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;y']</default></key>
     <key name="tubes-monitor" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;u']</default></key>
+    <key name="island-hide-maximized" type="b">
+      <default>true</default>
+      <summary>Hide the top panel over maximized windows</summary>
+    </key>
+    <key name="icon-style" type="s">
+      <choices><choice value="matrix"/><choice value="mono"/><choice value="original"/></choices>
+      <default>'matrix'</default>
+      <summary>Launcher and dock icon style</summary>
+    </key>
+    <key name="lyrics-enabled" type="b">
+      <default>true</default>
+      <summary>Show the lyric reader in the island</summary>
+    </key>
+    <key name="lyrics-model" type="b">
+      <default>true</default>
+      <summary>Use the installed model to generate new line timings</summary>
+    </key>
     <key name="lyrics-online" type="b">
       <default>false</default>
       <summary>Look up missing lyrics online using track metadata</summary>
     </key>
     <key name="lyrics-local-worker" type="b">
       <default>false</default>
-      <summary>Run a separately installed local timing worker</summary>
+      <summary>Generate independent line timings from matching local audio</summary>
     </key>
-    <key name="lyrics-tab-bridge" type="b">
+    <key name="lyrics-brave-output" type="b">
       <default>false</default>
-      <summary>Share lyric cues with a separately installed local browser bridge</summary>
+      <summary>Analyze Brave playback while lyrics are open</summary>
+    </key>
+    <key name="lyrics-spotify-output" type="b">
+      <default>false</default>
+      <summary>Analyze the local Spotify app output while lyrics are open</summary>
+    </key>
+    <key name="lyrics-other-outputs" type="b">
+      <default>false</default>
+      <summary>Analyze playback in other supported apps while lyrics are open</summary>
     </key>
     <key name="clock-position" type="(dd)"><default>(-1.0, -1.0)</default></key>
     <key name="timer-minutes" type="i"><range min="1" max="120"/><default>25</default></key>

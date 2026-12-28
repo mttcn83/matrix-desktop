@@ -18,7 +18,7 @@ from preview import preview, ROOT, dot, RED
 TOUR = [
     ('Meet Matrix', 'Bring the dot clock, launcher, dark apps and Series of Tubes wallpaper to GNOME. Drag the clock to place it. Click its round display to switch faces.',
      'Super  ·  Launcher      Super + W  ·  Workspaces      F3  ·  Overview in launcher'),
-    ('At the top of your screen', 'Open the island for music, local lyrics, notifications and focus timers. Choose System to see CPU, GPU, memory and temperatures. Quick Settings keeps the native sound controls.',
+    ('At the top of your screen', 'Open the island for music, local lyrics, notifications and focus timers. Choose System to see CPU, GPU, memory and temperatures. In Quick Settings, use the nine dots beside the camera to change icons, island behavior and lyrics.',
      'Super + Shift + U  ·  System      Super + Shift + S  ·  Capture this display'),
     ('Make room with Files', 'Open Disks to compare free space, then choose Analyze. Drill into a folder or switch to Largest files to find individual items. Use the arrow beside a result to reveal it.',
      'Ctrl + U  ·  Disk usage      Ctrl + Shift + D  ·  Disks      Ctrl + F  ·  Search'),
@@ -27,6 +27,7 @@ TOUR = [
 ]
 OPTIONS = [
     ('shell','Matrix desktop','GNOME 51 panel, island, launcher, fonts and dark mode',True),
+    ('timing','Pico Scribe Song','Generate fresh English lyric timings from local audio. Downloads Python dependencies. Choose live sources in Matrix Settings.',True),
     ('wallpaper','Series of Tubes','Dark wallpaper by Jakub Steiner for both appearance modes',True),
     ('gtk','GTK app theme','Matching colors for Settings and other GTK apps',True),
     ('shortcuts','Desktop shortcuts','Super + Shift + S captures the display under the pointer. Super + Q closes a window. Super + Ctrl + Q forces it to quit.',True),
@@ -35,7 +36,7 @@ OPTIONS = [
     ('terminal','PicoFetch and Fish','Animated greeting, shell prompt and dot font',True),
     ('profile','Use Matrix in Ptyxis','Select the Fish profile and adjust the font, colors, cursor, bell and window size',False),
 ]
-PAIRS = {'profile':'terminal', 'defaults':'files'}
+PAIRS = {'timing':'shell', 'profile':'terminal', 'defaults':'files'}
 CSS = b"""
 @media (prefers-contrast: no-preference) {
   window.matrix { --window-bg-color: #0b0b0b; --window-fg-color: #f5f4ef;
@@ -115,6 +116,7 @@ class Setup(Adw.ApplicationWindow):
         self.foot = Gtk.Box(spacing=10, css_classes=['footer'])
         self.view.add_bottom_bar(self.foot)
 
+        self.settings_app = Path(GLib.get_user_data_dir())/'gnome-shell/extensions/tubes@local/settings.js'
         self.tour_pages = []
         self.add_tour()
         if not tour_only:
@@ -128,6 +130,15 @@ class Setup(Adw.ApplicationWindow):
             self.done.append(self.done_title)
             self.summary = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, css_classes=['description'])
             self.done.append(self.summary)
+            self.settings_step = Adw.ActionRow(title='Make Matrix yours',
+                subtitle='Choose app icons, set island behavior and allow music players for lyrics.')
+            self.settings_step.add_css_class('card')
+            self.settings_step.set_margin_top(14)
+            self.settings_button = action('Open Matrix Settings',self.open_settings)
+            self.settings_button.set_valign(Gtk.Align.CENTER)
+            self.settings_step.add_suffix(self.settings_button)
+            self.settings_step.set_activatable_widget(self.settings_button)
+            self.done.append(self.settings_step)
             self.recovery = action('Open recovery folder',self.show_backup)
             self.recovery.set_halign(Gtk.Align.CENTER)
             self.done.append(self.recovery)
@@ -180,6 +191,8 @@ class Setup(Adw.ApplicationWindow):
             items.append(action('Take the tour' if not index else 'Next',
                                 lambda: self.tour(index+1),'suggested-action'))
         elif self.tour_only:
+            if self.settings_app.is_file():
+                items.append(action('Matrix Settings',self.open_settings))
             items.append(action('Finish',self.close,'suggested-action'))
         else:
             items.append(action('Choose components',self.choices,'suggested-action'))
@@ -193,7 +206,7 @@ class Setup(Adw.ApplicationWindow):
         heading.append(title)
         heading.append(action('Select all',self.select_all))
         content.append(heading)
-        content.append(label('Changes apply to this account. Online lyrics and timing integrations start off.','description'))
+        content.append(label('Changes apply to this account. Online lookups and live audio require separate permission.','description'))
         group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
         for key, name, summary, default in OPTIONS:
             row = Adw.ActionRow(title=name, subtitle=summary, use_markup=False)
@@ -232,10 +245,11 @@ class Setup(Adw.ApplicationWindow):
         selected = {key for key, switch in self.toggles.items() if switch.get_active()}
         if not selected:
             return
-        packages = {'terminal': ('fish',), 'profile': ('ptyxis',),
+        packages = {'timing': ('uv', 'python3.12', 'pipewire-utils', 'wireplumber'), 'terminal': ('fish',), 'profile': ('ptyxis',),
                     'files': ('desktop-file-utils',)}
         missing = [p for k, packages_ in packages.items() if k in selected for p in packages_
-                   if not shutil.which('desktop-file-validate' if p=='desktop-file-utils' else p)]
+                   if not shutil.which({'desktop-file-utils':'desktop-file-validate',
+                                        'pipewire-utils':'pw-record'}.get(p,p))]
         if missing and Path('/usr/bin/dnf').is_file() and Path('/usr/bin/pkexec').is_file():
             msg = ('Fedora needs ' + ', '.join(missing) + '. Install these system packages and their '
                    'dependencies with administrator approval, then continue setup for this account? '
@@ -286,11 +300,18 @@ class Setup(Adw.ApplicationWindow):
         instructions = ['Log out and sign back in to load the desktop changes. Save your work first.']
         if not selected.intersection({'shell','shortcuts'}):
             instructions = ['Reopen the affected apps to see your changes. Logging out is optional.']
+        self.settings_step.set_visible('shell' in selected and self.settings_app.is_file())
         self.backup = backup
         self.recovery.set_visible(bool(backup))
         self.summary.set_text('\n\n'.join(instructions + notes))
         self.pages.set_visible_child_name('done')
         self.footer(None, action('Later', self.close), action('Log out…', self.logout,'suggested-action'))
+
+    def open_settings(self):
+        try:
+            Gio.Subprocess.new(['/usr/bin/gjs', '-m', str(self.settings_app)],Gio.SubprocessFlags.NONE)
+        except GLib.Error as error:
+            self.problem('Could not open Matrix Settings',error.message)
 
     def show_backup(self):
         try:

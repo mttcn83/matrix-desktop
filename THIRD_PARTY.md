@@ -9,3 +9,5 @@ Copyright © 2026 mttcn83. Original Matrix Desktop material is licensed under [C
 | Geist | [Geist](https://github.com/vercel/geist-font). [SIL OFL 1.1 and notice](desktop/tubes@local/fonts/Geist-OFL.txt). |
 | Series of Tubes | Unmodified dark image by Jakub Steiner, CC BY-SA 3.0. See [credits and source](desktop/wallpaper/CREDITS.md) and [the original notice](desktop/wallpaper/COPYING). |
 | Files engine | [Dependency and runtime notices](files/engine/NOTICES.txt) accompany the [locked versions](files/engine/Cargo.lock), including MIT, Unicode and Rust runtime notices. |
+| Pico Scribe Song | [Original code and model changes](lyrics/song/singing/NOTICE.txt) by mttcn83, [CC BY-NC 4.0](lyrics/song/LICENSE). The original Wav2Vec2 Base 960h checkpoint is [Apache-2.0](lyrics/song/licenses/Apache-2.0.txt). See the notice for the ONNX conversion and changes. |
+| Timing dependencies | [Python wheels](lyrics/requirements.lock) are installed from PyPI into a separate environment. Each retains its own license. |

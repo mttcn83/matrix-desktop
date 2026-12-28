@@ -45,17 +45,73 @@ function draw(dots, size, name) {
     return area;
 }
 
-// Keep disk access and decoding out of the shell. All visible instances of
-// one app use the same LED data. Refresh existing actors without losing focus.
+function initial(name) {
+    return new St.Label({text:[...name.trim()][0]?.toUpperCase() || '?',
+        style_class:'matrix-initial', y_align:center, x_align:center, accessible_name:name});
+}
+
+function artwork(app, size, name, mono) {
+    const gicon = app?.get_app_info()?.get_icon();
+    if (!gicon || !gicon.to_string()) return null;
+    // Let St resolve the active theme, scale and cache. Prefer a real
+    // symbolic variant in Mono, with grayscale for full-colour assets.
+    const icon = new St.Icon({gicon, icon_size:size, accessible_name:name,
+        x_align:center, y_align:center, fallback_icon_name:'application-x-executable-symbolic'});
+    if (mono) {
+        icon.style = '-st-icon-style: symbolic; color: #f5f4ef;';
+        const gray = new Clutter.DesaturateEffect({factor:1});
+        const lift = new Clutter.BrightnessContrastEffect();
+        lift.set_brightness(gicon instanceof Gio.FileIcon ? .36 : .16);
+        icon.add_effect(gray);
+        icon.add_effect(lift);
+        const update = ()=>{ gray.enabled = lift.enabled = !icon.is_symbolic; };
+        icon.connect('notify::is-symbolic',update);
+        update();
+    }
+    if (!(gicon instanceof Gio.FileIcon)) return icon;
+    // Preserve the original colours while separating black artwork from
+    // the black well, including monochrome SVGs with no theme variant.
+    if (!mono) icon.style = 'icon-shadow: 0 0 1px rgba(255,255,255,0.65);';
+    // St's named fallback covers missing theme entries. Absolute file icons
+    // can fail later during decoding, leaving an empty texture in GNOME 51.
+    // Cover that case without reading or decoding the file a second time.
+    const stack = new St.Widget({layout_manager:new Clutter.BinLayout()});
+    const letter = initial(name);
+    stack.add_child(letter);
+    const watch = (_,texture)=>{
+        const ready = ()=>{ letter.visible = !texture.content; };
+        texture.connect('notify::content',ready);
+        ready();
+    };
+    icon.connect('child-added',watch);
+    if (icon.get_first_child()) watch(icon,icon.get_first_child());
+    stack.add_child(icon);
+    return stack;
+}
+
+// Dock and launcher tiles keep their hit areas and keyboard focus while
+// switching styles. Only Matrix needs a sampling worker and file watches.
 export class Logos {
     constructor(owner,listen) {
         this.script = owner.dir.get_child('led.py').get_path();
         this.tiles = new Map();
         this.records = new Map();
         this.monitors = new Map();
-        listen(Shell.AppSystem.get_default(),'installed-changed',()=>this.schedule());
+        this.style = owner.config.get_string('icon-style');
+        listen(owner.config,'changed::icon-style',settings=>{
+            const style = settings.get_string('icon-style');
+            if (style === this.style) return;
+            this.style = style;
+            if (style === 'matrix') this.reload();
+            else this.stopWatching();
+            for (const {refresh} of this.tiles.values()) refresh();
+        });
+        listen(Shell.AppSystem.get_default(),'installed-changed',()=>{
+            if (this.style === 'matrix') this.schedule();
+            else for (const {refresh} of this.tiles.values()) refresh();
+        });
         listen(owner.preferences,'changed::icon-theme',()=>this.schedule());
-        this.reload();
+        if (this.style === 'matrix') this.reload();
     }
 
     actor(app, size, title='') {
@@ -64,10 +120,10 @@ export class Logos {
         const tile = new St.Bin({x_align:center,y_align:center});
         const refresh = ()=>{
             const dots = this.records.get(id)?.dots;
+            const child = this.style === 'matrix' ? (dots && draw(dots,size,name))
+                : artwork(app,size,name,this.style === 'mono');
             tile.get_child()?.destroy();
-            tile.set_child(dots ? draw(dots,size,name) : new St.Label({
-                text:[...name.trim()][0]?.toUpperCase() || '?',style_class:'matrix-initial',
-                y_align:center,x_align:center, accessible_name:name}));
+            tile.set_child(child || initial(name));
         };
         this.tiles.set(tile,{id,refresh});
         tile.connect('destroy',()=>this.tiles.delete(tile));
@@ -76,7 +132,7 @@ export class Logos {
     }
 
     schedule() {
-        if (this.pending || this.dead) return;
+        if (this.pending || this.dead || this.style !== 'matrix') return;
         this.pending = GLib.timeout_add(GLib.PRIORITY_DEFAULT,200,()=>{
             this.pending = 0;
             this.reload();
@@ -95,7 +151,7 @@ export class Logos {
                     catch (e) { reject(e); }
                 });
             });
-            if (this.dead || !this.worker.get_successful()) return;
+            if (this.dead || this.style !== 'matrix' || !this.worker.get_successful()) return;
             const next = new Map(Object.entries(JSON.parse(output)));
             const old = this.records;
             this.records = next;
@@ -126,12 +182,19 @@ export class Logos {
         }
     }
 
+    stopWatching() {
+        if (this.pending) GLib.Source.remove(this.pending);
+        this.pending = 0;
+        this.again = false;
+        for (const monitor of this.monitors.values()) monitor.cancel();
+        this.monitors.clear();
+    }
+
     destroy() {
         this.dead = true;
-        if (this.pending) GLib.Source.remove(this.pending);
+        this.stopWatching();
         this.worker?.force_exit();
-        for (const monitor of this.monitors.values()) monitor.cancel();
         this.tiles.clear();
-        this.monitors.clear();
+        this.records.clear();
     }
 }

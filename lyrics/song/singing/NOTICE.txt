@@ -1,0 +1,26 @@
+Pico Scribe Song • English lyric alignment checkpoint
+
+The alignment network uses the quantized Wav2Vec2 Base 960h ONNX conversion
+by Xenova. The original Facebook AI Wav2Vec2 Base 960h checkpoint is
+distributed under the Apache License, Version 2.0.
+https://huggingface.co/facebook/wav2vec2-base-960h
+https://huggingface.co/Xenova/wav2vec2-base-960h/tree/a19f851b3d42865797e410752b4c570c871e4825
+
+Modifications include a trained residual projection on encoder layers 8
+and 12, a vocal activity projection, an adjustable final convolution
+stride, a temporal slice before the transformer, lossless Zstandard
+compression and a reversible layout for integer matrix weights.
+The included Apache license applies to upstream material. Upstream rights
+remain intact.
+
+Original Pico Scribe code and modifications
+Copyright 2026 mttcn83. Creative Commons Attribution-NonCommercial 4.0
+International. See the accompanying LICENSE and licenses/Apache-2.0.txt.
+https://creativecommons.org/licenses/by-nc/4.0/
+
+The Matrix distribution includes the unchanged song-v1 checkpoint and its
+CPU layout. The embedded research label records the original build.
+The adapted runtime accepts supplied lyrics, uses SoundFile to decode
+local audio, and omits training, standalone transcription and file export
+commands. The optional CTC library is rebuilt from the accompanying C source.
+This package includes no recordings or lyric collection.

@@ -1,7 +1,7 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
-import {TabSync} from './tabSync.js';
+import {PlaybackSync} from './playbackSync.js';
 import {led} from './display.js';
 import {LyricSource,recording} from './lyricSource.js';
 
@@ -46,23 +46,9 @@ export class Lyrics {
         this.drawer=drawer;
         this.player=drawer.player;
         this.source=new LyricSource(drawer.owner,data=>this.receive(data));
-        this.live=new TabSync((index,offset)=>this.onVocal(index,offset));
+        this.live=new PlaybackSync((index,start)=>this.onVocal(index,start));
         this.settings=drawer.owner.config;
-        this.bridgeId=this.settings.connect('changed::lyrics-tab-bridge',()=>{
-            if (!this.source.track) return;
-            this.syncBridge();
-            if (this.settings.get_boolean('lyrics-tab-bridge')) return;
-            this.offset=0;
-            this.liveIndex=null;
-            if (!this.synced) {
-                this.following=false;
-                this.index=-1;
-                this.painted=null;
-            }
-            this.updateResume();
-            if (this.synced) this.tick();
-            else if (this.lines.length) this.display(this.cursor ?? 0);
-        });
+        this.liveTimes=new Map();
         this.lines=[];
         this.index=-1;
         this.height=verseHeight;
@@ -151,30 +137,29 @@ export class Lyrics {
             if (this.player.selected) this.player.resync(this.player.selected);
         }
         const track=recording(this.player.selected);
-        if (!track) return;
+        if (!track) { this.stop(); return; }
         this.source.load(track);
-        this.syncBridge();
+        this.syncPlayback();
         this.tick();
     }
 
-    syncBridge() {
-        if (this.useLive && this.settings.get_boolean('lyrics-tab-bridge'))
-            this.live.sync(this.player,this.lines);
+    syncPlayback() {
+        if (this.useLive) this.live.sync(this.player,this.lines,this.settings);
         else this.live.stop();
     }
 
     receive(data) {
         if (!this.drawer.opened || !this.root.visible) return;
         this.drawer.cancel('cue');
-        const browsing=data.aligned && (this.browsing || (this.synced && !this.following));
+        const browsing=(data.aligned || data.live) && (this.browsing || (this.synced && !this.following));
         const cursor=browsing ? Math.min(this.cursor,data.lines.length-1) : null;
         this.browsing=!!browsing;
         this.live.stop();
         this.liveIndex=null;
-        this.offset=0;
+        this.liveTimes.clear();
         this.lines=data.lines;
-        this.useLive=!data.aligned && !(data.synced && data.source==='Local');
-        this.syncBridge();
+        this.useLive=!!data.live;
+        this.syncPlayback();
         this.synced=data.synced && this.lines.length>0;
         this.following=this.synced && !browsing;
         this.index=-1;
@@ -219,15 +204,13 @@ export class Lyrics {
         this.drawer.fit();
     }
 
-    onVocal(index,offset) {
-        if (!this.root.visible || !this.drawer.opened || !this.player.playing) return;
-        if (this.synced) {
-            // Keep the original timeline intact. Move the playback clock only
-            // after multiple model observations agree on a vocal onset.
-            if (offset===undefined) return;
-            this.offset=this.offset ? Math.round(this.offset*.65+offset*.35) : offset;
-            this.tick();
-            return;
+    onVocal(index,start) {
+        if (this.synced || !this.root.visible || !this.drawer.opened || !this.player.playing) return;
+        // Identify a phrase even before its onset is known. Only offer seeking
+        // to lines with a measured start during this session.
+        if (start!==undefined && this.liveTimes.get(index)!==start) {
+            this.liveTimes.set(index,start);
+            this.painted=null;
         }
         this.liveIndex=this.index=index;
         if (!this.browsing) this.following=true;
@@ -253,7 +236,7 @@ export class Lyrics {
     tick() {
         this.drawer.cancel('cue');
         if (!this.synced || !this.source.track || !this.drawer.opened) return;
-        const ms=this.player.position*1000-this.offset;
+        const ms=this.player.position*1000;
         this.index=cueAt(this.lines,ms);
         this.display(this.following ? this.index : this.cursor);
         const rate=this.player.selected?.rate;
@@ -278,9 +261,8 @@ export class Lyrics {
     }
 
     seek(index) {
-        const line=this.lines[index];
-        if (this.synced && line && this.player.canSeek &&
-            this.player.seekTo(Math.max(0,(line.time+this.offset)/1000)))
+        const ms=this.synced ? this.lines[index]?.time : this.liveTimes.get(index);
+        if (Number.isSafeInteger(ms) && this.player.canSeek && this.player.seekTo(ms/1000))
             this.follow();
     }
 
@@ -289,7 +271,7 @@ export class Lyrics {
     display(cursor) {
         const previous=this.cursor;
         const movement=previous===null ? 0 : cursor-previous;
-        const canSeek=this.synced && this.player.canSeek;
+        const canSeek=this.player.canSeek;
         if (!movement && previous!==null && this.painted===this.index &&
             this.seekable===canSeek && this.wasFollowing===this.following) return;
         this.cursor=cursor;
@@ -316,7 +298,7 @@ export class Lyrics {
                 mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
             b.copy.text=line?.text || '•  •  •';
             b.copy.set_style('width: '+width+'px;');
-            b.can_focus=b.reactive=canSeek && !!line;
+            b.can_focus=b.reactive=canSeek && !!line && (this.synced || this.liveTimes.has(n));
             b.accessible_name=b.copy.text;
             // Measure with the same finite width that BinLayout will allocate.
             // Measuring unconstrained returns a single line even for wrapped text.
@@ -387,7 +369,6 @@ export class Lyrics {
     }
 
     destroy() {
-        this.settings.disconnect(this.bridgeId);
         this.live.stop();
         this.source.destroy();
     }

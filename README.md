@@ -14,7 +14,7 @@ On **Fedora Workstation 45 · x86-64 · GNOME 51**, run this in your desktop ter
 curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install.sh | bash
 ```
 
-The [installer](install.sh) verifies the v1.0.0 bundle and installs all eight components, including the wallpaper. It makes Matrix Files your default file manager and selects Fish in Ptyxis. Approve any missing Fedora packages when prompted. You choose when to log out.
+The [installer](install.sh) verifies the release bundle and installs the full suite, including the wallpaper and English lyric model. It makes Matrix Files your default file manager and selects Fish in Ptyxis. Approve any missing Fedora packages when prompted. You choose when to log out.
 
 ## Screenshots
 
@@ -42,7 +42,8 @@ Prefer to pick components or take the tour? Use the graphical installer.
 1. Download **Matrix-Setup-Fedora-x86_64.tar.gz** from the [latest release](../../releases/latest). This bundle includes the two compiled programs. The automatic GitHub source archives require a build.
 2. Extract the archive. Open the **Matrix** folder, right-click **Matrix-Setup** and choose **Run as a Program**. You can also run `./Matrix-Setup` from that folder.
 3. Take the four-page tour or go straight to **Choose components**. Use **Select all** for the full setup, including the folder handler and the Ptyxis profile. Then choose **Install Matrix**.
-4. Save your work. Choose **Log out…** to open GNOME’s confirmation or **Later** to keep working. Sign back in for Shell to pick up the changes.
+4. Choose **Open Matrix Settings** on the final screen to set your icon style, island behavior and lyric preferences.
+5. Save your work. Choose **Log out…** to open GNOME’s confirmation or **Later** to keep working. Sign back in for Shell to pick up the changes.
 
 Run `./Matrix-Setup --tour` to replay just the tour. The previews use illustrative data. You can inspect the tour without installing anything.
 
@@ -54,7 +55,7 @@ The binary bundle targets Fedora Workstation 45 on x86-64 with GNOME Shell 51. U
 sudo dnf install python3-gobject python3-cairo gtk4 libadwaita
 ```
 
-If a selected component needs Fish, Ptyxis or desktop entry utilities, the wizard offers to install the missing Fedora packages. This requires a separate approval and may need a network connection. All desktop customization happens in your account. If extensions are globally disabled, enable them in the Extensions app after signing in.
+If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 3.12, PipeWire utilities or WirePlumber, the wizard offers to install the missing Fedora packages. This requires a separate approval and may need a network connection. Model setup also downloads hash-verified Python wheels from PyPI. All desktop customization happens in your account. If extensions are globally disabled, enable them in the Extensions app after signing in.
 
 ### What changes
 
@@ -67,6 +68,14 @@ If a selected component needs Fish, Ptyxis or desktop entry utilities, the wizar
 | [Matrix Files](files/README.md) | Use tabs, search and bookmarks. Press **Ctrl + U** to find large files and **Ctrl + Shift + D** to compare drives. Changing the folder handler is optional. |
 | [Terminal](terminal/README.md) | Start Fish or run `picofetch --welcome`. The optional Ptyxis profile adjusts terminal preferences and selects Fish inside Ptyxis. Your account login shell stays unchanged. |
 
+### Matrix Settings
+
+Use the nine dots beside the camera in **Quick Settings**, search **Matrix Settings** in the launcher or open the extension preferences. The island hides over maximized windows by default. Switch it off to keep the panel floating without resizing apps. Matrix, Mono and Original switch both the launcher and dock immediately.
+
+<img src="docs/screenshots/settings.png" width="440" alt="Matrix Settings with icon previews, island auto-hide and separate lyric controls">
+
+Press **Super + Shift + Y** during playback. [Pico Scribe Song](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. Choose audio sources in Matrix Settings. Loose timing, masked vocals and mixed browser tabs can affect recognition. No browser extension is required.
+
 ### Recovery and privacy
 
 Setup checks for conflicting files first. Existing Matrix installations can be upgraded. It backs up the files and preferences it replaces in the user state directory, normally `~/.local/state/matrix-setup/`. Use **Open recovery folder** after installation to find the saved copies and their `restore.json` inventory. Keep that directory private. A failed installation attempts to restore the previous state. System packages approved separately stay installed.
@@ -78,14 +87,14 @@ python3 -IB files/packaging/defaults.py restore
 ./terminal/profile.py --restore
 ```
 
-The shell uses icons installed on your system. Local lyric files work offline. Online lookups and external timing tools are opt-in. The release contains no model, browser bridge, personal documents, saved settings, history or telemetry. See the [security notes](SECURITY.md) and [component notices](THIRD_PARTY.md).
+The shell uses icons installed on your system. Local lyric files work offline. Online lookups and live audio sources are opt-in. The model runs locally while reading lyrics. The release contains no recordings, personal files, history or telemetry. See the [security notes](SECURITY.md) and [component notices](THIRD_PARTY.md).
 
 ## Build from a checkout
 
-Use Linux, a Rust 2024 toolchain, GCC, Python 3.11 or later, Pycairo, fontTools and GLib development tools. Build in a clean checkout with an empty output directory outside it.
+Use Linux, a Rust 2024 toolchain, GCC, Python 3.11 or later, Pycairo, fontTools and GLib development tools. Build in a clean checkout with an empty output directory outside it. Point `--model` at the unchanged checkpoint in the extracted setup bundle.
 
 ```bash
-python3 -B release.py ../matrix-release
+python3 -B release.py ../matrix-release --model /path/to/Matrix/lyrics/Pico-Scribe-Song/dist/song/song-v1.zst
 cd ../matrix-release
 sha256sum -c SHA256SUMS
 ```

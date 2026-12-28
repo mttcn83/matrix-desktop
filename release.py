@@ -59,7 +59,7 @@ def export(tree, revision):
     return files
 
 
-def build(tree, files, epoch):
+def build(tree, files, epoch, model):
     env = dict(os.environ, SOURCE_DATE_EPOCH=str(epoch), PYTHONDONTWRITEBYTECODE="1")
     for key in ("RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"):
         env.pop(key, None)
@@ -72,6 +72,9 @@ def build(tree, files, epoch):
         f"--remap-path-prefix={path}={label}" for path, label in remaps)
     subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", target],
                    env=env, cwd=tree / "files/engine", check=True)
+    subprocess.run([sys.executable, "-IB", tree / "lyrics/pack_model.py",
+                    model, tree / "lyrics"], env=env, check=True)
+    files.update(path for path in (tree / "lyrics/Pico-Scribe-Song").rglob("*") if path.is_file())
     engine = tree / "files/engine/target/release/matrix-engine"
     engine.parent.mkdir(parents=True)
     shutil.copy(target / "release/matrix-engine", engine)
@@ -131,7 +134,10 @@ def package(tree, files, dest, epoch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New or empty directory outside the checkout")
-    dest = parser.parse_args().output.expanduser().resolve()
+    parser.add_argument("--model", type=Path, required=True, help="Verified song-v1.zst from the setup bundle")
+    args = parser.parse_args()
+    dest = args.output.expanduser().resolve()
+    model = args.model.expanduser().resolve(strict=True)
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         parser.error("Use an x86-64 Linux build host")
     if dest.is_relative_to(ROOT) or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
@@ -139,13 +145,15 @@ def main():
     if git("rev-parse", "--show-prefix").strip() or git("status", "--porcelain", "-uno"):
         parser.error("Run from a clean standalone Git checkout")
     revision = git("rev-parse", "HEAD").decode().strip()
-    epoch = int(git("show", "-s", "--format=%ct", revision))
+    # The bootstrap script pins the finished archive checksum and is excluded
+    # from that archive. Updating only its pin must not change archive dates.
+    epoch = int(git("log", "-1", "--format=%ct", revision, "--", ".", ":(exclude)install.sh"))
     dest.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix=".matrix-", dir=dest.parent) as folder:
         tree = Path(folder) / "Matrix"
         tree.mkdir()
         files = export(tree, revision)
-        build(tree, files, epoch)
+        build(tree, files, epoch, model)
         package(tree, files, dest, epoch)
     print(f"Built {revision} in {dest}")
 

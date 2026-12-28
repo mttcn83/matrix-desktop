@@ -138,6 +138,7 @@ export class Island {
             this.lyrics.temporaryPin=false;
             this.togglePin();
         });
+        this.lyricsEnabled=this.clock.get_boolean('lyrics-enabled');
         this.lyrics=new Lyrics(this);
         this.monitor=new Monitor(this);
         const system=row('tube-inline');
@@ -252,6 +253,23 @@ export class Island {
         return list;
     }
 
+    setLyricsEnabled(enabled) {
+        if (enabled===this.lyricsEnabled) return;
+        this.lyricsEnabled=enabled;
+        if (!enabled) {
+            // The reader pins on entry, before the animated page swap.
+            // Cancel that pending swap without undoing a user's own pin.
+            if (this.nextPage==='lyrics') this.finishPage(false);
+            if (this.lyrics.temporaryPin) {
+                this.lyrics.temporaryPin=false;
+                if (this.pinned) this.togglePin();
+            }
+            this.lyrics.stop();
+            this.lyrics.source.suspend();
+        }
+        this.refresh();
+    }
+
     currentPage() {
         if (this.monitor.root.visible) return 'monitor';
         if (this.lyrics.root.visible) return 'lyrics';
@@ -270,6 +288,7 @@ export class Island {
     }
 
     select(page,step=1) {
+        if (page==='lyrics' && !this.lyricsEnabled) return;
         if (!this.opened) this.open();
         if (!this.opened || this.nextPage===page) return;
         const previous=this.currentPage();
@@ -452,7 +471,7 @@ export class Island {
         this.artist.text = [p.artist, p.count>1 ? p.sourceName : ''].filter(Boolean).join('  ·  ') || p.sourceName;
         const controls = !this.history.root.visible;
         this.history.sync();
-        if (!p.selected && this.mode==='lyrics') this.mode='media';
+        if (this.mode==='lyrics' && (!p.selected || !this.lyricsEnabled)) this.mode='media';
         const monitoring=controls && this.mode==='monitor';
         const showMusic = !!p.actor.visible && this.mode !== 'focus' && !monitoring;
         this.activity.visible = controls && !monitoring;
@@ -463,7 +482,7 @@ export class Island {
         this.media.visible = controls && showMusic;
         const reading=this.media.visible && this.mode==='lyrics' && this.opened;
         this.utilities.visible=!reading && !monitoring;
-        this.lyricsButton.visible=this.media.visible;
+        this.lyricsButton.visible=this.media.visible && this.lyricsEnabled;
         this.lyrics.sync(reading);
         this.monitorLabel.visible=!this.media.visible;
         this.monitor.sync(monitoring);

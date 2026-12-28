@@ -9,6 +9,7 @@ import {Island} from './island.js';
 import {ClockPlacement, matrixClock} from './matrix.js';
 import Gio from 'gi://Gio';
 import {Player} from './player.js';
+import {installSettingsButton} from './settingsButton.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Favorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
@@ -143,11 +144,11 @@ export default class Tubes extends Extension {
                     this.toggleLauncher();
             });
         }
-        this.bindings = [];
+        this.bindings = new Set();
         const bind = (key,fn)=>{
             const action = Main.wm.addKeybinding(key,this.config,Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
                 Shell.ActionMode.NORMAL,fn);
-            if (action !== Meta.KeyBindingAction.NONE) this.bindings.push(key);
+            if (action !== Meta.KeyBindingAction.NONE) this.bindings.add(key);
             else console.warn('Matrix shortcut unavailable: '+key);
         };
         bind('tubes-overview',()=>this.openOverview());
@@ -162,11 +163,22 @@ export default class Tubes extends Extension {
             d.select('monitor');
             if (d.opened && !d.pinned) d.togglePin();
         });
-        bind('tubes-lyrics',()=>{
+        const toggleLyrics=()=>{
+            if (!this.drawer.lyricsEnabled) return;
             if (this.drawer.lyrics.root.visible) this.drawer.close();
             else if (this.player.selected) this.drawer.lyrics.enter();
             else Main.notify('Lyrics','Start playing a song first.');
-        });
+        };
+        const syncLyrics=()=>{
+            const enabled=this.config.get_boolean('lyrics-enabled');
+            this.drawer.setLyricsEnabled(enabled);
+            // Release the accelerator to other apps when the reader is off.
+            const key='tubes-lyrics';
+            if (enabled && !this.bindings.has(key)) bind(key,toggleLyrics);
+            else if (!enabled && this.bindings.delete(key)) Main.wm.removeKeybinding(key);
+        };
+        listen(this.config,'changed::lyrics-enabled',syncLyrics);
+        syncLyrics();
         bind('tubes-island',()=>{
             if (this.drawer.opened) this.drawer.close();
             else {
@@ -204,6 +216,12 @@ export default class Tubes extends Extension {
         for (const signal of ['map','destroy','minimize','unminimize'])
             listen(global.window_manager,signal,sync);
         this.populate();
+        this.removeSettings=installSettingsButton(this);
+        // Quick Settings finishes constructing its system row during login.
+        if (!this.removeSettings && Main.layoutManager._startingUp)
+            listen(Main.layoutManager,'startup-complete',()=>{
+                this.removeSettings=installSettingsButton(this);
+            });
     }
 
     syncVisibility() {
@@ -351,6 +369,13 @@ export default class Tubes extends Extension {
         layout.addChrome(this.edge,{affectsStruts:false});
         layout.untrackChrome(this.box);
         layout.trackChrome(this.box,{affectsStruts:false,trackFullscreen:true});
+        // Both modes share the same overlay. Moving only the panel leaves
+        // maximized windows and the workspace's usable rectangle untouched.
+        this.hideMaximized=this.config.get_boolean('island-hide-maximized');
+        listen(this.config,'changed::island-hide-maximized',()=>{
+            this.hideMaximized=this.config.get_boolean('island-hide-maximized');
+            this.slide();
+        });
         this.windows = new Map();
         this.menus = new Set();
         for (const item of Object.values(Main.panel.statusArea)) {
@@ -409,10 +434,12 @@ export default class Tubes extends Extension {
     slide() {
         if (!this.edge) return;
         const focus = global.stage.get_key_focus();
-        const hide = !this.drawer?.opened && this.overlap && !this.revealed && !Main.overview.visibleTarget &&
-            !this.menus.size && !(focus && this.box.contains(focus));
+        const fullscreen=Main.layoutManager.primaryMonitor?.inFullscreen;
+        const hide = !Main.overview.visibleTarget && (fullscreen ||
+            (this.hideMaximized && this.overlap && !this.revealed && !this.drawer?.opened &&
+                !this.menus.size && !(focus && this.box.contains(focus))));
         const target = hide ? -this.box.height : 0;
-        this.edge.visible = !!hide && !Main.layoutManager.primaryMonitor?.inFullscreen;
+        this.edge.visible = !!hide && !fullscreen;
         if (this.target === target) return;
         this.target = target;
         this.syncPanelMotion();
@@ -598,9 +625,11 @@ export default class Tubes extends Extension {
     }
 
     disable() {
+        this.removeSettings?.();
+        this.removeSettings=null;
         for (const [obj,id] of this.signals) obj.disconnect(id);
         for (const key of this.bindings) Main.wm.removeKeybinding(key);
-        this.bindings = [];
+        this.bindings.clear();
         if (this.originalOverlay && GObject.signal_handler_is_connected(global.display,this.originalOverlay))
             GObject.signal_handler_unblock(global.display,this.originalOverlay);
         this.originalOverlay=this.sticky=null;
