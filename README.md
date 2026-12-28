@@ -2,7 +2,19 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
-## Start here
+## Install everything
+
+On **Fedora Workstation 45 · x86-64 · GNOME 51**, run this in your desktop terminal as your regular user.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install.sh | bash
+```
+
+The [installer](install.sh) verifies the v1.0.0 bundle and installs all eight components, including the wallpaper. It makes Matrix Files your default file manager and selects Fish in Ptyxis. Approve any missing Fedora packages when prompted. You choose when to log out.
+
+## Guided setup
+
+Prefer to pick components or take the tour? Use the graphical installer.
 
 1. Download **Matrix-Setup-Fedora-x86_64.tar.gz** from the [latest release](../../releases/latest). This bundle includes the two compiled programs. The automatic GitHub source archives require a build.
 2. Extract the archive. Open the **Matrix** folder, right-click **Matrix-Setup** and choose **Run as a Program**. You can also run `./Matrix-Setup` from that folder.
