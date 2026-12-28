@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Build reproducible Fedora x86-64 assets from the committed source tree."""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import tomllib
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+BUNDLE = "Matrix-Setup-Fedora-x86_64.tar.gz"
+EXTENSIONS = {
+    "tubes@local": "Matrix.shell-extension.zip",
+    "shortcuts@matrix.local": "Matrix-Shortcuts.shell-extension.zip",
+}
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def export(tree, revision):
+    with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", revision))) as archive:
+        for item in archive:
+            if not (item.isfile() or item.isdir()):
+                raise SystemExit(f"Unsupported archive member {item.name}")
+            parts = Path(item.name).parts
+            if {".scratch", "__pycache__", ".pytest_cache", "target"}.intersection(parts):
+                raise SystemExit(f"Unexpected build output tracked in Git: {item.name}")
+        archive.extractall(tree, filter="data")
+    files = {p for p in tree.rglob("*") if p.is_file()}
+    if not os.access(tree / "Matrix-Setup", os.X_OK):
+        raise SystemExit("Missing executable Matrix-Setup in HEAD")
+    required = (
+        "setup/install.py", "setup/wizard.py", "setup/preview.py",
+        "desktop/COPYING", "desktop/wallpaper/COPYING", "desktop/wallpaper/tubes-d.jxl",
+        "desktop/wallpaper/CREDITS.md", "desktop/tubes@local/fonts/Doto-OFL.txt",
+        "desktop/tubes@local/fonts/Geist-OFL.txt",
+    )
+    for name in required:
+        if tree / name not in files:
+            raise SystemExit(f"Missing required release file {name}")
+    engine = tree / "files/engine"
+    notices = (engine / "NOTICES.txt").read_text()
+    for package in tomllib.loads((engine / "Cargo.lock").read_text())["package"]:
+        key = f"{package['name']} {package['version']} — "
+        if "source" in package and key not in notices:
+            raise SystemExit(f"Review dependency notices for {key}")
+    return files
+
+
+def build(tree, files, epoch):
+    env = dict(os.environ, SOURCE_DATE_EPOCH=str(epoch), PYTHONDONTWRITEBYTECODE="1")
+    for key in ("RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"):
+        env.pop(key, None)
+    # Keep intermediate Cargo products completely outside the exported source.
+    target = tree.parent / "target"
+    cargo_home = Path(env.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
+    remaps = [(Path.home(), "user"), (cargo_home / "registry", "registry"),
+              (tree.parent, "matrix"), (tree / "files/engine", "engine")]
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
+        f"--remap-path-prefix={path}={label}" for path, label in remaps)
+    subprocess.run(["cargo", "build", "--release", "--locked", "--target-dir", target],
+                   env=env, cwd=tree / "files/engine", check=True)
+    engine = tree / "files/engine/target/release/matrix-engine"
+    engine.parent.mkdir(parents=True)
+    shutil.copy(target / "release/matrix-engine", engine)
+
+    terminal = tree / "terminal"
+    subprocess.run(["./build"], cwd=terminal, env=env, check=True)
+    subprocess.run([sys.executable, "-B", "dots.py", "MatrixDots.ttf"],
+                   cwd=terminal, env=env, check=True)
+    for binary in [engine, terminal / "picofetch"]:
+        blob = binary.read_bytes()
+        if any(os.fsencode(path) + b"/" in blob for path in (tree.parent, ROOT, Path.home(), cargo_home)):
+            raise SystemExit(f"Local build path found in {binary.name}")
+    files.update([engine, terminal / "picofetch", terminal / "MatrixDots.ttf",
+                  terminal / "config.jsonc"])
+    for uuid in EXTENSIONS:
+        extension = tree / "desktop" / uuid
+        if json.loads((extension / "metadata.json").read_text())["uuid"] != uuid:
+            raise SystemExit(f"Unexpected UUID in {uuid}")
+        subprocess.run(["glib-compile-schemas", "--strict", "schemas"],
+                       cwd=extension, env=env, check=True)
+        files.add(extension / "schemas/gschemas.compiled")
+
+
+def permissions(path):
+    return 0o755 if path.stat().st_mode & 0o111 else 0o644
+
+
+def package(tree, files, dest, epoch):
+    with (dest / BUNDLE).open("xb") as raw, gzip.GzipFile(
+            filename="", mode="wb", fileobj=raw, mtime=epoch) as stream:
+        with tarfile.open(fileobj=stream, mode="w") as tar:
+            for path in sorted(files):
+                entry = tarfile.TarInfo("Matrix/" + path.relative_to(tree).as_posix())
+                entry.size = path.stat().st_size
+                entry.mtime = epoch
+                entry.mode = permissions(path)
+                with path.open("rb") as src:
+                    tar.addfile(entry, src)
+    for uuid, name in EXTENSIONS.items():
+        extension = tree / "desktop" / uuid
+        members = {p.relative_to(extension).as_posix(): p for p in files if extension in p.parents}
+        members["COPYING"] = tree / "desktop/COPYING"
+        with zipfile.ZipFile(dest / name, "x") as archive:
+            for relative, path in sorted(members.items()):
+                entry = zipfile.ZipInfo(relative, time.gmtime(max(epoch, 315532800))[:6])
+                entry.external_attr = (0o100000 | permissions(path)) << 16
+                archive.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    lines = []
+    for filename in sorted([BUNDLE, *EXTENSIONS.values()]):
+        with (dest / filename).open("rb") as src:
+            digest = hashlib.file_digest(src, "sha256").hexdigest()
+        lines.append(f"{digest}  {filename}\n")
+    with (dest / "SHA256SUMS").open("x") as sums:
+        sums.writelines(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="New or empty directory outside the checkout")
+    dest = parser.parse_args().output.expanduser().resolve()
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        parser.error("Use an x86-64 Linux build host")
+    if dest.is_relative_to(ROOT) or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
+        parser.error("Output must be a new or empty directory outside the checkout")
+    if git("rev-parse", "--show-prefix").strip() or git("status", "--porcelain", "-uno"):
+        parser.error("Run from a clean standalone Git checkout")
+    revision = git("rev-parse", "HEAD").decode().strip()
+    epoch = int(git("show", "-s", "--format=%ct", revision))
+    dest.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix=".matrix-", dir=dest.parent) as folder:
+        tree = Path(folder) / "Matrix"
+        tree.mkdir()
+        files = export(tree, revision)
+        build(tree, files, epoch)
+        package(tree, files, dest, epoch)
+    print(f"Built {revision} in {dest}")
+
+
+if __name__ == "__main__":
+    main()

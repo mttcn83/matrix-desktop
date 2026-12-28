@@ -1,0 +1,87 @@
+/* Matrix for Fedora. Leave the light and high-contrast palettes alone. */
+@media (prefers-color-scheme: dark) and (prefers-contrast: no-preference) {
+  :root {
+    --window-bg-color: #0b0b0b;
+    --window-fg-color: #f5f4ef;
+    --view-bg-color: #070707;
+    --view-fg-color: var(--window-fg-color);
+    --headerbar-bg-color: #111111;
+    --headerbar-fg-color: var(--window-fg-color);
+    --headerbar-backdrop-color: var(--window-bg-color);
+    --headerbar-border-color: #303030;
+    --headerbar-shade-color: rgb(255 255 255 / 8%);
+    --headerbar-darker-shade-color: rgb(255 255 255 / 12%);
+    --sidebar-bg-color: #131313;
+    --sidebar-fg-color: var(--window-fg-color);
+    --sidebar-backdrop-color: #101010;
+    --sidebar-border-color: rgb(255 255 255 / 8%);
+    --sidebar-shade-color: rgb(0 0 0 / 27%);
+    --secondary-sidebar-bg-color: #161616;
+    --secondary-sidebar-fg-color: var(--window-fg-color);
+    --secondary-sidebar-backdrop-color: #121212;
+    --secondary-sidebar-border-color: var(--sidebar-border-color);
+    --secondary-sidebar-shade-color: var(--sidebar-shade-color);
+    --card-bg-color: #1c1c1c;
+    --card-fg-color: var(--window-fg-color);
+    --card-shade-color: rgb(0 0 0 / 24%);
+    --dialog-bg-color: #161616;
+    --dialog-fg-color: var(--window-fg-color);
+    --popover-bg-color: #1c1c1c;
+    --popover-fg-color: var(--window-fg-color);
+    --active-toggle-bg-color: #424242;
+    --active-toggle-fg-color: white;
+    --accent-bg-color: #d82d20;
+    --accent-fg-color: white;
+    --accent-color: #ff7064;
+    --matrix-led: #ff4235;
+    --border-opacity: 12%;
+    --dim-opacity: 67%;
+  }
+
+  /* Save the dot face for permanent headings, never entry text or results. */
+  headerbar windowtitle label.title,
+  headerbar > windowhandle > box > widget > label.title {
+    font-family: "Doto", "Geist", sans-serif;
+    font-weight: 900;
+    font-size: 1.2em;
+    padding-left: 3px;
+    padding-right: 3px;
+    letter-spacing: 0.4px;
+  }
+
+  .navigation-sidebar > row:selected {
+    background-color: #2a2a2a;
+    color: var(--window-fg-color);
+    --pixel: radial-gradient(circle, var(--matrix-led) 1.4px, transparent 1.6px);
+    background-image: var(--pixel), var(--pixel), var(--pixel);
+    background-repeat: no-repeat;
+    background-size: 4px 4px;
+    background-position: 3px calc(50% - 5px), 3px 50%, 3px calc(50% + 5px);
+  }
+  .navigation-sidebar > row:selected:dir(rtl) { background-position: calc(100% - 3px) calc(50% - 5px), calc(100% - 3px) 50%, calc(100% - 3px) calc(50% + 5px); }
+  .navigation-sidebar > row:selected:hover { background-color: #333333; }
+  .navigation-sidebar > row:selected:active { background-color: #393939; }
+  .navigation-sidebar > row:selected image.sidebar-icon,
+  .navigation-sidebar > row:selected image:first-child { color: var(--matrix-led); }
+
+  /* The slider keeps its native motion, dimensions and focus ring. */
+  switch:checked { background-color: var(--matrix-led); }
+  switch > slider {
+    background-color: #f5f4ef;
+    --pixel: radial-gradient(circle, #272727 1.05px, transparent 1.3px);
+    --row: var(--pixel), var(--pixel), var(--pixel);
+    --low: calc(50% - 4px);
+    --high: calc(50% + 4px);
+    background-image: var(--row), var(--row), var(--row);
+    background-size: 4px 4px;
+    background-repeat: no-repeat;
+    background-position:
+      var(--low) var(--low), 50% var(--low), var(--high) var(--low),
+      var(--low) 50%, 50% 50%, var(--high) 50%,
+      var(--low) var(--high), 50% var(--high), var(--high) var(--high);
+  }
+  windowcontrols > button > image { background-color: rgb(255 255 255 / 8%); }
+  windowcontrols > button:hover > image { background-color: rgb(255 255 255 / 19%); }
+  windowcontrols > button.close:hover > image { background-color: var(--accent-bg-color); color: white; }
+  windowcontrols > button:active > image { background-color: rgb(255 255 255 / 28%); }
+}

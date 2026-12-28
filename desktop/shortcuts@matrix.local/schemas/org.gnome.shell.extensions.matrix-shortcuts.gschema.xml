@@ -1,0 +1,7 @@
+<schemalist>
+ <schema id="org.gnome.shell.extensions.matrix-shortcuts" path="/org/gnome/shell/extensions/matrix-shortcuts/">
+  <key name="matrix-close-under-pointer" type="as"><default>['&lt;Super&gt;q']</default></key>
+  <key name="matrix-force-quit" type="as"><default>['&lt;Super&gt;&lt;Control&gt;q']</default></key>
+  <key name="matrix-monitor-shot" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;s','&lt;Super&gt;&lt;Shift&gt;x']</default></key>
+ </schema>
+</schemalist>

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Matrix Files
+GenericName=File Manager
+Comment=Browse files, check drive space and find large folders
+Exec=/usr/bin/python3 -IB "@APP@/app.py" -- %U
+Icon=io.local.MatrixFiles
+Terminal=false
+Categories=System;FileTools;FileManager;GTK;
+Keywords=Files;Explorer;Disk;Usage;Folders;Storage;Drives;Search;
+StartupNotify=true
+StartupWMClass=io.local.MatrixFiles

@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.log
+*.tmp
+*.swp
+*.zip
+*.tar.gz
+*.png
+*.mp4
+*.gif
+.env*
+/dist/
+.scratch/
+gschemas.compiled

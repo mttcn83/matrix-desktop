@@ -1,0 +1,65 @@
+/* Keep GNOME's two independent click targets on split toggles. */
+.quick-settings.popup-menu-content, .quick-settings {
+    background-color: #0b0b0b; color: #f6f5f1; border-radius: 25px;
+    font-family: Geist; border: 1px solid #363636; padding: 18px;
+    box-shadow: 0 6px 24px rgba(0,0,0,.34);
+}
+.quick-settings-grid { spacing-rows: 12px; spacing-columns: 12px; }
+.quick-settings-system-item .icon-button, .quick-settings .quick-toggle.button,
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button {
+    background-color: #222; color: #faf9f5; transition-duration: 135ms;
+}
+.quick-settings .quick-toggle.button { border-radius: 15px; }
+.quick-settings .quick-settings-system-item .power-item {
+    border-radius: 99px;
+}
+.quick-settings .power-item .quick-toggle-title {
+    font-family: Doto; font-weight: 900; font-size: 1.23em;
+}
+.quick-settings .quick-toggle-has-menu .quick-toggle:ltr { border-radius: 15px 0 0 15px; }
+.quick-settings .quick-toggle-has-menu .quick-toggle:rtl { border-radius: 0 15px 15px 0; }
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:ltr { border-radius: 0 15px 15px 0; }
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:rtl { border-radius: 15px 0 0 15px; }
+.quick-settings .quick-toggle-has-menu .quick-toggle:last-child { border-radius: 15px; }
+.quick-settings .quick-toggle-has-menu .quick-toggle-separator { background-color: #464646; }
+.quick-settings .quick-toggle-has-menu:checked .quick-toggle-separator { background-color: #c5c4bf; }
+.quick-settings-system-item .icon-button:hover, .quick-settings .quick-toggle.button:hover,
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:hover { background-color: #353535; }
+.quick-settings .quick-toggle.button:checked,
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked {
+    background-color: #efeee9; color: #111;
+}
+.quick-settings .quick-toggle:checked .quick-toggle-icon { color: #d72e21; }
+.quick-settings .quick-toggle.button:checked:hover,
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked:hover { background-color: #fff; }
+.quick-settings .quick-toggle.button:active, .quick-settings-system-item .icon-button:active,
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:active { background-color: #494949; }
+.quick-settings .quick-toggle.button:checked:active,
+.quick-settings .quick-toggle-has-menu .quick-toggle-menu-button:checked:active { background-color: #d0cfc9; }
+.quick-settings .quick-toggle-title { font-weight: 600; }
+.quick-settings .quick-toggle-subtitle { font-size: .88em; }
+.quick-settings .background-apps-quick-toggle.button { background-color: transparent; }
+.quick-settings .background-apps-quick-toggle.button:hover { background-color: #222; }
+.quick-settings .background-apps-quick-toggle.button:active { background-color: #353535; }
+.quick-toggle-menu .keyboard-brightness-level .icon-button { background-color: #303030; color: #faf9f5; }
+.quick-toggle-menu .keyboard-brightness-level .icon-button:hover { background-color: #484848; }
+.quick-toggle-menu .keyboard-brightness-level .icon-button:checked { background-color: #efeee9; color: #d72e21; }
+.quick-toggle-menu .keyboard-brightness-level .icon-button:checked:hover { background-color: white; }
+.quick-toggle-menu-container .quick-toggle-menu, .quick-toggle-menu, .quick-toggle-menu:insensitive {
+    background-color: #1a1a1a; color: #f6f5f1; border-radius: 17px; font-family: Geist;
+}
+.quick-toggle-menu .header .title { font-family: Doto; font-weight: 900; font-size: 1.35em; }
+.quick-toggle-menu .header .icon { background-color: #303030; color: #faf9f4; }
+.quick-toggle-menu .header .icon.active { background-color: #d42e22; color: white; }
+.quick-toggle-menu .popup-menu-item:focus, .quick-toggle-menu .popup-menu-item:hover { background-color: #313131; }
+.osd-window.matrix-osd .matrix-level-value {
+    margin: 0; font-family: Doto; font-size: 17px; font-weight: 900; color: #faf9f6; min-width: 45px;
+    text-align: right;
+}
+.osd-window.matrix-osd {
+    background-color: #060606; border: 1px solid #303030; color: #f7f6f1; border-radius: 24px;
+    margin: 9px 0 0; padding: 11px 17px; box-shadow: 0 3px 10px rgba(0,0,0,.35); spacing: 13px;
+}
+.osd-window.matrix-osd StIcon { icon-size: 22px; }
+.osd-window.matrix-osd .level { -barlevel-height: 10px; min-width: 142px; }
+.tube-action:checked { background-color: #331815; }

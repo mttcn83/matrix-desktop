@@ -1,0 +1,145 @@
+.tube-content { font-family: Geist; color: white; padding: 18px 21px 12px; spacing: 3px; }
+.tube-media,.tube-header { spacing: 13px; }
+.tube-switch { border-radius: 36px; }
+.tube-record { width: 70px; height: 70px; }
+.tube-track { spacing: 4px; }
+.tube-title, .tube-time, .tube-nav .tube-label, .tube-label { font-family: Doto; font-weight: 900; }
+.tube-title { font-size: 19px; max-width: 222px; }
+.tube-time { font-size: 30px; color: #ff5145; padding-right: 8px; }
+.tube-header .tube-title { font-size: 24px; }
+.tube-sub { color: #bcbbba; font-size: 14px; max-width: 205px; }
+.tube-content .peak-player { spacing: 3px; }
+.tube-content .peak-control { width: 38px; height: 42px; border-radius: 21px; }
+.tube-content .peak-play { width: 46px; height: 46px; border-radius: 23px; background-color: #e62d23; }
+.tube-content .peak-play:hover, .tube-content .peak-play:focus { background-color: #ff4f3f; }
+.tube-progress { spacing: 8px; }
+.tube-stamp { font-size: 12px; color: #d2d2d2; font-weight: 500; min-width: 28px; }
+.slider.tube-slider { -slider-handle-radius: 5px; height: 34px; }
+.tube-inline { spacing: 9px; }
+.tube-tools { height: 42px; spacing: 5px; padding: 2px 0 0; color: #cecece; }
+.tube-label { font-size: 18px; }
+.tube-action, .tube-inbox, .tube-timer { border-radius: 19px; height: 38px; }
+.tube-action, .tube-inbox, .tube-timer, .tube-switch,
+.tube-content .peak-control {
+    transition-duration: 130ms;
+}
+.tube-action { width: 38px; }
+.tube-inbox, .tube-timer { padding: 0 9px; }
+.tube-action:hover, .tube-action:focus, .tube-inbox:hover, .tube-inbox:focus, .tube-switch:hover,
+.tube-timer:hover,.tube-timer:focus { background-color: #202020; color: white; }
+.tube-action:checked, .tube-timer:checked { color: #ff4c40; }
+.tube-timer.focus-control { width: 30px; background-color: #e62d23; color: #fff; }
+#notification-container .message-header .message-source-title { font-family: Doto; font-weight: 900; font-size: 19px; color: #ff6458; }
+#notification-container .notification-banner {
+  margin-top: 9px; padding: 10px 16px; width: 442px; border-radius: 26px;
+  border: 1px solid #393939; background-color: #070707; color: #f5f4f0;
+  font-family: Geist; box-shadow: 0 12px 36px rgba(0,0,0,0.44);
+}
+#notification-container .notification-banner:hover { background-color: #0b0b0b; }
+#notification-container .notification-banner.message { background-color: #070707; }
+#notification-container .notification-banner .message-themed-icon { background-color: transparent; }
+#notification-container .notification-banner .notification-button { background-color: #161616; color: white; font-family: Geist; font-size: 14px; font-weight: 500; }
+#notification-container .notification-banner .notification-button:hover { background-color: #373737; }
+#notification-container .notification-banner .message-header { color: #e4e2df; }
+#notification-container .message-header .message-source-icon { color: #ff5144; icon-size: 17px; }
+#notification-container .message-header .message-source-title { font-size: 19px; color: #ff594a; font-weight: 900; }
+#notification-container .message-header .event-time { font-size: 12px; color: #a8a8a8; }
+#notification-container .notification-button { border-radius: 16px; background-color: #313131; color: #f4f3f0; margin: 3px; padding: 7px; }
+#notification-container .notification-button:hover { background-color: #484848; }
+.matrix-moving { background-color: rgba(15,15,15,0.66); border-radius: 18px; }
+.tube-nav { spacing: 4px; padding-bottom: 5px; }
+.tube-tip {
+    background-color: #0b0b0b; border: 1px solid #383838; padding: 5px 11px;
+    font-family: Geist; font-weight: 500; font-size: 13px; border-radius: 14px; color: #fff;
+}
+
+
+.tube-content { spacing: 3px; padding: 17px 20px 12px; }
+.tube-media, .tube-header { spacing: 15px; }
+.tube-record { width: 75px; height: 75px; }
+.tube-date { color: #c7c7c7; font-family: Geist; font-size: 14px; font-weight: 500; }
+.tube-readout { spacing: 7px; }
+.tube-digits { width: 156px; height: 42px; }
+.tube-title { font-family: Geist; font-size: 18px; font-weight: 600; color: white; }
+.tube-tools .tube-label { font-family: Geist; font-weight: 500; font-size: 14px; color: white; }
+.tube-content .peak-player .peak-control { width: 35px; height: 42px; }
+.tube-content .peak-player .peak-control.peak-play { width: 44px; height: 44px; border-radius: 22px; }
+.tube-timer.focus-control { width: 24px; height: 42px; border-radius: 21px; }
+
+/* Flat notification reader. The navigation, envelope and text share one
+ * background with the expanded island. */
+.tube-history { spacing: 8px; }
+.tube-history .tube-nav { spacing: 4px; padding-bottom: 0; }
+.tube-mail-heading, .tube-mail-index, .tube-mail-source {
+    font-family: Doto; font-size: 20px; font-weight: 900; color: #fafafa;
+}
+.tube-mail-index { padding-left: 9px; color: #ff6b5f; font-size: 19px; }
+.tube-mail-mark { width: 19px; height: 19px; }
+.tube-mail-message { spacing: 8px; }
+.tube-mail-body { spacing: 9px; }
+.tube-mail-open { padding: 5px 6px; border-radius: 10px; transition-duration: 120ms; }
+.tube-mail-open:hover, .tube-mail-open:focus, .tube-mail-item:hover, .tube-mail-item:focus {
+    background-color: #171717;
+}
+.tube-mail-copy { width: 286px; spacing: 3px; }
+.tube-mail-meta { spacing: 8px; }
+.tube-mail-source { font-size: 17px; max-width: 185px; color: #e2e2e2; }
+.tube-mail-date { font-family: Geist; font-weight: 450; font-size: 12px; color: #a7a7a7; }
+.tube-mail-title { font-family: Geist; font-weight: 600; font-size: 18px; max-width: 286px; max-height: 52px; color: white; }
+.tube-mail-bodytext { font-family: Geist; font-weight: 400; font-size: 14px; color: #c4c4c4;
+    max-width: 286px; max-height: 40px; }
+.tube-mail-actions { padding-left: 89px; spacing: 7px; }
+.tube-mail-action { min-height: 20px; padding: 6px 12px; border-radius: 16px;
+    background-color: #232323; color: #f5f5f5; transition-duration: 120ms; }
+.tube-mail-action:first-child { color: #101010; background-color: #f4f4f3; }
+.tube-mail-action:hover, .tube-mail-action:focus { background-color: #e83125; color: #fff; }
+.tube-mail-action-label { font-family: Geist; font-size: 13px; font-weight: 550; max-width: 84px; max-height: 36px; }
+.tube-mail-actions.wide { padding-left: 0; spacing: 6px; }
+.tube-mail-actions.wide .tube-mail-action { padding: 6px 9px; }
+.tube-mail-actions.wide .tube-mail-action-label { max-width: 122px; }
+.tube-mail-actions.single .tube-mail-action-label { max-width: 310px; }
+.tube-mail-queue { border-top: 1px solid #272727; padding-top: 5px; }
+.tube-mail-item { border-radius: 8px; transition-duration: 120ms; }
+.tube-mail-preview { width: 420px; height: 34px; padding: 0 8px; spacing: 10px; }
+.tube-mail-unread, .tube-mail-seen { width: 6px; height: 6px; border-radius: 3px; background-color: #ff4135; }
+.tube-mail-seen { background-color: #464646; }
+.tube-mail-name { font-family: Geist; font-size: 13px; font-weight: 550; max-width: 96px; color: #e7e7e7; }
+.tube-mail-summary { font-family: Geist; font-size: 13px; font-weight: 400; max-width: 212px; color: #b7b7b7; }
+
+/* Keep the transport and waveform still while the verse opens below it. */
+.tube-utilities { spacing: 1px; }
+.tube-utilities .tube-inline { spacing: 6px; }
+.tube-utilities .tube-inbox, .tube-utilities .tube-timer { padding: 0 6px; }
+.tube-utilities .tube-action { width: 32px; }
+.tube-lyric-hit { border-radius: 10px; transition-duration: 130ms; padding: 5px 0; }
+.tube-lyric-hit:hover, .tube-lyric-hit:focus { background-color: #222; }
+.tube-lyric-row { spacing: 12px; padding-left: 4px; }
+.tube-lyric-line { font-family: Geist; font-size: 19px; font-weight: 600; color: #faf9f6; max-height: 148px; }
+.tube-lyric-status { spacing: 8px; }
+.tube-lyric-heading { font-family: Geist; font-size: 19px; font-weight: 600; }
+.tube-lyric-detail { font-size: 14px; color: #b1b1b1; }
+.tube-lyric-footer { spacing: 4px; }
+.tube-lyric-footer .tube-inbox .tube-label { color: #ff6659; }
+
+/* Screenshot confirmation. The text always renders at its final scale. */
+.tube-shot-row { spacing: 16px; }
+.tube-shot-title { font-family: Geist; font-weight: 600; font-size: 16px; color: #faf9f6; }
+.tube-shot-size { font-family: Doto; font-weight: 900; font-size: 17px; color: #d1d0cd; }
+
+/* System activity lives on a separate island page. */
+.sys-detail { spacing: 1px; }
+.sys-row { border-radius: 10px; color: #eee; transition-duration: 145ms; }
+.sys-row:hover, .sys-row:focus { background-color: #181818; }
+.sys-line { spacing: 10px; padding: 0 6px; height: 34px; }
+.sys-name { width: 54px; font-family: Doto; font-weight: 900; font-size: 18px; }
+.sys-row:checked .sys-name { color: #ff6258; }
+.sys-percent { width: 43px; font-size: 15px; font-weight: 600; text-align: right; }
+.sys-meter { height: 8px; width: 120px; }
+.sys-info { width: 116px; text-align: right; font-size: 13px; color: #c6c6c4; }
+.sys-degrees { width: 50px; text-align: right; font-weight: 550; font-size: 14px; }
+.sys-footer { spacing: 7px; }
+.sys-heading { font-family: Doto; font-weight: 900; font-size: 18px; color: #dcdcdc; }
+.sys-process-label { font-size: 14px; color: #eee; }
+.sys-chart { padding: 6px 7px; spacing: 5px; }
+.sys-graph { height: 54px; }
+.sys-caption { font-size: 12px; color: #c6c6c4; }

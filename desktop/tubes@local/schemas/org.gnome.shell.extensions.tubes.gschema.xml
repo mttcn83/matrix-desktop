@@ -1,0 +1,23 @@
+<schemalist>
+  <schema id="org.gnome.shell.extensions.tubes" path="/org/gnome/shell/extensions/tubes/">
+    <key name="tubes-launcher" type="as"><default>['&lt;Super&gt;slash']</default></key>
+    <key name="tubes-overview" type="as"><default>['&lt;Super&gt;w']</default></key>
+    <key name="tubes-island" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;slash']</default></key>
+    <key name="tubes-lyrics" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;y']</default></key>
+    <key name="tubes-monitor" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;u']</default></key>
+    <key name="lyrics-online" type="b">
+      <default>false</default>
+      <summary>Look up missing lyrics online using track metadata</summary>
+    </key>
+    <key name="lyrics-local-worker" type="b">
+      <default>false</default>
+      <summary>Run a separately installed local timing worker</summary>
+    </key>
+    <key name="lyrics-tab-bridge" type="b">
+      <default>false</default>
+      <summary>Share lyric cues with a separately installed local browser bridge</summary>
+    </key>
+    <key name="clock-position" type="(dd)"><default>(-1.0, -1.0)</default></key>
+    <key name="timer-minutes" type="i"><range min="1" max="120"/><default>25</default></key>
+  </schema>
+</schemalist>

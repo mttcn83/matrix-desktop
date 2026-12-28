@@ -1,0 +1,310 @@
+import os,sys,time,traceback
+from pathlib import Path
+sys.path.insert(0, os.environ['APP_ROOT'])
+from app import Application, HOME, GLib, Gtk, Gio, Gdk, Location
+from core import file_uri
+run=Path(os.environ['RUN'])
+assert HOME==run/'home' and os.environ['XDG_RUNTIME_DIR']==str(run/'run')
+
+def shot(window, name):
+    paint=Gtk.WidgetPaintable.new(window)
+    w,h=window.get_width(),window.get_height()
+    snap=Gtk.Snapshot()
+    paint.snapshot(snap,w,h)
+    node=snap.to_node()
+    texture=window.get_renderer().render_texture(node,None)
+    assert texture.save_to_png(str(run/(name+'.png')))
+    print('render',name,w,h,flush=True)
+
+def until(fn, message, timeout=4):
+    deadline=time.monotonic()+timeout
+    while not fn():
+        assert time.monotonic()<deadline, message
+        yield 20
+    print('ok',message,flush=True)
+
+def suite():
+    w=app.get_active_window()
+    b=w.current
+    yield from until(lambda:not b.loading and b.store.get_n_items()>=8,'home displayed')
+    yield 320
+    shot(w,'home')
+    w.set_grid(False)
+    yield from until(lambda:not b.loading,'list')
+    yield 230
+    shot(w,'list')
+    w.disks()
+    yield from until(lambda:not b.loading,'disks')
+    yield 250
+    shot(w,'disks')
+    b.analyze(HOME)
+    yield from until(lambda:b.scan,'analysis')
+    yield 230
+    shot(w,'analysis')
+    from browser import share_text
+    assert share_text(.00012) == '<0.1%' and share_text(.9999) == '>99.9%'
+    assert share_text(.25) == '25.0%' and share_text(0) == '0%'
+    b.modes[1].emit('clicked')
+    yield 230
+    shot(w,'largest')
+    b.activate(b.store.get_item(0))
+    yield from until(lambda:not b.loading and b.selected(),'reveal file')
+    yield 250
+    shot(w,'reveal')
+    yield from until(lambda: b.selected()[0].name=='Cut 04.mov','largest file selected')
+    b.travel(-1)
+    yield from until(lambda:b.scan and b.largest,'Back restores largest files')
+    b.modes[0].emit('clicked')
+    b.activate(b.store.get_item(0))
+    yield from until(lambda:b.scan and b.loc.path==HOME/'Videos','drill down')
+    b.navigate(HOME/'not there')
+    yield from until(lambda: not b.loading and b.extras,'missing folder')
+    yield 160
+    shot(w,'error')
+    b.travel(-1)
+    yield from until(lambda:b.scan,'back recovers')
+    w.places[HOME].emit('clicked')
+    yield from until(lambda:b.loc.path==HOME and not b.loading,'sidebar home')
+    w.edit(True)
+    w.entry.set_text('practice')
+    w.entry.emit('activate')
+    yield from until(lambda:not b.loading and b.loc.kind=='search' and b.store.get_n_items()==1,'deep search')
+    assert b.store.get_item(0).name=='Practice.wav' and b.hint.get_text().startswith('1 match') and not b.hint.get_text().startswith('1 matches')
+    yield 140
+    shot(w,'search')
+    for code in ('z','l','b','q','p','a'):
+        (HOME/'Documents'/(code+'.test')).touch()
+    w.edit(True)
+    w.entry.set_text('.test')
+    w.entry.emit('activate')
+    yield from until(lambda: not b.loading and b.store.get_n_items()==6,'all search batches')
+    assert [it.name for it in b.store]==[c+'.test' for c in 'ablpqz']
+    b.travel(-1)
+    b.travel(-1)
+    yield from until(lambda:not b.loading,'home again')
+    w.edit()
+    w.entry.set_text('~/Documents')
+    w.entry.emit('activate')
+    yield from until(lambda: not b.loading and b.loc.path == HOME/'Documents','address bar')
+    w.set_grid(True)
+    yield from until(lambda: not b.loading and b.grid,'grid')
+    x=HOME/'Documents'
+    def choose(name):
+        for n,i in enumerate(b.store):
+            if i.name==name:
+                b.selection.select_item(n,True)
+                return
+        raise AssertionError(name)
+    def done():
+        return not b.loading and w.task is None
+    def respond(text):
+        d=w.get_visible_dialog()
+        assert d
+        entry=d.get_extra_child()
+        entry.set_text(text)
+        assert d.get_response_enabled('ok')
+        d.emit('response','ok')
+        d.force_close()
+    w.ask_name('mkdir')
+    yield 220
+    respond('Test folder')
+    yield from until(lambda:done() and (x/'Test folder').is_dir(),'create directory')
+    yield 300
+    w.ask_name('touch')
+    yield 220
+    respond("A ' α#file.txt")
+    yield from until(lambda:done() and (x/"A ' α#file.txt").is_file(),'new file')
+    yield 270
+    choose("A ' α#file.txt")
+    w.ask_name('rename')
+    yield 250
+    respond("A ' & B.txt")
+    yield from until(lambda:done() and (x/"A ' & B.txt").is_file() and not (x/"A ' α#file.txt").exists(),'rename special characters')
+    yield 230
+    choose("A ' & B.txt")
+    w.copy()
+    w.paste()
+    yield from until(lambda: done() and (x/"A ' & B (copy).txt").is_file(),'GTK clipboard paste same folder')
+    choose("A ' & B (copy).txt")
+    w.copy(True)
+    w.paste(x/'Test folder')
+    yield from until(lambda: done() and (x/'Test folder'/"A ' & B (copy).txt").is_file() and
+                     not (x/"A ' & B (copy).txt").exists(),'GTK clipboard cut and paste')
+    choose("A ' & B.txt")
+    w.trash()
+    yield 300
+    d=w.get_visible_dialog()
+    d.force_close()
+    yield 300
+    assert (x/"A ' & B.txt").exists() and w.task is None
+    w.trash()
+    yield 260
+    d=w.get_visible_dialog()
+    d.emit('response','trash')
+    d.force_close()
+    yield from until(lambda: done() and not (x/"A ' & B.txt").exists(),'trash and cancel trash')
+    yield 300
+    (x/'.hidden').write_text('test')
+    (x/'changed.txt').write_text('changed')
+    yield from until(lambda:done() and any(it.name=='changed.txt' for it in b.store),'folder monitor updated')
+    assert not any(it.name=='.hidden' for it in b.store)
+    b.analyze()
+    yield from until(lambda:b.scan,'scan with hidden files')
+    b.reveal_item(next(item for item in b.store if item.name=='.hidden'))
+    yield from until(lambda:done() and b.selected() and b.selected()[0].name=='.hidden','reveal hidden')
+    w.toggle_hidden()
+    yield from until(lambda:done(),'hidden toggle')
+    w.bookmark(x/'Test folder')
+    assert x/'Test folder' in w.bookmarks
+    from core import prefs
+    assert file_uri(x/'Test folder') in prefs()['bookmarks']
+    w.new_tab(HOME/'Pictures')
+    yield from until(lambda:w.current is not b and not w.current.loading,'new tab')
+    yield 660
+    shot(w,'tabs')
+    w.close_tab()
+    yield from until(lambda:w.current is b and w.tabs.get_n_pages()==1,'close tab')
+    w.disks()
+    yield from until(done,'disks again')
+    w.set_default_size(714,540)
+    yield 480
+    shot(w,'narrow')
+    b.navigate(x)
+    yield from until(done,'back to files')
+    w.more()
+    yield 320
+    shot(w,'menu')
+    yield 70
+    for ch in [w.menu_btn.get_first_child(),w.menu_btn.get_last_child()]:
+        if isinstance(ch,Gtk.Popover):
+            ch.popdown()
+    yield 200
+    w.set_grid(False)
+    yield from until(done,'list again')
+    b.change_sort('size')
+    yield 220
+    shot(w,'narrow-list')
+    b.analyze(HOME)
+    b.stop()
+    assert b.worker is None
+    b.navigate(HOME)
+    yield from until(lambda:done() and not b.scan and b.loc.kind=='folder','cancel scan and ignore stale data')
+    # Test the largest list size we normally encounter on the desktop.
+    big = HOME/'large'
+    big.mkdir()
+    for i in range(8000):
+        (big/f'Test-{i:05}.txt').touch()
+    start=time.monotonic()
+    b.navigate(big)
+    yield from until(lambda:done() and b.store.get_n_items()==8000,'large directory',10)
+    print('8k rows, total seconds',round(time.monotonic()-start,3))
+    w.set_grid(True)
+    yield from until(lambda:done() and b.store.get_n_items()==8000,'large grid',10)
+    b.view.scroll_to(7910,Gtk.ListScrollFlags.FOCUS,None)
+    yield 240
+    shot(w,'large-grid')
+    # Verify the system actually opens an existing directory in the same instance.
+    external=HOME/'External folder'
+    external.mkdir()
+    import subprocess
+    proc=subprocess.Popen(['/usr/bin/python3','-IB',str(Path(os.environ['APP_ROOT'])/'app.py'),str(external)])
+    yield from until(lambda:proc.poll()==0 and w.current.loc.path==external,'second invocation opens correct tab')
+    w.close_tab()
+    yield from until(lambda:w.current==b,'returns to existing tab')
+    b.navigate(x)
+    yield from until(done,'return from large directory')
+    yield 150
+    w.context(b, 63, 52)
+    yield 250
+    pop=b.scroller.get_last_child()
+    assert isinstance(pop,Gtk.Popover) and pop.get_visible()
+    assert b.selection.get_selection().get_size()==1
+    pop.popdown()
+    yield 180
+    w.properties()
+    yield 220
+    assert w.get_visible_dialog()
+    w.get_visible_dialog().force_close()
+    yield 250
+    w.ask_name('touch')
+    yield 220
+    before=(x/'changed.txt').read_bytes()
+    respond('changed.txt')
+    yield from until(lambda:done() and w.get_visible_dialog() and w.get_visible_dialog().get_heading()=='Operation stopped',
+                     'duplicate refused with visible error')
+    assert (x/'changed.txt').read_bytes()==before
+    w.get_visible_dialog().force_close()
+    yield 250
+    b.navigate(HOME)
+    yield from until(done,'return home')
+    w.toggle_hidden()
+    b.analyze()
+    yield from until(lambda:b.scan,'scan before leaving tab')
+    Gtk.Settings.get_default().set_property('gtk-enable-animations',False)
+    def key(keyval,flags=Gdk.ModifierType.CONTROL_MASK):
+        assert w.key(None,keyval,0,flags)
+    key(Gdk.KEY_l)
+    w.entry.set_text(str(HOME))
+    w.entry.emit('activate')
+    yield from until(lambda:done() and b.loc.path==HOME,'Ctrl+L with reduced motion')
+    key(Gdk.KEY_f)
+    w.entry.set_text('Notes.txt')
+    w.entry.emit('activate')
+    yield from until(lambda:done() and b.store.get_n_items()==1,'Ctrl+F with reduced motion')
+    # Use a disposable local viewer for testing external application activation.
+    from gi.repository import GioUnix
+    assert Gio.AppInfo.get_default_for_type('text/plain',False).get_id()=='test-matrix-viewer.desktop'
+    print('viewer',b.store.get_item(0).uri,flush=True)
+    b.view.emit('activate',0)
+    yield 360
+    print('toasts',w.last_toast.get_title() if w.last_toast else 'none',flush=True)
+    yield from until(lambda:(run/'viewer-result').exists(),'external text viewer launched')
+    assert Path((run/'viewer-result').read_text())==HOME/'Notes.txt'
+    # Walk through the compact path menu and the two actionable empty states.
+    deep = HOME/'Music'/'Albums'/'Drafts'/'Mixes'
+    deep.mkdir(parents=True)
+    b.navigate(deep)
+    yield from until(lambda:done() and b.loc.path==deep,'deep folder')
+    yield 120
+    page=b.scroller.get_child()
+    if isinstance(page,Gtk.Viewport):
+        page=page.get_child()
+    page.get_child().emit('clicked')
+    yield from until(lambda:w.get_visible_dialog() is not None,'empty folder action')
+    w.get_visible_dialog().force_close()
+    yield 100
+    overflow=w.crumbs.get_first_child()
+    overflow.emit('clicked')
+    yield 100
+    menu=overflow.get_last_child()
+    assert isinstance(menu,Gtk.Popover)
+    items=menu.get_child().get_child()
+    if isinstance(items,Gtk.Viewport):
+        items=items.get_child()
+    items.get_first_child().emit('clicked')
+    yield from until(lambda:done() and b.loc.path==deep.parent.parent,'jump to hidden ancestor')
+    b.navigate(Location('search',deep,'absent-mix'))
+    yield from until(done,'empty search')
+    page=b.scroller.get_child()
+    if isinstance(page,Gtk.Viewport):
+        page=page.get_child()
+    page.get_child().emit('clicked')
+    assert w.mode=='search' and w.entry.get_text()=='absent-mix'
+    w.close()
+    print('FILE-QA PASS',flush=True)
+
+def start(*_):
+    seq=suite()
+    def tick():
+        try:
+            GLib.timeout_add(next(seq),tick)
+        except StopIteration:
+            app.quit()
+        except Exception:
+            traceback.print_exc()
+            app.quit()
+        return False
+    GLib.idle_add(tick)
+app=Application()
+app.connect_after('activate',start)
+app.run(['matrix-files'])

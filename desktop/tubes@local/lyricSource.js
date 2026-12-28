@@ -1,0 +1,190 @@
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+// Only these four fields can leave the machine. In particular, never send an
+// MPRIS URL, browser origin, window title or path to the lookup process.
+export function recording(entry) {
+    if (!entry) return null;
+    const title=entry.hasTitle ? entry.title.trim() : '';
+    const artist=entry.artist.trim();
+    const album=entry.album.trim();
+    const duration=Math.round(entry.length);
+    const identity=JSON.stringify([artist,title,album,duration]);
+    const key=GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256,identity,-1);
+    let localName=[artist,title].filter(Boolean).join(' - ').replace(/[\/\\\x00-\x1f]/gu,'_');
+    if (!localName || new TextEncoder().encode(localName).length>240)
+        localName=key;
+    // The path stays outside request, which is the metadata lookup input.
+    return {key,audio:entry.audio ?? null,request:{title,artist,album,duration,localName}};
+}
+
+const now=()=>GLib.get_monotonic_time()/1000;
+const empty=status=>({status,source:'',synced:false,lines:[]});
+
+// The provider has no background daemon. There is at most one cancellable
+// lookup, and its result can only be delivered to its original recording.
+export class LyricSource {
+    constructor(owner,onChange) {
+        this.onChange=onChange;
+        this.path=owner.dir.get_child('lyrics.py').get_path();
+        this.settings=owner.config;
+        this.cache=new Map();
+        this.directory=GLib.build_filenamev([GLib.get_user_data_dir(),'tubes-matrix','lyrics']);
+        const runtime=GLib.build_filenamev([GLib.get_user_data_dir(),'tubes-matrix','pico']);
+        this.reader=[runtime+'/.venv/bin/python','-IB',runtime+'/reader.py'];
+        this.networkId=this.settings.connect('changed::lyrics-online',()=>{
+            this.cache.clear();
+            if (this.track) this.load(this.track,true);
+        });
+        // Revoking access kills a running job and restores the original cues.
+        // Reuse the lookup result so this switch never triggers a web request.
+        this.workerId=this.settings.connect('changed::lyrics-local-worker',()=>{
+            if (!this.track || !this.original) return;
+            this.cancel();
+            this.deliver(this.track,this.original);
+        });
+    }
+
+    watch() {
+        if (this.monitor) return;
+        try {
+            GLib.mkdir_with_parents(this.directory,0o700);
+            this.monitor=Gio.File.new_for_path(this.directory)
+                .monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES,null);
+            this.monitor.connect('changed',(_monitor,file,other)=>{
+                const names=[file,other].map(f=>f?.get_basename()).filter(Boolean);
+                const matches=t=>names.some(n=>n.startsWith(t.request.localName+'.') &&
+                    /^(lrc|txt|flac|wav|mp3|ogg|opus)$/.test(n.slice(t.request.localName.length+1)));
+                for (const [key,item] of this.cache)
+                    if (matches(item.track)) this.cache.delete(key);
+                if (!this.track || !matches(this.track)) return;
+                // Coalesce a whole write/rename burst from a local aligner.
+                this.cancel();
+                this.original=null;
+                this.pending=GLib.timeout_add(GLib.PRIORITY_DEFAULT,120,()=>{
+                    this.pending=0;
+                    this.load(this.track,true);
+                    return GLib.SOURCE_REMOVE;
+                });
+            });
+        } catch (e) {
+            console.warn('Matrix cannot watch the local lyrics directory: '+e.message);
+        }
+    }
+
+    load(track,force=false) {
+        if (!track || (!force && this.track?.key===track.key && this.track.audio===track.audio)) return;
+        this.cancel();
+        this.track=track;
+        this.original=null;
+        this.watch();
+        const hit=this.cache.get(track.key);
+        if (!force && hit && hit.until>now()) {
+            this.deliver(track,hit.data);
+            return;
+        }
+        if (!track.request.title) {
+            this.onChange(empty('metadata'));
+            return;
+        }
+        this.onChange(empty('loading'));
+        // A burst of Next presses should only look up the last track.
+        this.pending=GLib.timeout_add(GLib.PRIORITY_DEFAULT,force ? 1 : 170,()=>{
+            this.pending=0;
+            this.run(track);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    invoke(command,input,timeout,receive) {
+        let job;
+        try {
+            job=Gio.Subprocess.new(command,
+                Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+        } catch {
+            receive(null);
+            return;
+        }
+        this.job=job;
+        this.deadline=GLib.timeout_add(GLib.PRIORITY_DEFAULT,timeout,()=>{
+            this.deadline=0;
+            job.force_exit();
+            return GLib.SOURCE_REMOVE;
+        });
+        job.communicate_utf8_async(JSON.stringify(input),null,(proc,res)=>{
+            let data;
+            try {
+                const [,output]=proc.communicate_utf8_finish(res);
+                if (this.job!==proc) return;
+                if (proc.get_successful()) data=JSON.parse(output);
+            } catch {
+                // Do not print a failed response, which could include lyrics.
+            }
+            if (this.job!==proc) return;
+            this.job=null;
+            if (this.deadline) GLib.Source.remove(this.deadline);
+            this.deadline=0;
+            receive(data);
+        });
+    }
+
+    // Display the existing lines immediately. The optional worker receives
+    // plain text locally and returns times alone. Never replace a local LRC.
+    deliver(track,data) {
+        this.original=data;
+        this.onChange(data);
+        if (this.track!==track || !data.lines.length || (data.synced && data.source==='Local') ||
+            !this.settings.get_boolean('lyrics-local-worker')) return;
+        const lines=data.lines.map(line=>line.text).filter(text=>text && !/^\[.*\]$/.test(text));
+        if (!lines.length || !GLib.file_test(this.reader[2],GLib.FileTest.IS_REGULAR)) return;
+        const {duration,localName}=track.request;
+        const music=GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC);
+        this.invoke(this.reader,{lines,duration,localName,music,audio:track.audio},120000,times=>{
+            if (this.track!==track || !Array.isArray(times) || times.length!==lines.length ||
+                times.some((t,i)=>!Number.isSafeInteger(t) || t<0 || (i && t<=times[i-1]))) return;
+            this.onChange({...data,synced:true,aligned:true,
+                lines:lines.map((text,i)=>({text,time:times[i]}))});
+        });
+    }
+
+    run(track) {
+        const online=this.settings.get_boolean('lyrics-online') && !(this.limitedUntil>now());
+        this.invoke(['/usr/bin/python3','-I',this.path],{...track.request,online},16000,data=>{
+            if (!Array.isArray(data?.lines)) data=empty('failed');
+            if (data.retryAfter) this.limitedUntil=now()+1000*data.retryAfter;
+            else if (data.status==='limited') this.limitedUntil=now()+60000;
+            if (data.status==='local-only' && this.limitedUntil>now() && this.settings.get_boolean('lyrics-online'))
+                data=empty('limited');
+            const ttl=({ok:1800000,instrumental:1800000,missing:300000,limited:60000})[data.status];
+            if (ttl) {
+                this.cache.delete(track.key);
+                if (this.cache.size>=12) this.cache.delete(this.cache.keys().next().value);
+                this.cache.set(track.key,{track,data,until:now()+ttl});
+            }
+            this.deliver(track,data);
+        });
+    }
+
+    cancel() {
+        for (const key of ['pending','deadline']) {
+            if (this[key]) GLib.Source.remove(this[key]);
+            this[key]=0;
+        }
+        this.job?.force_exit();
+        this.job=null;
+    }
+
+    stop() {
+        this.cancel();
+        this.original=null;
+        this.track=null;
+    }
+
+    destroy() {
+        this.stop();
+        this.monitor?.cancel();
+        this.settings.disconnect(this.networkId);
+        this.settings.disconnect(this.workerId);
+        this.cache.clear();
+    }
+}

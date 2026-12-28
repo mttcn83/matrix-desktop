@@ -1,0 +1,58 @@
+# Matrix Desktop
+
+Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
+
+## Start here
+
+1. Download **Matrix-Setup-Fedora-x86_64.tar.gz** from the [latest release](../../releases/latest). This bundle includes the two compiled programs. The automatic GitHub source archives require a build.
+2. Extract the archive. Open the **Matrix** folder, right-click **Matrix-Setup** and choose **Run as a Program**. You can also run `./Matrix-Setup` from that folder.
+3. Take the four-page tour or go straight to **Choose components**. Use **Select all** for the full setup, including the folder handler and the Ptyxis profile. Then choose **Install Matrix**.
+4. Save your work. Choose **Log out…** to open GNOME’s confirmation or **Later** to keep working. Sign back in for Shell to pick up the changes.
+
+Run `./Matrix-Setup --tour` to replay just the tour. The previews use illustrative data. You can inspect the tour without installing anything.
+
+### What you need
+
+The binary bundle targets Fedora Workstation 45 on x86-64 with GNOME Shell 51. Use your regular desktop account. The wizard uses the system Python 3, PyGObject, GTK 4, libadwaita, Pycairo and the GI Cairo bridge. On a minimal Fedora installation, these packages provide the UI.
+
+```bash
+sudo dnf install python3-gobject python3-cairo gtk4 libadwaita
+```
+
+If a selected component needs Fish, Ptyxis or desktop entry utilities, the wizard offers to install the missing Fedora packages. This requires a separate approval and may need a network connection. All desktop customization happens in your account. If extensions are globally disabled, enable them in the Extensions app after signing in.
+
+### What changes
+
+| Component | How to use it |
+| --- | --- |
+| [Desktop](desktop/README.md) | Press **Super** to search, **Super + W** for workspaces or **Super + Shift + /** to pin the island. Drag the clock to move it. |
+| [Activity panel](desktop/tubes@local/NOTES.md) | Use the player, local lyrics, inbox and focus timer. Open System with **Super + Shift + U**. Sensor availability depends on hardware and drivers. |
+| Shortcuts | **Super + Shift + S** captures the monitor under the pointer. **Super + Q** closes the window under the pointer. **Super + Ctrl + Q** force quits the focused app and can discard unsaved work. |
+| [Wallpaper](desktop/wallpaper/CREDITS.md) and GTK | The wallpaper option sets the dark artwork in both appearance modes. The GTK option styles supported apps. The desktop option selects GNOME dark mode. |
+| [Matrix Files](files/README.md) | Use tabs, search and bookmarks. Press **Ctrl + U** to find large files and **Ctrl + Shift + D** to compare drives. Changing the folder handler is optional. |
+| [Terminal](terminal/README.md) | Start Fish or run `picofetch --welcome`. The optional Ptyxis profile adjusts terminal preferences and selects Fish inside Ptyxis. Your account login shell stays unchanged. |
+
+### Recovery and privacy
+
+Setup checks for conflicting files first. Existing Matrix installations can be upgraded. It backs up the files and preferences it replaces in the user state directory, normally `~/.local/state/matrix-setup/`. Use **Open recovery folder** after installation to find the saved copies and their `restore.json` inventory. Keep that directory private. A failed installation attempts to restore the previous state. System packages approved separately stay installed.
+
+To revert just the folder association or Ptyxis defaults, run the corresponding command from the extracted Matrix folder.
+
+```bash
+python3 -IB files/packaging/defaults.py restore
+./terminal/profile.py --restore
+```
+
+The shell uses icons installed on your system. Local lyric files work offline. Online lookups and external timing tools are opt-in. The release contains no model, browser bridge, personal documents, saved settings, history or telemetry. See the [security notes](SECURITY.md) and [license inventory](LICENSE.md).
+
+## Build from a checkout
+
+Use Linux, a Rust 2024 toolchain, GCC, Python 3.11 or later, Pycairo, fontTools and GLib development tools. Build in a clean checkout with an empty output directory outside it.
+
+```bash
+python3 -B release.py ../matrix-release
+cd ../matrix-release
+sha256sum -c SHA256SUMS
+```
+
+The packager builds from the committed revision. It also produces two standalone extension ZIPs for manual installation. The [desktop](desktop/README.md), [file manager](files/README.md) and [terminal](terminal/README.md) have their own verification guides. Run `bash setup/qa.sh` in an extracted bundle to exercise the wizard with a disposable home directory and headless Mutter. The test uses the Files QA dependencies and replaces the logout call with a test double.

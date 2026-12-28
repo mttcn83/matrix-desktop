@@ -1,0 +1,435 @@
+"""User-scoped Matrix installer. Importing and checking a plan never change settings."""
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DESKTOP = ROOT / 'desktop'
+TERMINAL = ROOT / 'terminal'
+FILES = ROOT / 'files'
+EXTENSIONS = {'shell': 'tubes@local', 'shortcuts': 'shortcuts@matrix.local'}
+APP = 'io.local.MatrixFiles'
+BUNDLE = 'Matrix-Setup-Fedora-x86_64.tar.gz'
+# Allow only exact, unedited files from the pre-release terminal to be upgraded.
+LEGACY = {
+    'matrix.fish': 'ae1ee51ff168f8ac30d134e0897490d32bda2129a5cda10ec264b267f8e4d7f5',
+    'fish_prompt.fish': 'e33da06709bffffaf0a3817648c939912774158ab05d578552b66cad38ba5d2b',
+    'fish_title.fish': 'a078498f95a450d000bacf6f3f1cef85faa6d9e2319842e57177c03c05b5585e',
+    'picofetch': 'aeb0c3b43d533aaca5a5dea8f2e41feaee1057487cb041560f74c5029d4548df',
+    'MatrixDots.ttf': '064bd1da0cbbef89811fdf2af961ac1fd3939669eb6646b6ba51286af9a09f15',
+}
+
+
+def run(*args, **kwargs):
+    result = subprocess.run(args, text=True, capture_output=True, timeout=90, **kwargs)
+    if result.returncode:
+        reason = (result.stderr or result.stdout).strip() or f'exit {result.returncode}'
+        raise RuntimeError(f'{args[0]} failed. {reason}')
+    return result.stdout.strip()
+
+
+def validate(path):
+    for p in (path, *path.parents):
+        if p.is_symlink():
+            raise ValueError(f'Keep the existing symbolic link at {p}.')
+        if p != path and p.exists() and not p.is_dir():
+            raise ValueError(f'Expected a directory at {p}.')
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+class Plan:
+    def __init__(self, selected):
+        self.selected = selected
+        self.home = Path.home()
+        self.data = Path(os.getenv('XDG_DATA_HOME') or self.home/'.local/share')
+        self.config = Path(os.getenv('XDG_CONFIG_HOME') or self.home/'.config')
+        self.state = Path(os.getenv('XDG_STATE_HOME') or self.home/'.local/state')
+        self.bin = self.home/'.local/bin'
+        self.fonts = self.data/'fonts/Matrix'
+        self.extensions = self.data/'gnome-shell/extensions'
+        self.runtime = self.data/'matrix-files'
+        self.appfile = self.data/f'applications/{APP}.desktop'
+        self.icon = self.data/f'icons/hicolor/scalable/apps/{APP}.svg'
+        self.launcher = self.bin/'matrix-files'
+        self.manifest = self.state/'matrix-setup/installed.json'
+        self.profile = self.state/'matrix-terminal/before.json'
+        self.defaults = self.state/'matrix-files/before-default/settings.json'
+        self.changes = {}
+        self.errors = []
+        self.fastfetch_skipped = False
+
+    def conflict(self, name, reason):
+        self.errors.append(f'{reason} Move it aside or deselect {name}.')
+
+    def file(self, name, src, dst):
+        if src.is_symlink() or not src.is_file():
+            raise ValueError(f'Missing {src.name}. Use {BUNDLE} from the release.')
+        validate(dst)
+        if dst.exists():
+            if not dst.is_file():
+                raise ValueError(f'Unexpected item at {dst}.')
+            old, new = digest(dst), digest(src)
+            if old == new and (src.name != 'picofetch' or os.access(dst, os.X_OK)):
+                return
+            if old not in (LEGACY.get(dst.name), self.managed.get(str(dst)), new):
+                raise ValueError(f'Existing file kept at {dst}.')
+        self.changes[dst] = (name, src)
+
+    def check(self, name):
+        if name in EXTENSIONS:
+            uuid = EXTENSIONS[name]
+            src, dst = DESKTOP/uuid, self.extensions/uuid
+            validate(dst)
+            for root in (src, dst):
+                if root == dst and not root.exists():
+                    continue
+                meta = root/'metadata.json'
+                if (not root.is_dir() or not meta.is_file() or any(p.is_symlink() for p in root.rglob('*'))
+                        or not (root/'extension.js').is_file()):
+                    raise ValueError(f'Unrecognized extension at {root}.')
+                info = json.loads(meta.read_text())
+                if info['uuid'] != uuid or info['settings-schema'] != json.loads((src/'metadata.json').read_text())['settings-schema']:
+                    raise ValueError(f'Extension identifier conflict at {root}.')
+            run('glib-compile-schemas', '--strict', '--dry-run', src/'schemas')
+            if name == 'shell':
+                for filename in ('Geist.ttf', 'Doto.ttf', 'Geist-OFL.txt', 'Doto-OFL.txt'):
+                    self.file(name, src/'fonts'/filename, self.fonts/filename)
+        elif name == 'wallpaper':
+            for filename in ('tubes-d.jxl', 'COPYING', 'CREDITS.md'):
+                self.file(name, DESKTOP/'wallpaper'/filename, self.data/'backgrounds/Matrix'/filename)
+        elif name == 'gtk':
+            for version in ('gtk-3.0', 'gtk-4.0'):
+                for filename in ('matrix.css', 'gtk.css'):
+                    self.file(name, DESKTOP/'app-theme'/version/filename, self.config/version/filename)
+        elif name == 'terminal':
+            self.file(name, TERMINAL/'picofetch', self.bin/'picofetch')
+            for script in ('conf.d/matrix', 'completions/picofetch', 'functions/fish_greeting',
+                           'functions/fish_prompt', 'functions/fish_right_prompt', 'functions/fish_title'):
+                src = TERMINAL/'fish'/f'{script}.fish'
+                self.file(name, src, self.config/src.relative_to(TERMINAL))
+            if (TERMINAL/'MatrixDots.ttf').is_file():
+                self.file(name, TERMINAL/'MatrixDots.ttf', self.fonts/'MatrixDots.ttf')
+            preset = self.config/'fastfetch/config.jsonc'
+            if (TERMINAL/'config.jsonc').is_file():
+                if any(p.is_symlink() for p in (preset, *preset.parents)) or preset.exists():
+                    self.fastfetch_skipped = True
+                else:
+                    self.file(name, TERMINAL/'config.jsonc', preset)
+        elif name == 'profile':
+            validate(self.profile)
+            self.file(name, TERMINAL/'matrix.palette', self.data/'org.gnome.Ptyxis/palettes/matrix.palette')
+            if self.profile.exists() and not re.fullmatch('[0-9a-f]{32}', json.loads(self.profile.read_text())['uuid']):
+                raise ValueError(f'Unrecognized profile record at {self.profile}.')
+        elif name == 'files':
+            engine = FILES/'engine/target/release/matrix-engine'
+            if not engine.is_file() or engine.is_symlink() or not os.access(engine, os.X_OK):
+                raise ValueError(f'Build the Rust engine first or download {BUNDLE}.')
+            if not (FILES/'engine/NOTICES.txt').is_file():
+                raise ValueError('Missing Rust dependency notices.')
+            for path in (self.runtime, self.appfile, self.icon, self.bin):
+                validate(path)
+            if self.runtime.exists():
+                app = self.runtime/'app.py'
+                if (not app.is_file() or any(p.is_symlink() for p in self.runtime.rglob('*'))
+                        or 'Matrix Files' not in app.read_text()[:200]
+                        or not (self.runtime/'matrix-engine').is_file()):
+                    raise ValueError(f'Unrecognized installation at {self.runtime}.')
+            if self.appfile.exists() and (not self.appfile.is_file() or not self.runtime.exists() or
+                    not (self.runtime/self.appfile.name).is_file() or
+                    self.appfile.read_bytes() != (self.runtime/self.appfile.name).read_bytes()):
+                raise ValueError(f'Existing launcher kept at {self.appfile}.')
+            if self.icon.exists() and (not self.icon.is_file() or
+                    digest(self.icon) != digest(FILES/'assets'/self.icon.name)):
+                raise ValueError(f'Existing icon kept at {self.icon}.')
+            if self.launcher.is_symlink():
+                if self.launcher.readlink() != self.runtime/'app.py':
+                    raise ValueError(f'Unrelated symbolic link at {self.launcher}.')
+            elif self.launcher.exists():
+                raise ValueError(f'Existing command at {self.launcher}.')
+        elif name == 'defaults':
+            for p in (self.defaults, self.config/'mimeapps.list', self.data/'applications/mimeapps.list'):
+                validate(p)
+
+    def prepare(self):
+        if not self.selected:
+            return ['Select at least one component.']
+        if os.geteuid() == 0:
+            return ['Run Matrix Setup as your desktop user, without sudo.']
+        if any(not p.is_absolute() for p in (self.home, self.config, self.data, self.state)):
+            return ['Use absolute paths for HOME and XDG folders.']
+        validate(self.manifest)
+        self.managed = json.loads(self.manifest.read_text()) if self.manifest.exists() else {}
+        if not isinstance(self.managed, dict):
+            return [f'Invalid installer record at {self.manifest}.']
+        if 'profile' in self.selected and 'terminal' not in self.selected:
+            self.errors.append('Select Terminal to use the Ptyxis profile.')
+        if 'defaults' in self.selected and 'files' not in self.selected:
+            self.errors.append('Select Matrix Files to change folder defaults.')
+        requirements = {
+            'shell': ['gnome-shell', 'glib-compile-schemas', 'fc-cache', 'gsettings'],
+            'shortcuts': ['gnome-shell', 'glib-compile-schemas', 'gsettings'],
+            'files': ['bash', 'desktop-file-validate', 'update-desktop-database'],
+            'defaults': ['gsettings'], 'terminal': ['fish'], 'profile': ['ptyxis', 'gsettings'],
+            'gtk': [], 'wallpaper': ['gsettings'],
+        }
+        for name in sorted(self.selected):
+            if name not in requirements:
+                self.errors.append(f'Unknown component {name}.')
+                continue
+            missing = [tool for tool in requirements[name] if not shutil.which(tool)]
+            if missing:
+                self.errors.append(f'Install {", ".join(missing)} or deselect {name}.')
+                continue
+            try:
+                self.check(name)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+                self.conflict(name, error)
+        if self.selected.intersection(EXTENSIONS) and shutil.which('gnome-shell'):
+            if not re.search(r'\b51(?:\.|\b)', run('gnome-shell', '--version')):
+                self.errors.append('The desktop extensions require GNOME Shell 51.')
+        if self.selected & {'shell', 'files', 'profile'}:
+            try:
+                run('/usr/bin/python3', '-IB', '-c',
+                    "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); "
+                    "from gi.repository import GdkPixbuf, GioUnix")
+            except (OSError, RuntimeError):
+                self.errors.append('Install Python 3 with PyGObject, GTK 4, libadwaita, GdkPixbuf and GioUnix.')
+        return self.errors
+
+
+def preflight(selected: set[str]) -> list[str]:
+    try:
+        return Plan(selected).prepare()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        return [str(error)]
+
+
+class Transaction:
+    """Back up only touched paths and settings. Reverse changes if a later step fails."""
+    def __init__(self, plan):
+        parent = plan.manifest.parent
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.backup = Path(tempfile.mkdtemp(prefix='backup-', dir=parent))
+        self.paths = {}
+        self.settings = {}
+        self.plan = plan
+        self.reset = []
+
+    def remember(self, path, *, move=False):
+        validate(path)
+        original = None
+        if path.exists():
+            original = self.backup/f'{len(self.paths):02d}-{path.name}'
+            if move:
+                shutil.move(path, original)
+            elif path.is_file():
+                shutil.copy2(path, original)
+            else:
+                raise ValueError(f'Expected a regular file at {path}.')
+        self.paths[path] = original
+
+    def save(self):
+        data = {'files': {str(p): old.name if old else None for p, old in self.paths.items()},
+                'settings': self.settings}
+        (self.backup/'restore.json').write_text(json.dumps(data, indent=2))
+
+    def get(self, schema, key):
+        value = run('gsettings', 'get', schema, key)
+        self.settings.setdefault(schema, {}).setdefault(key, value)
+        return value
+
+    def set(self, schema, key, value):
+        self.get(schema, key)
+        run('gsettings', 'set', schema, key, value)
+
+    def rollback(self):
+        failures = []
+        for obj, key in self.reset:
+            obj.reset(key)
+            obj.sync()
+        for path, old in reversed(self.paths.items()):
+            try:
+                if path.is_symlink():
+                    if path != self.plan.launcher or path.readlink() != self.plan.runtime/'app.py':
+                        raise ValueError(f'Symbolic link appeared at {path}')
+                    path.unlink()
+                elif path.is_dir():
+                    if path not in (self.plan.runtime, *(self.plan.extensions/u for u in EXTENSIONS.values())):
+                        raise ValueError(f'Directory appeared at {path}')
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+                if old:
+                    if old.is_dir():
+                        shutil.copytree(old, path)
+                    else:
+                        shutil.copy2(old, path)
+            except (OSError, ValueError) as error:
+                failures.append(str(error))
+        for schema, values in self.settings.items():
+            for key, old in values.items():
+                try:
+                    run('gsettings', 'set', schema, key, old)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    failures.append(str(error))
+        if self.plan.appfile in self.paths:
+            try:
+                run('update-desktop-database', self.plan.appfile.parent)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                failures.append(str(error))
+        return failures
+
+    def put(self, dest, source):
+        self.remember(dest)
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
+            try:
+                with source.open('rb') as src:
+                    shutil.copyfileobj(src, out)
+                out.flush()
+                os.fchmod(out.fileno(), 0o700 if dest.name == 'picofetch' else 0o600)
+                os.replace(out.name, dest)
+            finally:
+                Path(out.name).unlink(missing_ok=True)
+        self.plan.managed[str(dest)] = digest(source)
+
+
+def install_files(plan, tx, tmp):
+    # The packaging script creates its CLI symlink under HOME. Keep an existing
+    # matching symlink intact and generate the desktop entry for the real XDG path.
+    staged = tmp/'runtime'
+    run('bash', 'packaging/stage.sh', staged, cwd=FILES)
+    for path in (plan.runtime, plan.appfile, plan.icon):
+        tx.remember(path, move=True)
+    run('bash', 'packaging/install.sh', staged, cwd=FILES,
+        env={**os.environ, 'HOME': str(tmp), 'XDG_DATA_HOME': str(plan.data)})
+    if not plan.launcher.is_symlink():
+        plan.bin.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tx.remember(plan.launcher)
+        plan.launcher.symlink_to(plan.runtime/'app.py')
+
+
+def migrate_shortcuts(plan, tx, enabled):
+    """Retain customized bindings only from the exact pre-release companion."""
+    for uuid in enabled:
+        if not re.fullmatch('[a-z0-9]+-shortcuts@local', uuid):
+            continue
+        legacy = plan.extensions/uuid
+        script = legacy/'extension.js'
+        if not script.is_file() or digest(script) != 'e160e9f2a81e6b270583357f8d1324b145509a732bb8a033e9a3cc7fde466e7a':
+            continue
+        from gi.repository import Gio
+
+        def local_settings(root):
+            schema = json.loads((root/'metadata.json').read_text())['settings-schema']
+            source = Gio.SettingsSchemaSource.new_from_directory(str(root/'schemas'), None, False)
+            return Gio.Settings.new_full(source.lookup(schema, False), None, None)
+
+        old = local_settings(legacy)
+        new = local_settings(plan.extensions/EXTENSIONS['shortcuts'])
+        for suffix in ('close-under-pointer', 'force-quit', 'monitor-shot'):
+            key = 'matrix-' + suffix
+            value = old.get_user_value(uuid.split('-')[0] + '-' + suffix)
+            if value is not None and new.get_user_value(key) is None:
+                if not new.set_value(key, value):
+                    raise RuntimeError(f'Cannot migrate {key}.')
+                tx.reset.append((new, key))
+        Gio.Settings.sync()
+        return [item for item in enabled if item != uuid]
+    return enabled
+
+
+def install_extensions(plan, tx, progress):
+    ids = [uuid for key, uuid in EXTENSIONS.items() if key in plan.selected]
+    if not ids:
+        return
+    progress('Installing GNOME extensions')
+    plan.extensions.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for uuid in ids:
+        target = plan.extensions/uuid
+        tx.remember(target, move=True)
+        shutil.copytree(DESKTOP/uuid, target,
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'gschemas.compiled'))
+        shutil.copyfile(DESKTOP/'COPYING', target/'COPYING')
+        run('glib-compile-schemas', '--strict', target/'schemas')
+    for name in ('disabled-extensions', 'enabled-extensions'):
+        before = ast.literal_eval(tx.get('org.gnome.shell', name).removeprefix('@as '))
+        if name == 'disabled-extensions':
+            after = [item for item in before if item not in ids]
+        else:
+            kept = migrate_shortcuts(plan, tx, before) if 'shortcuts' in plan.selected else before
+            after = kept + [item for item in ids if item not in kept]
+        if after != before:
+            tx.set('org.gnome.shell', name, repr(after))
+    if run('gsettings', 'get', 'org.gnome.shell', 'disable-user-extensions') == 'true':
+        progress('User extensions are disabled. Turn them on in Extensions when ready.')
+    if 'shell' in plan.selected:
+        tx.set('org.gnome.desktop.interface', 'color-scheme', "'prefer-dark'")
+
+
+def install(selected: set[str], progress) -> str | None:
+    plan = Plan(selected)
+    errors = plan.prepare()
+    if errors:
+        raise ValueError('\n'.join(errors))
+    tx = Transaction(plan)
+    try:
+        with tempfile.TemporaryDirectory(prefix='matrix-setup-') as temp:
+            tmp = Path(temp)
+            if 'files' in selected:
+                progress('Installing Matrix Files')
+                install_files(plan, tx, tmp)
+            install_extensions(plan, tx, progress)
+            names = {'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
+                     'shell': 'desktop fonts', 'wallpaper': 'wallpaper'}
+            previous = None
+            for dst, (name, src) in plan.changes.items():
+                if name != previous:
+                    progress('Installing ' + names[name])
+                    previous = name
+                tx.put(dst, src)
+            if plan.fastfetch_skipped:
+                progress('Kept the existing Fastfetch configuration')
+            if any(p.parent == plan.fonts for p in plan.changes) and shutil.which('fc-cache'):
+                run('fc-cache', plan.fonts)
+            if 'wallpaper' in selected:
+                uri = (plan.data/'backgrounds/Matrix/tubes-d.jxl').as_uri()
+                for key in ('picture-uri', 'picture-uri-dark'):
+                    tx.set('org.gnome.desktop.background', key, repr(uri))
+                tx.set('org.gnome.desktop.background', 'picture-options', "'zoom'")
+            if 'defaults' in selected:
+                progress('Applying folder preferences')
+                tx.get('org.gnome.shell', 'favorite-apps')
+                tx.get('org.gnome.settings-daemon.plugins.media-keys', 'home')
+                for path in (plan.defaults, plan.config/'mimeapps.list', plan.data/'applications/mimeapps.list'):
+                    tx.remember(path)
+                run('/usr/bin/python3', '-IB', FILES/'packaging/defaults.py', 'apply')
+            if 'profile' in selected:
+                progress('Setting up the Ptyxis profile')
+                existing = tx.get('org.gnome.Ptyxis', 'default-profile-uuid')
+                if not plan.profile.exists() or ast.literal_eval(existing) != json.loads(plan.profile.read_text())['uuid']:
+                    for key in ('font-name', 'use-system-font', 'interface-style', 'cursor-shape', 'audible-bell',
+                                'visual-bell', 'window-size', 'default-columns', 'default-rows', 'profile-uuids'):
+                        tx.get('org.gnome.Ptyxis', key)
+                    tx.remember(plan.profile)
+                    run('/usr/bin/python3', '-EBs', TERMINAL/'profile.py')
+            if plan.changes:
+                tx.remember(plan.manifest)
+                plan.manifest.write_text(json.dumps(plan.managed, indent=2))
+        tx.save()
+    except Exception as error:
+        failures = tx.rollback()
+        if failures:
+            raise RuntimeError(f'{error}\nIncomplete rollback. Check {tx.backup}.\n' + '\n'.join(failures)) from error
+        raise RuntimeError(f'{error}\nPrevious files and preferences restored.') from error
+    return str(tx.backup)

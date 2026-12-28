@@ -1,0 +1,10 @@
+complete -c picofetch -f
+complete -c picofetch -l animate -d 'Reveal the koi and fill the meters'
+complete -c picofetch -l swim -d 'Animate a full tail stroke'
+complete -c picofetch -l mini -d 'Show a compact summary'
+complete -c picofetch -l welcome -d 'Replay the adaptive terminal greeting'
+complete -c picofetch -l plain -d 'Disable ANSI colors and motion'
+complete -c picofetch -l static -d 'Render a single frame'
+complete -c picofetch -l color -d 'Force truecolor, even through a pipe'
+complete -c picofetch -l no-logo -d 'Omit artwork'
+complete -c picofetch -s h -l help -d 'Show available options'

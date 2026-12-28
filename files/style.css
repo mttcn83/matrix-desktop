@@ -1,0 +1,90 @@
+/* A quiet, monochrome shell. Red is reserved for focus, state and low space. */
+@media (prefers-contrast: no-preference) {
+  :root {
+    --window-bg-color: #0b0b0b;
+    --window-fg-color: #f4f3ef;
+    --headerbar-bg-color: #101010;
+    --sidebar-bg-color: #141414;
+    --view-bg-color: #0b0b0b;
+    --view-fg-color: #f4f3ef;
+    --popover-bg-color: #202020;
+    --dialog-bg-color: #1b1b1b;
+    --accent-color: #ff7064;
+    --accent-bg-color: #d53128;
+    --accent-fg-color: white;
+  }
+  .places { background: #141414; }
+  .crumbs { background: #1b1b1b; }
+  .place.active, button.chosen { background: #2a2a2a; }
+  .place.active image { color: #ff5046; }
+  .place.active {
+    --led: radial-gradient(circle, #ff5046 1.35px, transparent 1.55px);
+    background-image: var(--led), var(--led), var(--led);
+    background-size: 4px 4px;
+    background-repeat: no-repeat;
+    background-position: 4px calc(50% - 5px), 4px 50%, 4px calc(50% + 5px);
+  }
+  .muted, .caption, .section, .columns, .number { color: #b5b5b3; }
+  .tiles child:selected, .entries row:selected { background: #37302f; color: white; }
+  .tiles child:selected:hover, .entries row:selected:hover { background: #423635; }
+  .tiles child:hover, .entries row:hover { background: #202020; }
+  .drive, .work { background: #191919; }
+  .drive progress, .entryline progress { background: #f5f4ef; }
+  .drive progressbar.full progress { background-color: #ff4b40; }
+  .drive .low-space { color: #ff857e; }
+  .drive progressbar.readonly progress { background-color: #989898; }
+  .drive trough, .entryline trough { background: #383838; }
+  .drive trough, .drive progress {
+    background-image: repeating-linear-gradient(to right, transparent 0px, transparent 6px, #191919 6px, #191919 8px);
+  }
+  .entryline image { color: #ccc; }
+  .status button:hover, .toolbar button:hover { background: #282828; }
+  .tiles child, .entries row, button.place {
+    transition: background-color 120ms ease-out;
+  }
+  button:drop(active), .entryline:drop(active), .tile:drop(active) { outline: 2px solid #ff5046; }
+}
+window { font-family: Geist, Cantarell, sans-serif; font-size: 14px; }
+.brand, .total { font-family: Doto, monospace; font-weight: 900; font-size: 23px; }
+.brand { letter-spacing: 1.1px; }
+.total { font-size: 26px; }
+.scanhead .heading { font-size: 22px; font-weight: 650; }
+.subtitle { font-size: 16px; font-weight: 600; }
+.toolbar, .side-title { min-height: 54px; padding: 0 8px; }
+.side-title { padding: 0 14px 0 23px; }
+.toolbar { border-bottom: 1px solid rgb(255 255 255 / 7%); }
+.crumbs { margin: 9px 8px; padding: 1px 4px; border-radius: 9px; }
+.crumbs button { padding: 0 8px; min-width: 12px; min-height: 30px; }
+.crumbtitle { font-weight: 570; }
+.crumbs > .crumbtitle { padding: 0 10px; }
+.places { border-right: 1px solid rgb(255 255 255 / 8%); }
+.navigation { padding: 6px 9px 16px; }
+button.place { min-height: 37px; padding: 0 12px 0 16px; font-weight: 450; border-radius: 9px; }
+.section { margin: 16px 14px 6px; font-size: 12px; font-weight: 600; }
+.entries { padding: 2px 11px; }
+.entries row, .tiles child { padding: 0; border-radius: 9px; }
+.entryline { padding: 5px 16px; min-height: 32px; }
+.entryline .caption { font-size: 12px; }
+.number, .muted, .caption { font-size: 13px; font-feature-settings: "tnum"; }
+.number { font-weight: 500; }
+.columns { padding: 2px 27px; border-bottom: 1px solid rgb(255 255 255 / 7%); }
+.columns button { padding: 0; font-weight: 530; font-size: 12px; }
+.tiles { padding: 16px; }
+.tiles child { margin: 3px; }
+.tile { min-width: 106px; padding: 12px 6px; font-size: 13px; }
+.tile image { min-height: 68px; }
+.status { min-height: 40px; border-top: 1px solid rgb(255 255 255 / 9%); padding: 3px 11px 3px 17px; }
+.status button { font-weight: 500; font-size: 13px; }
+.popup-list button { min-height: 26px; font-weight: 450; }
+.popup-list .muted { font-size: 12px; }
+.subhead { padding: 6px 18px; }
+.scanhead { padding: 22px 25px 17px; }
+.volumes { padding: 2px 24px 22px; }
+.drive { padding: 4px 10px 4px 4px; border-radius: 13px; }
+.drive-action { padding: 16px; }
+.drive button { font-weight: 450; }
+.drive progress, .drive trough { min-height: 8px; border-radius: 2px; }
+.entryline progress, .entryline trough { min-height: 5px; border-radius: 2px; }
+.work { margin: 6px 10px; padding: 3px 10px; border-radius: 9px; }
+
+.tile .badge { min-height: 18px; color: #585855; }

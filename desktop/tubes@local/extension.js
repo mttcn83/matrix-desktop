@@ -1,0 +1,656 @@
+import GObject from 'gi://GObject';
+import {appGrid,led} from './display.js';
+import {Logos} from './logos.js';
+import {Glyph} from './glyph.js';
+import Meta from 'gi://Meta';
+import {Launcher} from './launcher.js';
+import {Feedback} from './feedback.js';
+import {Island} from './island.js';
+import {ClockPlacement, matrixClock} from './matrix.js';
+import Gio from 'gi://Gio';
+import {Player} from './player.js';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as Favorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
+import St from 'gi://St';
+import Shell from 'gi://Shell';
+import GLib from 'gi://GLib';
+import Clutter from 'gi://Clutter';
+
+const center = Clutter.ActorAlign.CENTER;
+export default class Tubes extends Extension {
+    enable() {
+        this.config = this.getSettings();
+        this.signals = [];
+        const listen = (obj, signal, callback) =>
+            this.signals.push([obj, obj.connect(signal, callback)]);
+        this.preferences = new Gio.Settings({schema_id:'org.gnome.desktop.interface'});
+        this.logos = new Logos(this,listen);
+        this.launcher = new Launcher(this);
+        this.groups = [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox];
+        for (const group of this.groups)
+            group.add_style_class_name('alpine-group');
+
+        this.activities = Main.panel.statusArea.activities;
+        this.wasVisible = this.activities.visible;
+        this.activities.hide();
+        this.launch = new St.Button({style_class:'peak-launch',accessible_name:'Search applications and windows',
+            can_focus:true, child:new St.Icon({gicon:new Gio.FileIcon({
+                file:this.dir.get_child('summit.svg')}),icon_size:21})});
+        this.launch.connect('clicked',()=>this.toggleLauncher());
+        this.groups[0].insert_child_at_index(this.launch,0);
+        this.rail = new St.BoxLayout({style_class:'peak-rail',y_align:center});
+        this.groups[0].insert_child_at_index(this.rail,1);
+        const manager = global.workspace_manager;
+        listen(manager,'active-workspace-changed',()=>this.workspaces());
+        listen(manager,'notify::n-workspaces',()=>this.workspaces());
+        this.workspaces();
+        this.nativeClock = Main.panel.statusArea.dateMenu._clockDisplay;
+        this.panelTime = new St.BoxLayout({style_class:'ridge-clock',y_align:center});
+        this.phase = led('night',20,true);
+        this.satellite = new St.Button({child:led('timer',19),style_class:'matrix-side',visible:false,
+            y_align:center,can_focus:true,accessible_name:'Switch activity'});
+        this.groups[1].add_child(this.satellite);
+        this.satellite.connect('clicked',()=>{
+            this.drawer.select(this.secondary);
+            if (this.drawer.opened && !this.drawer.pinned) this.drawer.togglePin();
+        });
+        this.time = new St.Label({style_class:'ridge-time',y_align:center});
+        this.calendar = new St.Label({style_class:'ridge-calendar',y_align:center});
+        for (const part of [this.phase,this.time,this.calendar]) this.panelTime.add_child(part);
+        this.nativeClock.get_parent().insert_child_above(this.panelTime,this.nativeClock);
+        this.nativeClock.hide();
+        listen(this.nativeClock,'notify::text',()=>this.tick());
+        listen(this.preferences,'changed::clock-format',()=>this.tick());
+
+        this.desktopClock = new St.BoxLayout({style_class:'matrix-widget'});
+        this.glyph = new Glyph();
+        this.glyph.actor.y_align = center;
+        this.glyph.actor.connect('button-press-event',(_,event)=>{
+            if (event.get_button()===2) {
+                this.glyph.visit();
+                return true;
+            }
+            if (event.get_button()!==1) return false;
+            this.glyph.cycle();
+            return true;
+        });
+        this.desktopClock.add_child(this.glyph.actor);
+        const digits = new St.BoxLayout({orientation:Clutter.Orientation.VERTICAL,y_align:center});
+        this.matrix = matrixClock();
+        this.caption = new St.Label({style_class:'matrix-date', x_align:center});
+        digits.add_child(this.matrix);
+        digits.add_child(this.caption);
+        this.desktopClock.add_child(digits);
+        Main.layoutManager._backgroundGroup.add_child(this.desktopClock);
+        this.placement = new ClockPlacement(this.desktopClock,this.matrix,this.config,this.glyph.actor);
+        this.player = new Player();
+        this.island = this.groups[1];
+        this.island.add_style_class_name('matrix-center');
+        this.primaryPill=this.nativeClock.get_parent();
+        this.primaryPill.add_style_class_name('matrix-primary');
+        this.oldPanelX=this.island.translation_x;
+        // GNOME normally centres *all* the children, including the inbox.
+        // Align the main pill using actual allocations. The translated group
+        // keeps the satellite's hit target and the animated panel together.
+        const align=()=>{
+            if (!this.primaryPill.width || !Main.panel.width) return;
+            let x=0;
+            for (let a=this.primaryPill;a!==Main.panel;a=a.get_parent()) {
+                if (!a) return;
+                x+=a.x;
+            }
+            this.island.translation_x=Math.round((Main.panel.width-this.primaryPill.width)/2)-x;
+        };
+        for (const actor of [Main.panel,this.island,this.primaryPill])
+            listen(actor,'notify::allocation',align);
+        this.oldHover = this.island.track_hover;
+        this.oldReactive = this.island.reactive;
+        this.island.reactive = true;
+        this.island.track_hover = true;
+        this.installEdge(listen);
+        this.feedback = new Feedback(this,listen);
+        this.drawer = new Island(this,listen);
+        // Intercept presses before PanelMenu.Button can toggle GNOME's date
+        // menu. The detached activity keeps its own click handler.
+        listen(this.island,'captured-event',(_,event)=>{
+            const type=event.type();
+            const touch=type===Clutter.EventType.TOUCH_BEGIN;
+            if (!touch && type!==Clutter.EventType.BUTTON_PRESS &&
+                type!==Clutter.EventType.BUTTON_RELEASE) return Clutter.EVENT_PROPAGATE;
+            const target=global.stage.get_event_actor(event);
+            if (target && this.satellite.contains(target)) return Clutter.EVENT_PROPAGATE;
+            if (type===Clutter.EventType.BUTTON_RELEASE) return Clutter.EVENT_STOP;
+            const button=touch ? 1 : event.get_button();
+            if (button===1) {
+                this.drawer.cancel('hover');
+                this.drawer.open();
+            } else if (button===2 && this.player.actor.visible && this.player.toggle.reactive) {
+                this.player.toggle.perform();
+            } else if (button===3) this.drawer.calendar();
+            return Clutter.EVENT_STOP;
+        });
+        // Mutter emits overlay-key only for a standalone Super tap. Leave
+        // accelerators, including Super+Tab and workspace chords, to Mutter.
+        this.sticky=new Gio.Settings({schema_id:'org.gnome.desktop.a11y.keyboard'});
+        this.originalOverlay=GObject.signal_handler_find(global.display,{signalId:'overlay-key'});
+        if (this.originalOverlay) {
+            GObject.signal_handler_block(global.display,this.originalOverlay);
+            listen(global.display,'overlay-key',()=>{
+                if (this.sticky.get_boolean('stickykeys-enable') || Main.sessionMode.isLocked) return;
+                if (Main.overview.visibleTarget) Main.overview.hide();
+                else if (Main.actionMode===Shell.ActionMode.NORMAL || this.launcher.isOpen)
+                    this.toggleLauncher();
+            });
+        }
+        this.bindings = [];
+        const bind = (key,fn)=>{
+            const action = Main.wm.addKeybinding(key,this.config,Meta.KeyBindingFlags.IGNORE_AUTOREPEAT,
+                Shell.ActionMode.NORMAL,fn);
+            if (action !== Meta.KeyBindingAction.NONE) this.bindings.push(key);
+            else console.warn('Matrix shortcut unavailable: '+key);
+        };
+        bind('tubes-overview',()=>this.openOverview());
+        bind('tubes-launcher',()=>this.toggleLauncher());
+        bind('tubes-monitor',()=>{
+            const d=this.drawer;
+            if (d.opened && (d.nextPage ?? d.currentPage())==='monitor') {
+                d.close();
+                return;
+            }
+            d.lyrics.temporaryPin=false;
+            d.select('monitor');
+            if (d.opened && !d.pinned) d.togglePin();
+        });
+        bind('tubes-lyrics',()=>{
+            if (this.drawer.lyrics.root.visible) this.drawer.close();
+            else if (this.player.selected) this.drawer.lyrics.enter();
+            else Main.notify('Lyrics','Start playing a song first.');
+        });
+        bind('tubes-island',()=>{
+            if (this.drawer.opened) this.drawer.close();
+            else {
+                this.drawer.open();
+                if (this.drawer.opened) this.drawer.togglePin();
+            }
+        });
+        listen(Main.overview,'showing',()=>{
+            this.drawer.close(false,true);
+            this.launcher.close();
+            this.updateCenter();
+        });
+        listen(Main.layoutManager,'monitors-changed',()=>this.drawer.close(true));
+        listen(global.display,'in-fullscreen-changed',()=>{this.drawer.close(true);this.syncVisibility();});
+        this.tick();
+
+        this.tip = new St.Label({style_class:'tube-tip',visible:false,opacity:0});
+        Main.layoutManager.addChrome(this.tip);
+        this.dock = new St.BoxLayout({style_class:'alpine-dock',reactive:true});
+        // Display restacks can still arrive in GNOME's shutdown main loop
+        // after the stage and the entire panel have been destroyed.
+        this.dock.connect('destroy',()=>{this.dock=null;});
+        Main.layoutManager.addChrome(this.dock, {affectsStruts:false});
+        listen(this.dock,'notify::visible',()=>{if (!this.dock.visible) this.hideTip(true);});
+        this.apps = Shell.AppSystem.get_default();
+        this.favorites = Favorites.getAppFavorites();
+        listen(this.apps,'app-state-changed',()=>this.populate());
+        listen(this.favorites,'changed',()=>this.populate());
+        listen(Main.layoutManager,'monitors-changed',()=>this.populate());
+        const sync = ()=>{this.updateCenter();this.syncVisibility();};
+        for (const signal of ['showing','hiding','hidden']) listen(Main.overview,signal,sync);
+        listen(manager,'active-workspace-changed',sync);
+        listen(global.display,'restacked',sync);
+        listen(global.display,'notify::focus-window',sync);
+        for (const signal of ['map','destroy','minimize','unminimize'])
+            listen(global.window_manager,signal,sync);
+        this.populate();
+    }
+
+    syncVisibility() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!monitor || !this.dock?.get_stage()) return;
+        const windows = global.workspace_manager.get_active_workspace().list_windows();
+        const occupied = monitor.inFullscreen || windows
+            .some(win=>win.get_monitor()===monitor.index && !win.skip_taskbar &&
+                !win.minimized && win.showing_on_its_workspace());
+        const overlap = windows.some(win=>{
+            if (win.skip_taskbar || win.minimized || !win.showing_on_its_workspace()) return false;
+            const r = win.get_frame_rect();
+            return r.x < monitor.x + monitor.width && r.x+r.width > monitor.x &&
+                r.y < monitor.y + this.box.height && r.y+r.height > monitor.y;
+        });
+        if (this.overlap !== overlap) {
+            this.overlap = overlap;
+            for (const box of [this.groups[0],this.groups[2]]) {
+                if (overlap) box.add_style_class_name('over-app');
+                else box.remove_style_class_name('over-app');
+            }
+        }
+        this.slide();
+        this.occupied=occupied;
+        this.showDesktop(!this.launcher.isOpen);
+        this.compact();
+    }
+
+    showDesktop(available) {
+        if (!this.dock) return;
+        const show=available && !this.occupied && !Main.overview.visibleTarget;
+        if (!show) this.hideTip();
+        const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        for (const item of [this.dock,this.desktopClock]) {
+            const dock=item===this.dock;
+            const on=show && (dock || this.clockRoom);
+            if (item.matrixShown===on) continue;
+            const first=item.matrixShown===undefined;
+            item.matrixShown=on;
+            const offset=scale*(dock ? 18 : -10);
+            if (!dock) {
+                this.glyph.covered=!on;
+                this.glyph.motion();
+            }
+            if (first) {
+                item.opacity=on ? 255 : 0;
+                item.translation_y=on ? 0 : offset;
+                item.visible=on;
+                continue;
+            }
+            if (on) item.show();
+            item.ease({opacity:on ? 255 : 0,translation_y:on ? 0 : offset,
+                duration:on ? (dock ? 300 : 350) : 174,
+                mode:on ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_IN_QUAD,
+                onComplete:()=>{if (!item.matrixShown) item.hide();}});
+        }
+    }
+
+    openOverview() {
+        if (Main.sessionMode.isLocked) return;
+        this.drawer.close(false,true);
+        if (this.launcher.isOpen) this.launcher.close();
+        Main.overview.show();
+    }
+
+    toggleLauncher() {
+        this.drawer.close(false,true);
+        if (Main.overview.visibleTarget) Main.overview.hide();
+        this.launcher.toggle();
+    }
+
+    syncPanelMotion() {
+        // Auto-hide translates the native panel offscreen but keeps it mapped.
+        const active=!this.centerHidden && !this.target && !this.drawer?.opened;
+        this.phase.setActive(active);
+        this.satellite.child.setActive(active);
+    }
+
+    updateCenter() {
+        const hide=!!((this.feedback?.busy && !this.feedback?.banner?.returning) ||
+            Main.overview.visibleTarget);
+        if (hide===this.centerHidden) return;
+        this.centerHidden=hide;
+        this.syncPanelMotion();
+        if (!hide) this.island.show();
+        this.island.ease({opacity:hide?0:255,duration:hide?130:230,
+            translation_y:hide && Main.overview.visibleTarget ? -15 : 0,
+            mode:Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onComplete:()=>{
+                // A transparent actor would still take clicks meant for Search.
+                if (this.centerHidden && Main.overview.visibleTarget) this.island.hide();
+            }});
+    }
+
+    compact() {
+        if (!this.drawer) return;
+        const p = this.player;
+        const timing = this.drawer.remaining>0;
+        const desk = !this.occupied && this.clockRoom;
+        this.glyph.sync({night:this.night,playing:p.playing,media:p.actor.visible,
+            count:this.feedback.count,remaining:this.drawer.remaining,quiet:this.feedback.quiet,
+            total:this.config.get_int('timer-minutes')*60,paused:timing && !this.drawer.deadline});
+        const track = desk && p.actor.visible && !timing;
+        const idle = desk && !track && !timing;
+        const inbox = idle && this.feedback.count > 0 && !this.feedback.quiet;
+        this.time.visible = timing || !desk;
+        this.time.text = timing ? this.drawer.timerText.text : this.timeText ?? '';
+        this.secondary = timing && p.actor.visible ? 'media' :
+            !inbox && this.feedback.count && !this.feedback.quiet ? 'inbox' : null;
+        const secondary = !!this.secondary && this.showDate;
+        if (secondary && !this.satellite.visible) {
+            this.satellite.set_pivot_point(0,.5);
+            this.satellite.set_scale(.64,.64);
+            this.satellite.ease({scale_x:1,scale_y:1,duration:305,mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+        }
+        this.satellite.visible=secondary;
+        this.satellite.accessible_name=this.secondary==='media'?'Show media player':'Show inbox';
+        this.satellite.child.setSymbol(this.secondary==='media'?(p.playing?'wave':'pause'):'mail',true);
+        this.calendar.visible = desk || this.showDate;
+        const summary = timing ? (this.drawer.deadline ? 'FOCUS' : 'PAUSED') :
+            track ? p.title.text || p.sourceName :
+            inbox ? 'INBOX '+this.feedback.count :
+            idle && this.feedback.quiet ? 'DO NOT DISTURB' :
+            this.dateText ?? '';
+        if (this.calendar.text!==summary) {
+            this.calendar.text = summary;
+            if (this.calendar.mapped && !this.centerHidden) {
+                this.calendar.translation_y=6;
+                this.calendar.opacity=80;
+                this.calendar.ease({translation_y:0,opacity:255,duration:220,mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+            }
+        }
+        if (track) this.calendar.add_style_class_name('track');
+        else this.calendar.remove_style_class_name('track');
+        this.phase.setSymbol(timing ? 'timer' : this.feedback.quiet ? 'quiet' : inbox ? 'mail' :
+            p.actor.visible ? (p.playing?'wave':'pause') : 'night',true);
+    }
+
+    installEdge(listen) {
+        const layout = Main.layoutManager;
+        this.box = layout.panelBox;
+        // Remove the reserved top strip so maximized apps can reach the edge.
+        this.edge = new St.Widget({reactive:true,track_hover:true});
+        this.edge.connect('destroy',()=>{this.edge=null;});
+        layout.addChrome(this.edge,{affectsStruts:false});
+        layout.untrackChrome(this.box);
+        layout.trackChrome(this.box,{affectsStruts:false,trackFullscreen:true});
+        this.windows = new Map();
+        this.menus = new Set();
+        for (const item of Object.values(Main.panel.statusArea)) {
+            const menu = item.menu;
+            if (!menu?.connect) continue;
+            listen(menu,'open-state-changed',(_,open)=>{
+                if (open) { this.menus.add(menu); this.drawer?.close(false,true); }
+                else { this.menus.delete(menu); this.dismissReveal(); }
+                this.slide();
+            });
+        }
+        listen(this.box,'notify::height',()=>this.syncVisibility());
+        listen(global.stage,'notify::key-focus',()=>this.slide());
+        listen(this.edge,'enter-event',()=>{
+            this.revealed = true;
+            this.slide();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        listen(Main.panel,'leave-event',()=>{
+            this.checkLeave();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        const watch = win=>{
+            if (this.windows.has(win) || win.skip_taskbar) return;
+            const ids = ['position-changed','size-changed','notify::minimized'].map(signal=>
+                win.connect(signal,()=>this.syncVisibility()));
+            ids.push(win.connect('unmanaged',()=>{
+                this.windows.delete(win);
+                this.syncVisibility();
+            }));
+            this.windows.set(win,ids);
+        };
+        for (const actor of global.get_window_actors()) watch(actor.meta_window);
+        listen(global.display,'window-created',(_,win)=>watch(win));
+    }
+
+    checkLeave() {
+        if (this.leaveId) GLib.Source.remove(this.leaveId);
+        this.leaveId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,160,()=>{
+            this.leaveId = 0;
+            this.dismissReveal();
+            this.slide();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    dismissReveal() {
+        // The pointer may leave the drawer directly for the app underneath,
+        // bypassing the panel's own leave-event.
+        const m = Main.layoutManager.primaryMonitor;
+        const [x,y] = global.get_pointer();
+        if (!m || x<m.x || x>=m.x+m.width || y<m.y || y>=m.y+this.box.height)
+            this.revealed = false;
+    }
+
+    slide() {
+        if (!this.edge) return;
+        const focus = global.stage.get_key_focus();
+        const hide = !this.drawer?.opened && this.overlap && !this.revealed && !Main.overview.visibleTarget &&
+            !this.menus.size && !(focus && this.box.contains(focus));
+        const target = hide ? -this.box.height : 0;
+        this.edge.visible = !!hide && !Main.layoutManager.primaryMonitor?.inFullscreen;
+        if (this.target === target) return;
+        this.target = target;
+        this.syncPanelMotion();
+        this.box.ease({translation_y:target,duration:hide?205:260,
+            mode:hide?Clutter.AnimationMode.EASE_IN_OUT_CUBIC:Clutter.AnimationMode.EASE_OUT_CUBIC});
+        if (this.revealed) this.checkLeave();
+    }
+
+    removeEdge() {
+        if (this.leaveId) GLib.Source.remove(this.leaveId);
+        this.leaveId = 0;
+
+        this.target = null;
+        this.revealed = false;
+        for (const [win,ids] of this.windows) for (const id of ids) win.disconnect(id);
+        this.windows.clear();
+        this.menus.clear();
+        const layout = Main.layoutManager;
+        layout.removeChrome(this.edge);
+        this.edge.destroy();
+        this.box.remove_transition('translation-y');
+        this.box.translation_y = 0;
+        layout.untrackChrome(this.box);
+        layout.trackChrome(this.box,{affectsStruts:true,trackFullscreen:true});
+        this.box = this.edge = null;
+        this.overlap = this.wide = false;
+    }
+
+    workspaces() {
+        const manager = global.workspace_manager;
+        const active = manager.get_active_workspace_index();
+        const start = Math.max(0,Math.min(active-1,manager.n_workspaces-3));
+        const count = Math.min(3,manager.n_workspaces);
+        const slots = this.rail.get_children();
+        // Preserve hit targets and keyboard focus. A fast reversal continues
+        // from the current dot size instead of rebuilding the row.
+        for (const extra of slots.slice(count)) extra.destroy();
+        for (let k=0;k<count;k++) {
+            let button=slots[k];
+            if (!button) {
+                const dot=new St.Widget({style_class:'ridge-dot',x_align:center,y_align:center});
+                dot.set_pivot_point(.5,.5);
+                button=new St.Button({child:dot,can_focus:true,style_class:'peak-workspace'});
+                button.connect('clicked',()=>{
+                    const i=button.workspaceIndex;
+                    if (i===manager.get_active_workspace_index()) {
+                        if (Main.overview.visibleTarget) Main.overview.hide();
+                        else this.openOverview();
+                    } else manager.get_workspace_by_index(i)?.activate(global.get_current_time());
+                });
+                this.rail.add_child(button);
+            }
+            const i=button.workspaceIndex=start+k;
+            const selected=i===active;
+            button.accessible_name='Workspace '+(i+1)+(selected?', show overview':'');
+            if (button.selectedSlot===selected) continue;
+            button.selectedSlot=selected;
+            if (selected) button.add_style_class_name('peak-selected');
+            else button.remove_style_class_name('peak-selected');
+            const scale=selected ? 1 : 7/11;
+            button.child.ease({scale_x:scale,scale_y:scale,duration:slots[k] ? 215 : 0,
+                mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+        }
+    }
+
+    tick() {
+        const now = GLib.DateTime.new_now_local();
+        const hour12 = this.preferences.get_string('clock-format')==='12h';
+        const hour = now.get_hour();
+        const time = now.format(hour12?'%l:%M':'%H:%M').trim();
+        this.matrix.showTime(time);
+        this.placement.date = now.format('%a   %d   %b').toUpperCase();
+        this.placement.hint();
+        this.timeText = time + (hour12 ? now.format(' %p') : '');
+        this.night = hour<6 || hour>=18;
+        this.dayIcon = this.night ? 'weather-clear-night-symbolic':'weather-clear-symbolic';
+        this.dateText = now.format('%a %d %b').toUpperCase();
+        this.compact();
+        this.drawer?.refresh();
+    }
+
+    hideTip(immediate=false) {
+        this.tipOwner=null;
+        this.tip.remove_all_transitions();
+        if (immediate) {
+            this.tip.opacity=0;
+            this.tip.hide();
+        } else if (this.tip.visible) {
+            this.tip.ease({opacity:0,translation_y:4,duration:125,
+                mode:Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete:()=>{if (!this.tipOwner) this.tip.hide();}});
+        }
+    }
+
+    dockHover(btn,name) {
+        const hot=btn.hover && this.dock.matrixShown;
+        if (!hot && this.tipOwner!==btn) return;
+        const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const m=Main.layoutManager.primaryMonitor;
+        if (!m) return;
+        // Keep hit targets still. Move whole discs, never magnify the grid
+        // inside its border. Neighbouring discs lift by a smaller amount.
+        const index=hot?this.discs.indexOf(btn):-1;
+        this.discs.forEach((item,i)=>{
+            const lift=index<0 ? 0 : i===index ? 6 : Math.abs(index-i)===1 ? 1 : 0;
+            item.child.ease({translation_y:-lift*scale,duration:lift?195:240,
+                mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+        });
+        if (!hot) return this.hideTip();
+        this.tipOwner=btn;
+        const follow=this.tip.visible && this.tip.opacity>48;
+        this.tip.remove_all_transitions();
+        const oldCenter=this.tip.x+this.tip.width/2+this.tip.translation_x;
+        this.tip.text=name;
+        const [x,y]=btn.get_transformed_position();
+        const width=this.tip.get_preferred_width(-1)[1];
+        const height=this.tip.get_preferred_height(width)[1];
+        const left=Math.round(Math.clamp(x+(btn.width-width)/2,m.x+6,m.x+m.width-width-6));
+        this.tip.set_position(left,Math.round(y-height-15*scale));
+        this.tip.translation_x=follow ? Math.clamp(oldCenter-left-width/2,-22*scale,22*scale) : 0;
+        this.tip.translation_y=follow ? 0 : 5*scale;
+        this.tip.opacity=follow ? 190 : 0;
+        this.tip.show();
+        this.tip.ease({opacity:255,translation_y:0,translation_x:0,delay:follow?0:200,
+            duration:175,mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+    }
+
+    populate() {
+        const m = Main.layoutManager.primaryMonitor;
+        // App changes can arrive between removal from the stage and the
+        // destroy signal. An unparented St widget cannot measure its theme.
+        if (!m || !this.dock?.get_stage() || !this.edge?.get_stage()) return;
+        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const w = m.width / scale;
+        this.clockRoom = w >= 780 && m.height/scale >= 510;
+        this.placement.place(m);
+        this.edge.set_position(m.x,m.y);
+        this.edge.set_size(m.width,2);
+        this.showDate = w >= 950;
+        this.rail.visible = w >= 850;
+
+        this.syncVisibility();
+        this.hideTip(true);
+        this.discs=[];
+        this.dock.destroy_all_children();
+        const pins = this.favorites.getFavorites();
+        const tools = ['brave-browser.desktop','org.gnome.Ptyxis.desktop'].map(id => this.apps.lookup_app(id)).filter(Boolean);
+        const all = [...new Set([...tools, ...pins, ...this.apps.get_running()])];
+        const max = Math.max(1,Math.floor(w/66)-2);
+        const add = (icon, name, action, running=false) => {
+            const disc=new St.Bin({style_class:'alpine-icon',child:icon,x_align:center,y_align:center});
+            const btn = new St.Button({style_class:'matrix-target',accessible_name:name,
+                can_focus:true,track_hover:true,child:disc});
+            if (running) disc.add_style_class_name('alpine-running');
+            if (icon.greet) {
+                disc.add_style_class_name('matrix-grid');
+                btn.connect('notify::hover',()=>icon.greet(btn.hover));
+            }
+            this.discs.push(btn);
+            disc.set_pivot_point(.5,.5);
+            btn.connect('notify::hover',()=>this.dockHover(btn,name));
+            btn.connect('notify::pressed',()=>{
+                const z=btn.pressed ? .92 : 1;
+                disc.ease({scale_x:z,scale_y:z,duration:btn.pressed ? 75 : 195,
+                    mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+            });
+            btn.connect('clicked',action);
+            this.dock.add_child(btn);
+        };
+        for (const app of all.slice(0,max))
+            add(this.logos.actor(app,36),app.get_name(),()=>{
+                const focused = global.display.focus_window;
+                if (focused && focused.can_minimize() && app.get_windows().includes(focused))
+                    focused.minimize();
+                else app.activate();
+            },
+                app.state===Shell.AppState.RUNNING);
+        this.dock.add_child(new St.Widget({style_class:'alpine-divider',y_align:center}));
+        add(appGrid(),'Applications',()=>this.toggleLauncher());
+        const [,width] = this.dock.get_preferred_width(-1);
+        const [,height] = this.dock.get_preferred_height(width);
+        this.dock.set_position(m.x+Math.round((m.width-width)/2),m.y+m.height-height-12*scale);
+    }
+
+    disable() {
+        for (const [obj,id] of this.signals) obj.disconnect(id);
+        for (const key of this.bindings) Main.wm.removeKeybinding(key);
+        this.bindings = [];
+        if (this.originalOverlay && GObject.signal_handler_is_connected(global.display,this.originalOverlay))
+            GObject.signal_handler_unblock(global.display,this.originalOverlay);
+        this.originalOverlay=this.sticky=null;
+        this.logos.destroy();
+        this.launcher.destroy();
+        this.placement.end();
+        this.feedback.destroy();
+        this.player.destroy();
+        this.drawer.destroy();
+        this.launcher = this.placement = this.drawer = this.feedback = this.config = null;
+        this.removeEdge();
+        this.island.remove_transition('opacity');
+        this.island.remove_transition('translation-y');
+        this.island.translation_y=0;
+        this.island.translation_x=this.oldPanelX;
+        this.island.show();
+        this.island.opacity = 255;
+        this.centerHidden = false;
+        this.island.track_hover = this.oldHover;
+        this.island.reactive = this.oldReactive;
+        this.island.remove_style_class_name('matrix-center');
+        this.island = null;
+        this.desktopClock.destroy();
+        this.matrix = this.caption = this.desktopClock = this.logos = this.glyph = null;
+        this.panelTime.destroy();
+        this.primaryPill.remove_style_class_name('matrix-primary');
+        this.primaryPill=null;
+        this.satellite.destroy();
+        this.satellite=null;
+        this.nativeClock.show();
+        this.preferences = this.nativeClock = this.panelTime = this.time = this.phase = this.calendar = null;
+        for (const group of this.groups) {
+            group.remove_style_class_name('alpine-group');
+            group.remove_style_class_name('over-app');
+        }
+
+        this.launch?.destroy();
+        this.rail?.destroy();
+        if (this.wasVisible) this.activities.show();
+        this.player = this.rail = this.launch = this.activities = null;
+
+
+        if (this.dock) {
+            Main.layoutManager.removeChrome(this.dock);
+            this.dock.destroy();
+        }
+
+        Main.layoutManager.removeChrome(this.tip);
+        this.tip.destroy();
+        this.tipOwner = this.discs = this.tip = this.dock = null;
+        this.groups = this.signals = this.apps = this.favorites = null;
+    }
+}

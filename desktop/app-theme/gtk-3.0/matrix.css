@@ -1,0 +1,16 @@
+/* GTK 3 has no color-scheme media query. Inherit the system palette. */
+headerbar .title {
+  font-family: "Doto", "Geist", sans-serif;
+  font-weight: 900;
+  font-size: 1.22em;
+}
+headerbar button.titlebutton.close:hover {
+  background-image: none;
+  background-color: #d82d20;
+  color: white;
+}
+switch:checked {
+  background-image: none;
+  background-color: #d82d20;
+  color: white;
+}
