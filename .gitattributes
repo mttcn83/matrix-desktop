@@ -1,0 +1,2 @@
+# The release builder uses git archive. Keep README screenshots out of setup bundles.
+docs/screenshots export-ignore

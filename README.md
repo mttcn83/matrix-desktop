@@ -2,6 +2,10 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
+[Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup)
+
+![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
+
 ## Install everything
 
 On **Fedora Workstation 45 · x86-64 · GNOME 51**, run this in your desktop terminal as your regular user.
@@ -11,6 +15,25 @@ curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install
 ```
 
 The [installer](install.sh) verifies the v1.0.0 bundle and installs all eight components, including the wallpaper. It makes Matrix Files your default file manager and selects Fish in Ptyxis. Approve any missing Fedora packages when prompted. You choose when to log out.
+
+## Screenshots
+
+<p align="center">
+  <a href="docs/screenshots/player.png"><img width="49%" src="docs/screenshots/player.png" alt="Music controls in the expanded activity panel"></a>
+  <a href="docs/screenshots/focus.png"><img width="49%" src="docs/screenshots/focus.png" alt="25-minute focus timer with a dot-matrix hourglass"></a>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/launcher.png"><img width="49%" src="docs/screenshots/launcher.png" alt="App launcher with search, pinned apps and a window switcher"></a>
+  <a href="docs/screenshots/files.png"><img width="49%" src="docs/screenshots/files.png" alt="Matrix Files browsing a sample Documents folder in a tab"></a>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/disk-usage.png"><img width="49%" src="docs/screenshots/disk-usage.png" alt="Disk Usage ranking folders by the space they take up"></a>
+  <a href="docs/screenshots/picofetch.png"><img width="49%" src="docs/screenshots/picofetch.png" alt="PicoFetch koi and sample system readings in a Fish terminal"></a>
+</p>
+
+Select any screenshot to see it at full size. Files and PicoFetch show sample data. [Wallpaper by Jakub Steiner](desktop/wallpaper/CREDITS.md).
 
 ## Guided setup
 
