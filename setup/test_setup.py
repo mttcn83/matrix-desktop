@@ -52,6 +52,13 @@ def suite():
     assert live.get_string('icon-style')=='matrix'
     assert (SHELL,'icon-style',None,"'mono'") in w.prefs.changes()
     icon.set_selected(0)
+    super_key=w.prefs.rows['super-opens-overview']
+    assert super_key.get_active_name()=='launcher'
+    super_key.set_active_name('overview')
+    assert (SHELL,'super-opens-overview',None,'true') in w.prefs.changes()
+    assert not live.get_boolean('super-opens-overview')
+    assert live.get_strv('tubes-launcher')==['<Super>slash']
+    assert live.get_strv('tubes-overview')==['<Super>w']
     w.prefs.rows['Super + Q'].set_active(False)
     w.prefs.rows['Super + F'].set_active(True)
     w.prefs.rows['Super + Ctrl'].set_active(True)
@@ -125,8 +132,12 @@ def suite():
     assert read(SHORTCUTS,'matrix-close-under-pointer')=='@as []'
     assert read(WINDOWS,'toggle-fullscreen')=="['<Super>f']"
     assert read(SHELL,'overview-modifier-chord')=='true'
+    assert read(SHELL,'super-opens-overview')=='true'
     assert read(SHELL,'lyrics-check-timing')=='true'
     dry=tour.Preferences(data, False, w.problem, preview=True)
+    dry.super_key()
+    dry.rows['super-opens-overview'].set_active_name('launcher')
+    assert read(SHELL,'super-opens-overview')=='true'
     dry.shortcuts()
     dry.rows['Super + F'].set_active(False)
     assert read(WINDOWS,'toggle-fullscreen')=="['<Super>f']"
@@ -154,6 +165,10 @@ def suite():
         yield from wait_for(lambda: viewer.tour_pages[0].get_paintable() is not None)
         if welcome:
             rows=viewer.prefs.rows
+            super_key=rows['super-opens-overview']
+            assert super_key.get_active_name()=='overview'
+            super_key.set_active_name('launcher')
+            assert rows['Super + W'].get_active() and rows['Super + /'].get_active()
             assert not rows['Super + Q'].get_active() and rows['Super + F'].get_active()
             assert rows['Super + Ctrl'].get_active()
             capture_key='matrix-monitor-shot'
@@ -179,6 +194,7 @@ def suite():
             rows['island-hide-maximized'].set_active(False)
             tour.Gio.Settings.sync()
             assert read(SHELL,'icon-style')=="'original'"
+            assert read(SHELL,'super-opens-overview')=='false'
             assert read(WINDOWS,'toggle-fullscreen')=='@as []'
             assert read(SHORTCUTS,'matrix-close-under-pointer')=="['<Super>q']"
             for n in range(len(tour.TOUR)):
@@ -192,6 +208,7 @@ def suite():
                 viewer.foot.get_last_child().get_prev_sibling().emit('clicked')
                 confirm.assert_not_called()
         else:
+            assert viewer.prefs.rows['super-opens-overview'].get_active_name()=='launcher'
             assert viewer.prefs.rows['icon-style'].get_selected()==2
             assert not viewer.prefs.rows['island-hide-maximized'].get_active()
             assert not viewer.prefs.rows['lyrics-online'].get_active()

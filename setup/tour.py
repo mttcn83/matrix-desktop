@@ -20,13 +20,12 @@ from controls import Preferences, SHORTCUTS
 APP_ID = 'io.github.mttcn83.MatrixTour'
 TOUR = [
     ('Welcome to Matrix',
-     'Press Super to find apps, pinned shortcuts and open windows. Drag the dot clock to move it. Click its round display to change faces.',
+     'Use the launcher to find apps, pinned shortcuts and open windows. Drag the dot clock to move it. Click its round display to change faces.',
      'F3  ·  Overview from the launcher       ←  →  ·  Browse this tour'),
     ('Inside the island',
      'Click the island to control playback, read notifications or start a focus timer. Open System to check processor load, memory and temperatures.',
      ''),
-    ('Choose your shortcuts',
-     'Each screenshot key captures the display under your pointer. With Super + Ctrl enabled, release both keys to open Overview.', ''),
+    ('Choose your shortcuts', '', ''),
     ('Lyrics and timing',
      'Open Lyrics from the island’s player. Live matching runs only while the reader is open. Choose which apps it can listen to.', ''),
     ('Explore Matrix Files',
@@ -131,6 +130,9 @@ class TourWindow(Adw.ApplicationWindow):
     def page_key(self, controller, key, code, state):
         if state & Gtk.accelerator_get_default_mod_mask() or self.pages.get_visible_child_name() != str(self.index):
             return False
+        focus = self.get_focus()
+        if focus and focus.get_ancestor(Adw.ToggleGroup):
+            return False
         step = {Gdk.KEY_Left: -1, Gdk.KEY_Right: 1}.get(key, 0)
         if step and 0 <= self.index+step < len(TOUR):
             self.tour(self.index+step)
@@ -165,7 +167,8 @@ class TourWindow(Adw.ApplicationWindow):
             heading = label(title, 'title-1')
             heading.set_margin_top(6)
             content.append(heading)
-            content.append(label(info, 'description'))
+            if info:
+                content.append(label(info, 'description'))
             if keys:
                 content.append(label(keys, 'keys'))
             if index == 1:
@@ -175,6 +178,9 @@ class TourWindow(Adw.ApplicationWindow):
                     mode = 'Preview only. Run Matrix Setup to install these options.'
                 content.append(label(mode, 'keys'))
             elif index == 2:
+                super_key = self.prefs.super_key()
+                content.append(super_key)
+                narrow.add_setter(super_key, 'orientation', Gtk.Orientation.VERTICAL)
                 groups = self.prefs.shortcuts()
                 content.append(groups)
                 narrow.add_setter(groups, 'orientation', Gtk.Orientation.VERTICAL)

@@ -2,7 +2,7 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
-[v0.1.3 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v0.1.4 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -45,7 +45,7 @@ Select any screenshot to see it at full size. Files and PicoFetch show sample da
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/tour-shortcuts.png"><img width="49%" src="docs/screenshots/tour-shortcuts.png" alt="Matrix Tour with individual switches for window actions, screenshots, launcher and island"></a>
+  <a href="docs/screenshots/tour-shortcuts.png"><img width="49%" src="docs/screenshots/tour-shortcuts.png" alt="Super opens Matrix Launcher or GNOME Overview, with separate switches for shortcuts"></a>
   <a href="docs/screenshots/tour-lyrics.png"><img width="49%" src="docs/screenshots/tour-lyrics.png" alt="Lyric reader, model and timing options with separate playback permissions"></a>
 </p>
 
@@ -75,7 +75,7 @@ If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 
 
 | Component | How to use it |
 | --- | --- |
-| [Desktop](desktop/README.md) | Press **Super** to search, **Super + W** for workspaces or **Super + Shift + /** to pin the island. Drag the clock to move it. |
+| [Desktop](desktop/README.md) | By default, press **Super** for the launcher, **Super + W** for workspaces or **Super + Shift + /** to pin the island. Drag the clock to move it. |
 | [Activity panel](desktop/tubes@local/NOTES.md) | Use the player, local lyrics, inbox and focus timer. Open System with **Super + Shift + U**. Sensor availability depends on hardware and drivers. |
 | Shortcuts | **Super + Shift + S** captures the monitor under the pointer. **Super + Q** closes the window under the pointer. **Super + Ctrl + Q** force quits the focused app and can discard unsaved work. |
 | [Wallpaper](desktop/wallpaper/CREDITS.md) and GTK | The wallpaper option sets the dark artwork in both appearance modes. The GTK option styles supported apps. The desktop option selects GNOME dark mode. |
@@ -84,7 +84,9 @@ If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 
 
 ### Pick your shortcuts
 
-Search for **Matrix Tour**, choose **Take the tour** and advance to **Choose your shortcuts**. Each switch controls just the listed combination. Keep **Super + W** for Overview or enable **Super + Ctrl** and release both keys together. This gesture stays off when Sticky Keys is on. Add **Super + F** for fullscreen. Choose **Super + Shift + S**, **Super + Shift + X** or **Super + Ctrl + Shift + S** for screenshots. Your other shortcuts, including Print, stay in place.
+Search for **Matrix Tour**, choose **Take the tour** and advance to **Choose your shortcuts**. At the top, **Super opens** lets you choose **Matrix Launcher** (default) or **GNOME Overview** for a tap of Super alone. You can always open the launcher with the Applications button.
+
+Each switch controls just the listed combination. Keep **Super + W** for Overview or enable **Super + Ctrl** and release both keys together. This gesture stays off when Sticky Keys is on. Add **Super + F** for fullscreen. Choose **Super + Shift + S**, **Super + Shift + X** or **Super + Ctrl + Shift + S** for screenshots. Your other shortcuts, including Print, stay in place.
 
 ### Matrix Settings
 

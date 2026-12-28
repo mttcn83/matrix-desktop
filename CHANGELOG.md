@@ -1,5 +1,23 @@
 # Matrix Desktop release notes
 
+## [v0.1.4](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.4) · Choose what Super opens
+
+In **Matrix Tour → Choose your shortcuts**, use **Super opens** to pick **Matrix Launcher** or **GNOME Overview**. This changes what happens when you tap Super on its own. Matrix Launcher remains the default.
+
+- Choose GNOME Overview to give GNOME control of the solo key again. You can still use the Applications button or enable **Super + /** to reach the launcher.
+- Your individual shortcuts, including **Super + Ctrl**, **Super + W** and the screenshot keys, keep their settings.
+- Guided setup saves the choice when you install **Matrix desktop**. In the installed tour the choice saves immediately. After the updated extension loads, you can switch back and forth without signing out again.
+
+### Install or update
+
+For an existing installation, extract **Matrix-Setup-Fedora-x86_64.tar.gz** and run **Matrix-Setup**. Only **Matrix desktop** needs updating for this change. Save your work and sign out and back in once to load the updated Shell extension.
+
+For the full suite on Fedora Workstation 45 with GNOME Shell 51 (x86-64), run this as your regular user. Full setup selects Matrix Files as the default folder handler and Fish in Ptyxis.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/v0.1.4/install.sh | bash
+```
+
 ## [v0.1.3](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.3) · Choose your shortcuts
 
 Choose the keys you actually use, set up your island and decide how lyrics work without leaving **Matrix Tour**. Reopen it from the launcher to change your choices later.

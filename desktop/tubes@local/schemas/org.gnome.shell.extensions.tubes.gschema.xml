@@ -1,5 +1,9 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.tubes" path="/org/gnome/shell/extensions/tubes/">
+    <key name="super-opens-overview" type="b">
+      <default>false</default>
+      <summary>Let GNOME handle a tap of Super to open Overview</summary>
+    </key>
     <key name="overview-modifier-chord" type="b">
       <default>false</default>
       <summary>Open Overview on releasing Super and Ctrl together</summary>

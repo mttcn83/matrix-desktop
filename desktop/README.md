@@ -31,7 +31,7 @@ gnome-extensions enable tubes@local
 gnome-extensions enable shortcuts@matrix.local
 ```
 
-Press **Super** for the launcher, **Super + W** for Overview and **Super + Shift + U** for System. Open the player and choose **Lyrics** to read local files. In Quick Settings, the sliders beside the camera open **Matrix Settings** and the gear opens **GNOME Settings**. You can also run `gnome-extensions prefs tubes@local` to change icons, island behavior and [lyrics settings](tubes@local/NOTES.md#lyrics-and-timing). For acoustic timing use the full Fedora bundle.
+By default, **Super** opens the launcher, **Super + W** opens Overview and **Super + Shift + U** opens System. Choose **GNOME Overview** under **Super opens** on the shortcuts page in Matrix Tour to change the solo key. Open the player and choose **Lyrics** to read local files. In Quick Settings, the sliders beside the camera open **Matrix Settings** and the gear opens **GNOME Settings**. You can also run `gnome-extensions prefs tubes@local` to change icons, island behavior and [lyrics settings](tubes@local/NOTES.md#lyrics-and-timing). For acoustic timing use the full Fedora bundle.
 
 For an upgrade, back up the previous extension directory first. The CLI normally refuses to replace an existing extension. Add `--force` to the install command only when you intend to replace that copy. The font copy step skips existing files. Check for older font versions if the dot face looks wrong.
 

@@ -2,7 +2,7 @@
 
 The top edge reveals the panel over an app. Hover the centre to expand. Scroll over the island to switch activities. The small companion opens a second activity. Click the centre to open the island immediately. Right-click for the calendar. Middle-click toggles playback. Click the pin to keep the expanded view open.
 
-* Tap Super for the launcher. Super + W or the active workspace dot opens Overview, as does F3 from the launcher. Super + / also opens the launcher. Tab or Shift + Tab changes views. Use arrows and Page Up or Page Down to browse. Enter opens or switches, Ctrl + Enter requests a new window, Ctrl + P toggles a favourite and Esc closes.
+* Tap Super for the launcher by default. In Matrix Tour, choose **GNOME Overview** under **Super opens** to change what a solo tap does. Super + W or the active workspace dot opens Overview, as does F3 from the launcher. Super + / also opens the launcher. Tab or Shift + Tab changes views. Use arrows and Page Up or Page Down to browse. Enter opens or switches, Ctrl + Enter requests a new window, Ctrl + P toggles a favourite and Esc closes.
 * Super + Shift + / opens and pins the island or closes it.
 * Click the record to switch players when more than one is available. The seek bar supports pointer, wheel and keyboard for players that implement MPRIS seeking. Available actions depend on the app.
 * Choose Lyrics in the player or press Super + Shift + Y. Scroll or use the arrow keys to read ahead. Click a timed line to seek if the player allows it. Back to live or Home returns to the current line. Backspace returns to the player. Press Esc to close the island. The reader temporarily pins the island.
@@ -43,7 +43,7 @@ With **Match lyrics to the vocals** off, LRC timestamps mark line starts and pos
 
 ## GNOME 51 integration
 
-- A standalone Mutter overlay-key signal opens the launcher. The original handler is unblocked on disable. Allow the monitor shortcut and overlay key during the launcher grab, restoring the previous modes on release.
+- Matrix intercepts Mutter’s overlay-key signal only in launcher mode. Choosing Overview or disabling the extension restores the native handler. Allow the monitor shortcut and overlay key during the launcher grab, restoring the previous modes on release.
 - The tray still owns notification delivery, urgency, actions and expiry. Only the banner bin’s two animation calls are intercepted in banner.js. Retest this and the screenshot source filter in capture.js after GNOME Shell changes.
 - The custom inbox reads current Shell notification objects in memory. No copy of notification content is written to disk.
 

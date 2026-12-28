@@ -74,7 +74,8 @@ def check_tour(data):
     subprocess.run(['gio', 'launch', data/'applications/io.github.mttcn83.MatrixTour.desktop'], check=True)
     press('Take the tour', {'Welcome to Matrix'})
     press('Next', {'Inside the island', 'App icons'})
-    press('Next', {'Choose your shortcuts', 'Toggle fullscreen', 'Close window under pointer'})
+    press('Next', {'Choose your shortcuts', 'Super opens', 'Matrix Launcher', 'GNOME Overview',
+                   'Toggle fullscreen', 'Close window under pointer'})
     press('Next', {'Lyrics and timing', 'Use Pico Scribe Song', 'Find missing lyrics online'})
     press('Next', {'Explore Matrix Files'})
     press('Next', {'Meet PicoFetch'})

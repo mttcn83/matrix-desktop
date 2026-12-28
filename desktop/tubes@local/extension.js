@@ -135,10 +135,23 @@ export default class Tubes extends Extension {
         // Mutter emits overlay-key only for a standalone Super tap. Leave
         // accelerators, including Super+Tab and workspace chords, to Mutter.
         this.sticky=new Gio.Settings({schema_id:'org.gnome.desktop.a11y.keyboard'});
-        this.originalOverlay=GObject.signal_handler_find(global.display,{signalId:'overlay-key'});
-        if (this.originalOverlay) {
-            GObject.signal_handler_block(global.display,this.originalOverlay);
+        const original=GObject.signal_handler_find(global.display,{signalId:'overlay-key'});
+        if (original) {
+            // In Overview mode GNOME owns the tap, including its double-tap
+            // behavior. Only balance blocks created by this extension.
+            let blocked=false;
+            const useLauncher=enabled=>{
+                if (blocked===enabled || !GObject.signal_handler_is_connected(global.display,original)) return;
+                if (enabled) GObject.signal_handler_block(global.display,original);
+                else GObject.signal_handler_unblock(global.display,original);
+                blocked=enabled;
+            };
+            const syncOverlay=()=>useLauncher(!this.config.get_boolean('super-opens-overview'));
+            this.restoreOverlay=()=>useLauncher(false);
+            listen(this.config,'changed::super-opens-overview',syncOverlay);
+            syncOverlay();
             listen(global.display,'overlay-key',()=>{
+                if (!blocked) return;
                 if (this.sticky.get_boolean('stickykeys-enable') || Main.sessionMode.isLocked) return;
                 if (Main.overview.visibleTarget) Main.overview.hide();
                 else if (Main.actionMode===Shell.ActionMode.NORMAL || this.launcher.isOpen)
@@ -634,9 +647,8 @@ export default class Tubes extends Extension {
         for (const [obj,id] of this.signals) obj.disconnect(id);
         for (const key of this.bindings) Main.wm.removeKeybinding(key);
         this.bindings.clear();
-        if (this.originalOverlay && GObject.signal_handler_is_connected(global.display,this.originalOverlay))
-            GObject.signal_handler_unblock(global.display,this.originalOverlay);
-        this.originalOverlay=this.sticky=null;
+        this.restoreOverlay?.();
+        this.restoreOverlay=this.sticky=null;
         this.logos.destroy();
         this.launcher.destroy();
         this.placement.end();

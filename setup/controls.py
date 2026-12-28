@@ -15,12 +15,12 @@ WINDOW_KEYS = (
     ('Close window under pointer', 'Super + Q', SHORTCUTS, 'matrix-close-under-pointer', '<Super>q'),
     ('Toggle fullscreen', 'Super + F', WINDOWS, 'toggle-fullscreen', '<Super>f'),
     ('Force quit focused app', 'Super + Ctrl + Q', SHORTCUTS, 'matrix-force-quit', '<Super><Control>q'),
-    ('Capture this display', 'Super + Shift + S', SHORTCUTS, 'matrix-monitor-shot', '<Super><Shift>s'),
-    ('Capture this display', 'Super + Shift + X', SHORTCUTS, 'matrix-monitor-shot', '<Super><Shift>x'),
-    ('Capture this display', 'Super + Ctrl + Shift + S', SHORTCUTS, 'matrix-monitor-shot', '<Super><Control><Shift>s'),
+    ('Capture display at pointer', 'Super + Shift + S', SHORTCUTS, 'matrix-monitor-shot', '<Super><Shift>s'),
+    ('Capture display at pointer', 'Super + Shift + X', SHORTCUTS, 'matrix-monitor-shot', '<Super><Shift>x'),
+    ('Capture display at pointer', 'Super + Ctrl + Shift + S', SHORTCUTS, 'matrix-monitor-shot', '<Super><Control><Shift>s'),
 )
 DESKTOP_KEYS = (
-    ('Open Overview', 'Super + Ctrl', SHELL, 'overview-modifier-chord', None),
+    ('Open Overview on release', 'Super + Ctrl', SHELL, 'overview-modifier-chord', None),
     ('Open Overview', 'Super + W', SHELL, 'tubes-overview', '<Super>w'),
     ('Open the launcher', 'Super + /', SHELL, 'tubes-launcher', '<Super>slash'),
     ('Pin or close the island', 'Super + Shift + /', SHELL, 'tubes-island', '<Super><Shift>slash'),
@@ -188,6 +188,22 @@ class Preferences:
         self.switch(group, 'island-hide-maximized', 'Hide over maximized windows',
                     'Move the pointer to the top edge to bring it back.')
         return group
+
+    def super_key(self):
+        key = 'super-opens-overview'
+        choices = Adw.ToggleGroup(homogeneous=True, valign=Gtk.Align.CENTER)
+        choices.add(Adw.Toggle(name='launcher', label='Matrix Launcher'))
+        choices.add(Adw.Toggle(name='overview', label='GNOME Overview'))
+        choices.update_property([Gtk.AccessibleProperty.LABEL], ['Super opens'])
+        self.rows[key] = choices
+        self.track(SHELL, key, choices,
+                   lambda s, k: choices.set_active_name('overview' if s.get_boolean(k) else 'launcher'),
+                   lambda s, k: s.set_boolean(k, choices.get_active_name() == 'overview'))
+        row = Gtk.Box(spacing=8)
+        row.append(Gtk.Label(label='Super opens', xalign=0, hexpand=True,
+                             css_classes=['heading'], mnemonic_widget=choices))
+        row.append(choices)
+        return row
 
     def shortcut(self, group, title, label, schema, key, accelerator):
         if schema == SHORTCUTS:
