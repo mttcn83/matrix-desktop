@@ -3,8 +3,8 @@
 set -euo pipefail
 
 install_matrix() {
-    local version=v1.0.0
-    local sha256=46965590a682bb32080f3a2ffce9ca5e1e7d6745f6c6c5770a03d0815dd37683
+    local version=v1.1.0
+    local sha256=030c3a03fb6ee5373e4d3445d024135097c81ceea7edede80f2cde499cfb8ac4
     local bundle=Matrix-Setup-Fedora-x86_64.tar.gz
     local packages=(python3-gobject python3-cairo gtk4 libadwaita fish ptyxis desktop-file-utils pipewire-utils wireplumber)
     command -v uv >/dev/null || packages+=(uv)
