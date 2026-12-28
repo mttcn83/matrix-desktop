@@ -82,7 +82,9 @@ export function fillWindow(window,settings) {
     window.title='Matrix Settings';
     window.set_default_size(610,730);
     window.search_enabled=false;
-    const page=new Adw.PreferencesPage({title:'Matrix',icon_name:'preferences-desktop-symbolic'});
+    const icon='io.github.mttcn83.MatrixSettings';
+    const page=new Adw.PreferencesPage({title:'Matrix',
+        icon_name:Gtk.IconTheme.get_for_display(display).has_icon(icon) ? icon : 'preferences-system-symbolic'});
     window.add(page);
     const group=title=>{
         const result=new Adw.PreferencesGroup({title});

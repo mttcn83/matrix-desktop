@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Matrix Tour
+Comment=Explore the island, Matrix Files, PicoFetch and both settings apps
+Icon=io.github.mttcn83.MatrixTour
+Exec=/usr/bin/python3 -IB "@SCRIPT@"
+OnlyShowIn=GNOME;
+Categories=GNOME;GTK;Utility;
+Keywords=Matrix;Tour;Welcome;Help;Guide;Setup;Shortcuts;
+StartupNotify=true

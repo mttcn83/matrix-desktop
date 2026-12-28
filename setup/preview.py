@@ -1,13 +1,14 @@
 """Offline illustrations. Files, times and readings here are examples."""
 from functools import lru_cache
-from math import pi, sin
+from math import atan2, cos, hypot, pi, sin
 from pathlib import Path
 import sys
 
 from gi.repository import Gtk, GLib, Pango, PangoCairo
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(1, str(ROOT / 'terminal'))
+if not Path(__file__).with_name('koi.py').is_file():
+    sys.path.insert(1, str(ROOT / 'terminal'))
 from koi import pond
 
 WHITE, RED, GRAY = 'f5f4ef', 'ff4235', 'b2b1ae'
@@ -131,20 +132,45 @@ def terminal(c,t):
     panel(c,386,183,8,16,1,WHITE,False)
 
 
+def settings(c, t):
+    # Match the sliders and gear in Quick Settings. Both marks share a 21-dot grid.
+    for cx, name in ((244, 'Matrix'), (416, 'GNOME')):
+        panel(c, cx-64, 23, 128, 128, 64)
+        for y in range(-10, 11):
+            for x in range(-10, 11):
+                color = WHITE
+                if name == 'Matrix':
+                    dy, knob = min(((y+6, -3), (y, 4), (y-6, -4)), key=lambda v: abs(v[0]))
+                    radius = hypot(x-knob, dy)
+                    if radius <= 2.1:
+                        color = RED if knob == 4 else WHITE
+                    elif dy or abs(x) > 9 or radius < 4:
+                        continue
+                else:
+                    edge = 9 if cos(8*atan2(y,x)) >= 0 else 7
+                    if not 3.6 <= hypot(x,y) <= edge:
+                        continue
+                dot(c, cx+4.7*x, 87+4.7*y, 1.75, color)
+        text(c, cx, 175, name, 15, bold=True, center=True)
+
+
 def preview(texture, index):
-    canvas = Gtk.DrawingArea(content_height=320)
+    last = index == 4
+    height = 202 if last else 296
+    canvas = Gtk.DrawingArea(content_height=height)
     display = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN, css_classes=['illustration'])
     picture = Gtk.Picture(paintable=texture, content_fit=Gtk.ContentFit.COVER, can_shrink=True)
-    display.set_child(Gtk.Box(height_request=320))
+    display.set_child(Gtk.Box(height_request=height))
     display.add_overlay(picture)
     display.wallpaper = picture
     display.add_overlay(canvas)
 
     def draw(_, c, width, height):
-        k = min(width/660, height/280)
-        c.translate((width-660*k)/2, (height-280*k)/2)
+        design_height = 204 if last else 280
+        k = min(width/660, height/design_height)
+        c.translate((width-660*k)/2, (height-design_height*k)/2)
         c.scale(k,k)
-        (desktop,island,files,terminal)[index](c, GLib.get_monotonic_time()/1e6)
+        (desktop,island,files,terminal,settings)[index](c, GLib.get_monotonic_time()/1e6)
     canvas.set_draw_func(draw)
 
     def pulse(widget, clock):

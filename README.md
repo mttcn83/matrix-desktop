@@ -2,7 +2,7 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
-[v0.1.1 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v0.1.2 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -14,7 +14,9 @@ On **Fedora Workstation 45 · x86-64 · GNOME 51**, run this in your desktop ter
 curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install.sh | bash
 ```
 
-The [installer](install.sh) verifies the release bundle and installs the full suite, including the wallpaper and English lyric model. It makes Matrix Files your default file manager and selects Fish in Ptyxis. Approve any missing Fedora packages when prompted. You choose when to log out.
+The [installer](install.sh) verifies the release bundle and installs the full suite, including the wallpaper and English lyric model. It makes Matrix Files your default file manager and selects Fish in Ptyxis. Approve any missing Fedora packages when prompted.
+
+**Matrix Tour opens automatically when setup finishes.** Use the arrow keys to explore, or choose **Skip to settings** to open Matrix Settings and GNOME Settings. Choose **Later** to keep working. Sign out and back in when ready to load the new Shell controls. Search for **Matrix Tour** to replay it offline.
 
 ## Screenshots
 
@@ -37,15 +39,20 @@ Select any screenshot to see it at full size. Files and PicoFetch show sample da
 
 ## Guided setup
 
-Prefer to pick components or take the tour? Use the graphical installer.
+<p align="center">
+  <a href="docs/screenshots/tour.png"><img width="49%" src="docs/screenshots/tour.png" alt="Welcome page with the animated island, dot clock and shortcut to settings"></a>
+  <a href="docs/screenshots/tour-settings.png"><img width="49%" src="docs/screenshots/tour-settings.png" alt="Matrix Tour with separate buttons for Matrix Settings and GNOME Settings"></a>
+</p>
+
+Use the graphical installer to pick components or preview Matrix before installing.
 
 1. Download **Matrix-Setup-Fedora-x86_64.tar.gz** from the [latest release](../../releases/latest). This bundle includes the two compiled programs. The automatic GitHub source archives require a build.
 2. Extract the archive. Open the **Matrix** folder, right-click **Matrix-Setup** and choose **Run as a Program**. You can also run `./Matrix-Setup` from that folder.
-3. Take the four-page tour or go straight to **Choose components**. Use **Select all** for the full setup, including the folder handler and the Ptyxis profile. Then choose **Install Matrix**.
-4. Choose **Open Matrix Settings** on the final screen to set your icon style, island behavior and lyric preferences.
+3. Take the five-page tour or go straight to **Choose components**. Use **Select all** for the full setup, including the folder handler and the Ptyxis profile. Then choose **Install Matrix**.
+4. If you selected **Matrix desktop**, choose **Matrix Settings** for icons, island behavior and lyrics or **GNOME Settings** for system preferences on the final screen.
 5. Save your work. Choose **Log out…** to open GNOME’s confirmation or **Later** to keep working. Sign back in for Shell to pick up the changes.
 
-Run `./Matrix-Setup --tour` to replay just the tour. The previews use illustrative data. You can inspect the tour without installing anything.
+You can also run `./Matrix-Setup --tour` from the extracted folder. The previews use illustrative data. You can inspect the tour without installing anything.
 
 ### What you need
 
@@ -70,7 +77,7 @@ If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 
 
 ### Matrix Settings
 
-Use the nine dots beside the camera in **Quick Settings**, search **Matrix Settings** in the launcher or open the extension preferences. The island hides over maximized windows by default. Switch it off to keep the panel floating without resizing apps. Matrix, Mono and Original switch both the launcher and dock immediately.
+In **Quick Settings**, the sliders beside the camera open **Matrix Settings**. The gear opens **GNOME Settings**. You can also search for either app in the launcher. The island hides over maximized windows by default. Switch it off to keep the panel floating without resizing apps. Matrix, Mono and Original switch both the launcher and dock immediately.
 
 <img src="docs/screenshots/settings.png" width="440" alt="Matrix Settings with icon previews, island auto-hide and separate lyric controls">
 
@@ -99,7 +106,9 @@ cd ../matrix-release
 sha256sum -c SHA256SUMS
 ```
 
-The packager builds from the committed revision. It also produces two standalone extension ZIPs for manual installation. The [desktop](desktop/README.md), [file manager](files/README.md) and [terminal](terminal/README.md) have their own verification guides. Run `bash setup/qa.sh` in an extracted bundle to exercise the wizard with a disposable home directory and headless Mutter. The test uses the Files QA dependencies and replaces the logout call with a test double.
+The packager builds from the committed revision. It also produces two standalone extension ZIPs for manual installation. The [desktop](desktop/README.md), [file manager](files/README.md) and [terminal](terminal/README.md) have their own verification guides. Run `bash setup/qa.sh` in an extracted bundle to exercise guided setup, welcome and replay in a disposable home directory with headless Mutter. The test uses the Files QA dependencies and replaces the logout call with a test double.
+
+To test the one-command path from the checkout, run `bash setup/qa-quick.sh ../matrix-release/Matrix-Setup-Fedora-x86_64.tar.gz` after pinning the build checksum in `install.sh`. This uses a temporary profile, headless Mutter and AT-SPI to check that the tour opens and reopens after cleanup. Install the full suite’s Fedora dependencies first. The model runtime still needs network access for its Python packages.
 
 ## License
 

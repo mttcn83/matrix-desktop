@@ -2,7 +2,7 @@
 
 The Fedora setup bundle includes Pico Scribe Song and a separate CPU worker. Select **Pico Scribe Song** in Matrix Setup. The installer verifies the compressed English model and installs [pinned wheels](requirements.lock) into a private Python 3.12 environment. The two standalone GNOME extension ZIPs contain the controls only.
 
-1. Open **Matrix Settings** from the launcher or use the nine dots beside the camera in Quick Settings.
+1. Open **Matrix Settings** from the launcher or use the sliders beside the camera in Quick Settings.
 2. Turn on **Show lyrics**. Use your own [local lyric text](../desktop/tubes@local/NOTES.md#lyrics-and-timing) or opt into **Find missing lyrics online**.
 3. With **Match lyrics to the vocals** on, choose the sources you want. For automatic corrections, enable **Start with matching timestamps**. On a new full installation only matching local files are enabled as a source and automatic checks start off. Live matching needs permission for the specific player group and local playback at normal speed.
 4. Select the player in the island and press **Super + Shift + Y**. Scroll to read ahead. Click a line with a measured start to seek in supported players.

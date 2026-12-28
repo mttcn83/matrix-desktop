@@ -1,3 +1,6 @@
 # The release builder uses git archive. Keep README screenshots out of setup bundles.
 docs/screenshots export-ignore
 /install.sh export-ignore
+# The pipe test needs the pinned installer in the checkout.
+/setup/qa-quick.sh export-ignore
+/setup/test_quick.py export-ignore

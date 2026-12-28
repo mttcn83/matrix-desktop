@@ -10,8 +10,8 @@ export function installSettingsButton(owner) {
     const camera=bar?.get_children().find(child=>child.icon_name==='screenshooter-symbolic');
     if (!camera) return null;
     const button=new St.Button({style_class:'icon-button',can_focus:true,track_hover:true,
-        accessible_name:'Matrix Settings',child:new St.Icon({icon_size:17,
-            gicon:new Gio.FileIcon({file:owner.dir.get_child('summit.svg')})})});
+        accessible_name:'Matrix Settings',child:new St.Icon({icon_size:16,
+            gicon:new Gio.FileIcon({file:owner.dir.get_child('sliders.svg')})})});
     button.connect('clicked',()=>{
         quick.menu.close();
         owner.openPreferences();

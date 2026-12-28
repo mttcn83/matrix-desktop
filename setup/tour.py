@@ -1,0 +1,276 @@
+"""Shared GTK tour for Matrix."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from threading import Thread
+
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+gi.require_version('PangoCairo', '1.0')
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from preview import preview, ROOT
+
+APP_ID = 'io.github.mttcn83.MatrixTour'
+TOUR = [
+    ('Welcome to Matrix',
+     'Press Super to find apps, pinned shortcuts and open windows. Drag the dot clock to move it. Click its round display to change faces.',
+     'Super + W  ·  Workspaces       F3  ·  Overview from the launcher'),
+    ('Inside the island',
+     'Click the island to control playback, read notifications or start a focus timer. Open System for processor, memory and temperature readings. Pico Scribe Song can follow vocals locally while Lyrics is open.',
+     'Super + Shift + U  ·  System       Super + Shift + Y  ·  Lyrics'),
+    ('Explore Matrix Files',
+     'Compare drives in Disks, then choose Analyze to see what fills one up. In Disk Usage, switch to Largest files and use the arrow beside a result to reveal it in its folder.',
+     'Ctrl + U  ·  Disk Usage       Ctrl + Shift + D  ·  Disks       Ctrl + F  ·  Search'),
+    ('Meet PicoFetch',
+     'Start a Fish session to see your system details alongside the swimming koi. Type to skip the animation. The Matrix profile in Ptyxis leaves your account’s login shell unchanged.',
+     'picofetch --swim  ·  Replay the koi       picofetch --mini  ·  Compact report'),
+    ('Two ways to tune your desktop',
+     'In Quick Settings, use the sliders beside the camera for Matrix and the gear for GNOME.', ''),
+]
+
+CSS = b"""
+@media (prefers-contrast: no-preference) {
+  window.matrix { --window-bg-color: #0b0b0b; --window-fg-color: #f5f4ef;
+    --headerbar-bg-color: #0b0b0b; --card-bg-color: #171717;
+    --accent-bg-color: #d82d20; --accent-fg-color: white; --accent-color: #ff746a; }
+  .description { color: #c1c0bd; }
+  .keys { color: #e1e0dc; }
+  .illustration { background: #070707; box-shadow: 0 0 0 1px #303030; }
+  .steps { color: #ff6559; }
+}
+.matrix { font-family: Geist, Cantarell, sans-serif; }
+.illustration { border-radius: 18px; }
+.description { font-size: 1.05em; line-height: 1.45; }
+.steps { font-weight: 600; font-feature-settings: 'tnum'; }
+.keys { font-size: .93em; font-weight: 550; }
+.matrix .title-1 { font-size: 1.83em; font-weight: 650; }
+.footer { border-top: 1px solid rgb(127 127 127 / 20%); padding: 14px 24px; }
+.footer button { min-width: 92px; min-height: 34px; }
+.choose-row { min-height: 46px; padding-top: 3px; padding-bottom: 3px; }
+"""
+
+
+def label(content, style):
+    return Gtk.Label(label=content, css_classes=[style], wrap=style!='steps', xalign=0, max_width_chars=70)
+
+
+def action(title, callback, style='flat'):
+    widget = Gtk.Button(label=title, css_classes=[style], valign=Gtk.Align.CENTER)
+    widget.connect('clicked', lambda *_: callback())
+    return widget
+
+
+def page():
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                   margin_top=6, margin_bottom=20, margin_start=32, margin_end=32)
+
+
+def scroll(content):
+    return Gtk.ScrolledWindow(child=content, hscrollbar_policy=Gtk.PolicyType.NEVER)
+
+
+def request_logout():
+    # Keep GNOME's own unsaved-work confirmation and application inhibitors.
+    subprocess.run(['/usr/bin/gnome-session-quit', '--logout'], check=True, timeout=15)
+
+
+def apply_style():
+    Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
+                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+class TourWindow(Adw.ApplicationWindow):
+    def __init__(self, application, *, welcome=False, guided=False):
+        super().__init__(application=application, title='Matrix Setup' if guided else 'Matrix Tour',
+                         default_width=748, default_height=690)
+        self.add_css_class('matrix')
+        self.guided = guided
+        self.welcome = welcome
+        self.data = Path(GLib.get_user_data_dir())
+        self.settings_app = self.data/'gnome-shell/extensions/tubes@local/settings.js'
+        self.index = 0
+        self.view = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        self.view.add_top_bar(header)
+        self.set_content(self.view)
+        self.pages = Gtk.Stack(transition_duration=240,
+                               transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.view.set_content(self.pages)
+        self.foot = Gtk.Box(spacing=10, css_classes=['footer'])
+        self.view.add_bottom_bar(self.foot)
+
+        # Keep navigation inside the tour. An arrow must never trigger logout or install.
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect('key-pressed', self.page_key)
+        self.add_controller(keys)
+        self.tour_pages = []
+        self.add_tour()
+        self.tour(0)
+        self.load_wallpaper()
+
+    def page_key(self, controller, key, code, state):
+        if state & Gtk.accelerator_get_default_mod_mask() or self.pages.get_visible_child_name() != str(self.index):
+            return False
+        step = {Gdk.KEY_Left: -1, Gdk.KEY_Right: 1}.get(key, 0)
+        if step and 0 <= self.index+step < len(TOUR):
+            self.tour(self.index+step)
+            return True
+        return False
+
+    def load_wallpaper(self):
+        def render():
+            try:
+                wallpaper = ROOT/'desktop/wallpaper/tubes-d.jxl'
+                if not wallpaper.is_file():
+                    wallpaper = self.data/'backgrounds/Matrix/tubes-d.jxl'
+                texture = Gdk.Texture.new_from_filename(str(wallpaper))
+            except GLib.Error:
+                return
+            GLib.idle_add(self.set_wallpaper, texture)
+        Thread(target=render, daemon=True).start()
+
+    def set_wallpaper(self, texture):
+        for widget in self.tour_pages:
+            widget.set_paintable(texture)
+
+    def add_tour(self):
+        for index, (title, info, keys) in enumerate(TOUR):
+            content = page()
+            art = preview(None, index)
+            self.tour_pages.append(art.wallpaper)
+            content.append(art)
+            heading = label(title, 'title-1')
+            heading.set_margin_top(6)
+            content.append(heading)
+            content.append(label(info, 'description'))
+            if keys:
+                content.append(label(keys, 'keys'))
+            if index == len(TOUR)-1:
+                content.append(self.settings_rows(self.settings_app.is_file()))
+                if self.welcome:
+                    content.append(label('Save your work and sign back in to load the desktop. '
+                                         'You can replay Matrix Tour from the launcher.', 'keys'))
+            elif index == 0 and self.welcome:
+                content.append(label('Installed for your account. Sign out after the tour to load the new desktop.', 'dim-label'))
+            elif not self.guided:
+                if index == 1 and self.settings_app.is_file():
+                    self.add_link(content, 'Choose lyric sources', self.open_settings)
+                elif index == 2 and (self.data/'matrix-files/app.py').is_file():
+                    self.add_link(content, 'Open Matrix Files',
+                                  lambda: self.launch('Matrix Files', ['/usr/bin/python3', '-IB', str(self.data/'matrix-files/app.py')]))
+                elif index == 3 and (Path.home()/'.local/bin/picofetch').is_file() and shutil.which('ptyxis') and shutil.which('fish'):
+                    self.add_link(content, 'Open Fish in Ptyxis',
+                                  lambda: self.launch('Ptyxis', ['ptyxis', '--new-window', '--', 'fish']))
+            self.pages.add_named(scroll(content), str(index))
+
+    def add_link(self, content, title, callback):
+        link = action(title, callback, 'pill')
+        link.set_halign(Gtk.Align.START)
+        content.append(link)
+
+    def settings_rows(self, installed):
+        sliders = self.settings_app.with_name('sliders.svg')
+        if not sliders.is_file():
+            sliders = ROOT/'desktop/tubes@local/sliders.svg'
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
+        for name, detail, icon, callback in (
+            ('Matrix Settings', 'Island behavior, app icons and lyric sources',
+             Gtk.Image.new_from_file(str(sliders)), self.open_settings if installed else None),
+            ('GNOME Settings', 'Displays, sound, network and power',
+             Gtk.Image(icon_name='emblem-system-symbolic'), self.open_gnome_settings if shutil.which('gnome-control-center') else None),
+        ):
+            if not callback:
+                detail += ' · Available after setup' if name == 'Matrix Settings' else ' · GNOME Control Center unavailable'
+            row = Adw.ActionRow(title=name, subtitle=detail, activatable=bool(callback))
+            icon.set_pixel_size(22)
+            row.add_prefix(icon)
+            if callback:
+                row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+                row.connect('activated', lambda _, fn=callback: fn())
+            rows.append(row)
+        return rows
+
+    def footer(self, *items):
+        while (child := self.foot.get_first_child()) is not None:
+            self.foot.remove(child)
+        for item in items:
+            self.foot.append(item or Gtk.Box(hexpand=True))
+
+    def tour(self, index):
+        self.index = index
+        self.pages.set_visible_child_name(str(index))
+        items = [label(f'{index+1}  /  {len(TOUR)}', 'steps')]
+        if index:
+            items.append(action('Back', lambda: self.tour(index-1)))
+        items.append(None)
+        if index + 1 < len(TOUR):
+            if self.guided:
+                items.append(action('Choose components', self.choices))
+            elif index < len(TOUR)-2:
+                items.append(action('Skip to settings', lambda: self.tour(len(TOUR)-1)))
+            items.append(action('Take the tour' if not index else 'Next',
+                                lambda: self.tour(index+1), 'suggested-action'))
+        elif self.guided:
+            items.append(action('Choose components', self.choices, 'suggested-action'))
+        elif self.welcome:
+            items.extend((action('Later', self.close), action('Log out…', self.logout, 'suggested-action')))
+        else:
+            items.append(action('Finish', self.close, 'suggested-action'))
+        self.footer(*items)
+
+    def launch(self, title, argv):
+        try:
+            Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+        except GLib.Error as error:
+            self.problem(f'Could not open {title}', error.message)
+
+    def open_settings(self):
+        self.launch('Matrix Settings', ['/usr/bin/gjs', '-m', str(self.settings_app)])
+
+    def open_gnome_settings(self):
+        self.launch('GNOME Settings', ['gnome-control-center'])
+
+    def problem(self, heading, detail):
+        alert = Adw.AlertDialog(heading=heading, body=detail, body_use_markup=False)
+        alert.add_response('close','Close')
+        alert.present(self)
+
+    def logout(self):
+        try:
+            request_logout()
+        except (OSError,subprocess.SubprocessError):
+            self.problem('Log out from GNOME','Your setup is saved. Use the system menu to log out when ready.')
+        else:
+            self.close()
+
+
+def main(welcome=False):
+    app = Adw.Application(application_id=APP_ID)
+
+    def activate(application):
+        window = application.get_active_window()
+        if window is None:
+            apply_style()
+            window = TourWindow(application, welcome=welcome)
+        window.present()
+
+    quit_action = Gio.SimpleAction.new('quit', None)
+    quit_action.connect('activate', lambda *_: app.quit())
+    app.add_action(quit_action)
+    app.set_accels_for_action('app.quit', ['<Control>q'])
+    app.connect('activate', activate)
+    return app.run([sys.argv[0]])
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:] == ['--welcome']))

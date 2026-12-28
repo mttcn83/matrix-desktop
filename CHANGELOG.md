@@ -1,5 +1,30 @@
 # Matrix Desktop release notes
 
+## [v0.1.2](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.2) · A tour you can come back to
+
+The one-command installer now opens **Matrix Tour** as soon as installation finishes. You can set up your desktop before signing out and replay the tour later by searching for **Matrix Tour**.
+
+### What changed
+
+- **The tour survives setup.** Earlier command installs skipped the graphical tour and removed it with the temporary download. The installed tour works offline. Use **Next**, the arrow keys or **Skip to settings**.
+- **Meet the apps.** Explore the launcher and island, choose lyric sources for Pico Scribe Song, open Matrix Files to check disk usage and start Fish in Ptyxis to meet the PicoFetch koi.
+- **Both settings apps are one click away.** Open **Matrix Settings** for the island, app icons and lyric permissions. Open **GNOME Settings** for displays, audio, networks and power. Both are available on the last tour page and after guided desktop setup.
+- **Sliders for Matrix, a gear for GNOME.** Matrix Settings now ships its own icon. This fixes the large fallback M on systems missing the former icon. Look for the sliders beside the camera in Quick Settings.
+
+### Install or update
+
+On Fedora Workstation 45 with GNOME Shell 51 (x86-64), run this in your desktop terminal as your regular user.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/v0.1.2/install.sh | bash
+```
+
+The command installs the full suite, including the Matrix Files folder association and Fish profile in Ptyxis. To update just the desktop and tour, extract **Matrix-Setup-Fedora-x86_64.tar.gz**, open **Matrix-Setup** and select **Matrix desktop** only. The standalone extension ZIPs omit the tour and launcher entries.
+
+Choose **Later** to keep working or **Log out…** to open GNOME’s confirmation. Save your work first. The new Shell controls load after you sign back in.
+
+[Setup and recovery](https://github.com/mttcn83/matrix-desktop/blob/v0.1.2/README.md#guided-setup) · [Component licenses](https://github.com/mttcn83/matrix-desktop/blob/v0.1.2/THIRD_PARTY.md) · [Report a vulnerability](https://github.com/mttcn83/matrix-desktop/security/policy)
+
 ## [v0.1.1](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.1) · Lyrics that follow the recording
 
 Matrix can now start with a song’s existing line times and check them against the vocals you hear. Playback continues at normal speed while the reader adjusts.

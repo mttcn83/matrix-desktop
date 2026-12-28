@@ -31,7 +31,7 @@ gnome-extensions enable tubes@local
 gnome-extensions enable shortcuts@matrix.local
 ```
 
-Press **Super** for the launcher, **Super + W** for Overview and **Super + Shift + U** for System. Open the player and choose **Lyrics** to read local files. Use the nine dots beside the camera in Quick Settings or run `gnome-extensions prefs tubes@local` to change icons, island behavior and [lyrics settings](tubes@local/NOTES.md#lyrics-and-timing). For acoustic timing use the full Fedora bundle.
+Press **Super** for the launcher, **Super + W** for Overview and **Super + Shift + U** for System. Open the player and choose **Lyrics** to read local files. In Quick Settings, the sliders beside the camera open **Matrix Settings** and the gear opens **GNOME Settings**. You can also run `gnome-extensions prefs tubes@local` to change icons, island behavior and [lyrics settings](tubes@local/NOTES.md#lyrics-and-timing). For acoustic timing use the full Fedora bundle.
 
 For an upgrade, back up the previous extension directory first. The CLI normally refuses to replace an existing extension. Add `--force` to the install command only when you intend to replace that copy. The font copy step skips existing files. Check for older font versions if the dot face looks wrong.
 
@@ -50,7 +50,7 @@ To remove the app theme, run `bash app-theme/theme.sh --remove` from the same di
 Run the offline tests and schema checks from `desktop/` with Python 3.11 or later and GLib tools.
 
 ```bash
-python3 -B -m unittest -q test_sensors test_lyrics
+python3 -B -m unittest -q test_sensors test_lyrics test_icons
 gjs -m test_timing.js
 glib-compile-schemas --strict --dry-run tubes@local/schemas
 glib-compile-schemas --strict --dry-run shortcuts@matrix.local/schemas

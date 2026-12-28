@@ -5,6 +5,11 @@ import Shell from 'gi://Shell';
 import Clutter from 'gi://Clutter';
 
 const center = Clutter.ActorAlign.CENTER;
+// Keep the two settings controls distinct even on the first frame, before
+// the icon sampler returns, or when a theme watch triggers a new scan.
+const previewIcons = new Set(['org.gnome.Settings.desktop',
+    'io.github.mttcn83.MatrixSettings.desktop','io.github.mttcn83.MatrixTour.desktop']);
+
 function draw(dots, size, name) {
     const area = new St.DrawingArea({style:'width: '+size+'px; height: '+size+'px;',
         x_align:center, y_align:center, accessible_name:name});
@@ -120,8 +125,10 @@ export class Logos {
         const tile = new St.Bin({x_align:center,y_align:center});
         const refresh = ()=>{
             const dots = this.records.get(id)?.dots;
-            const child = this.style === 'matrix' ? (dots && draw(dots,size,name))
-                : artwork(app,size,name,this.style === 'mono');
+            let child;
+            if (this.style === 'matrix' && dots) child = draw(dots,size,name);
+            else if (this.style !== 'matrix' || previewIcons.has(id))
+                child = artwork(app,size,name,this.style !== 'original');
             tile.get_child()?.destroy();
             tile.set_child(child || initial(name));
         };

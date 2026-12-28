@@ -18,8 +18,9 @@ FILES = ROOT / 'files'
 EXTENSIONS = {'shell': 'tubes@local', 'shortcuts': 'shortcuts@matrix.local'}
 APP = 'io.local.MatrixFiles'
 BUNDLE = 'Matrix-Setup-Fedora-x86_64.tar.gz'
-# Allow only exact, unedited files from the pre-release terminal to be upgraded.
+# Recognize only exact, unedited files from earlier manual installations.
 LEGACY = {
+    'io.github.mttcn83.MatrixSettings.desktop': 'e29d46851dc9a8ff4249c9e6a0dc1a04b516dd92c70af88190b4a910145a999e',
     'matrix.fish': 'ae1ee51ff168f8ac30d134e0897490d32bda2129a5cda10ec264b267f8e4d7f5',
     'fish_prompt.fish': 'e33da06709bffffaf0a3817648c939912774158ab05d578552b66cad38ba5d2b',
     'fish_title.fish': 'a078498f95a450d000bacf6f3f1cef85faa6d9e2319842e57177c03c05b5585e',
@@ -44,7 +45,21 @@ def validate(path):
             raise ValueError(f'Expected a directory at {p}.')
 
 
+def desktop_entry(template, script):
+    """Quote a single absolute Exec argument using desktop entry escaping."""
+    if not script.is_absolute() or any(ord(c) < 32 or ord(c) == 127 for c in str(script)):
+        raise ValueError('Use an absolute application path without control characters.')
+    arg = ''.join('\\' + c if c in '\\\"$`' else c for c in str(script))
+    arg = arg.replace('\\', '\\\\').replace('%', '%%')
+    text = template.read_text()
+    if text.count('"@SCRIPT@"') != 1:
+        raise ValueError(f'Invalid launcher template {template.name}.')
+    return text.replace('@SCRIPT@', arg).encode()
+
+
 def digest(path):
+    if isinstance(path, bytes):
+        return hashlib.sha256(path).hexdigest()
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
@@ -75,18 +90,31 @@ class Plan:
         self.errors.append(f'{reason} Move it aside or deselect {name}.')
 
     def file(self, name, src, dst):
-        if src.is_symlink() or not src.is_file():
+        if not isinstance(src, bytes) and (src.is_symlink() or not src.is_file()):
             raise ValueError(f'Missing {src.name}. Use {BUNDLE} from the release.')
         validate(dst)
         if dst.exists():
             if not dst.is_file():
                 raise ValueError(f'Unexpected item at {dst}.')
             old, new = digest(dst), digest(src)
-            if old == new and (src.name != 'picofetch' or os.access(dst, os.X_OK)):
+            if old == new and (dst.name != 'picofetch' or os.access(dst, os.X_OK)):
                 return
             if old not in (LEGACY.get(dst.name), self.managed.get(str(dst)), new):
                 raise ValueError(f'Existing file kept at {dst}.')
         self.changes[dst] = (name, src)
+
+    def desktop_apps(self):
+        # Replay uses its own small runtime and never needs the extracted installer.
+        tour = self.data/'matrix-tour'
+        for source in (ROOT/'setup/tour.py', ROOT/'setup/preview.py', TERMINAL/'koi.py'):
+            self.file('shell', source, tour/source.name)
+        for app, script in [('MatrixSettings', self.extensions/'tubes@local/settings.js'),
+                            ('MatrixTour', tour/'tour.py')]:
+            app_id = 'io.github.mttcn83.' + app
+            icon = DESKTOP/'icons'/f'{app_id}.svg'
+            self.file('shell', icon, self.data/'icons/hicolor/scalable/apps'/icon.name)
+            launcher = ROOT/'setup'/f'{app_id}.desktop'
+            self.file('shell', desktop_entry(launcher, script), self.data/'applications'/launcher.name)
 
     def check(self, name):
         if name in EXTENSIONS:
@@ -105,8 +133,7 @@ class Plan:
                     raise ValueError(f'Extension identifier conflict at {root}.')
             run('glib-compile-schemas', '--strict', '--dry-run', src/'schemas')
             if name == 'shell':
-                launcher = ROOT/'setup/io.github.mttcn83.MatrixSettings.desktop'
-                self.file(name, launcher, self.data/'applications'/launcher.name)
+                self.desktop_apps()
                 for filename in ('Geist.ttf', 'Doto.ttf', 'Geist-OFL.txt', 'Doto-OFL.txt'):
                     self.file(name, src/'fonts'/filename, self.fonts/filename)
         elif name == 'timing':
@@ -309,8 +336,11 @@ class Transaction:
         dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
             try:
-                with source.open('rb') as src:
-                    shutil.copyfileobj(src, out)
+                if isinstance(source, bytes):
+                    out.write(source)
+                else:
+                    with source.open('rb') as src:
+                        shutil.copyfileobj(src, out)
                 out.flush()
                 os.fchmod(out.fileno(), 0o700 if dest.name == 'picofetch' else 0o600)
                 os.replace(out.name, dest)
@@ -410,7 +440,7 @@ def install(selected: set[str], progress) -> str | None:
             if 'timing' in selected:
                 tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
             names = {'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
-                     'shell': 'desktop fonts', 'wallpaper': 'wallpaper'}
+                     'shell': 'desktop apps and fonts', 'wallpaper': 'wallpaper'}
             previous = None
             for dst, (name, src) in plan.changes.items():
                 if name != previous:
