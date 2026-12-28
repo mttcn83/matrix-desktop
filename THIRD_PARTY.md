@@ -1,0 +1,11 @@
+# Component notices
+
+Copyright © 2026 mttcn83. Original Matrix Desktop material is licensed under [CC BY-NC 4.0](LICENSE). The following components have separate terms. Keep the applicable notices with distributions.
+
+| Component | Terms and source |
+| --- | --- |
+| GNOME Shell integration | Both GNOME Shell extensions in `desktop/` are distributed under [GPL-2.0-or-later](desktop/COPYING). The bundled fonts retain their own licenses. Follow the [extension licensing requirements](https://gjs.guide/extensions/review-guidelines/review-guidelines.html#licensing) for distribution. |
+| Doto | Round-axis instance from [the Doto project](https://github.com/oliverlalan/Doto). [SIL OFL 1.1 and notice](desktop/tubes@local/fonts/Doto-OFL.txt). |
+| Geist | [Geist](https://github.com/vercel/geist-font). [SIL OFL 1.1 and notice](desktop/tubes@local/fonts/Geist-OFL.txt). |
+| Series of Tubes | Unmodified dark image by Jakub Steiner, CC BY-SA 3.0. See [credits and source](desktop/wallpaper/CREDITS.md) and [the original notice](desktop/wallpaper/COPYING). |
+| Files engine | [Dependency and runtime notices](files/engine/NOTICES.txt) accompany the [locked versions](files/engine/Cargo.lock), including MIT, Unicode and Rust runtime notices. |

@@ -2,7 +2,7 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
-[Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup)
+[Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -78,7 +78,7 @@ python3 -IB files/packaging/defaults.py restore
 ./terminal/profile.py --restore
 ```
 
-The shell uses icons installed on your system. Local lyric files work offline. Online lookups and external timing tools are opt-in. The release contains no model, browser bridge, personal documents, saved settings, history or telemetry. See the [security notes](SECURITY.md) and [license inventory](LICENSE.md).
+The shell uses icons installed on your system. Local lyric files work offline. Online lookups and external timing tools are opt-in. The release contains no model, browser bridge, personal documents, saved settings, history or telemetry. See the [security notes](SECURITY.md) and [component notices](THIRD_PARTY.md).
 
 ## Build from a checkout
 
@@ -91,3 +91,9 @@ sha256sum -c SHA256SUMS
 ```
 
 The packager builds from the committed revision. It also produces two standalone extension ZIPs for manual installation. The [desktop](desktop/README.md), [file manager](files/README.md) and [terminal](terminal/README.md) have their own verification guides. Run `bash setup/qa.sh` in an extracted bundle to exercise the wizard with a disposable home directory and headless Mutter. The test uses the Files QA dependencies and replaces the logout call with a test double.
+
+## License
+
+Copyright © 2026 [mttcn83](https://github.com/mttcn83). Original Matrix Desktop work, including Matrix Files, PicoFetch, setup, artwork and documentation, is licensed under [Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)](LICENSE). For noncommercial sharing and adaptations, credit mttcn83, link to [Matrix Desktop](https://github.com/mttcn83/matrix-desktop) and the [license](https://creativecommons.org/licenses/by-nc/4.0/), and identify your changes.
+
+The GNOME Shell extensions are GPL-2.0-or-later. Fonts, wallpaper and dependencies retain their respective licenses. See [component notices](THIRD_PARTY.md).

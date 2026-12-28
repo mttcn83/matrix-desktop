@@ -1,10 +1,31 @@
-# Security and privacy
+# Security policy
+
+## Report a vulnerability
+
+**[Report a vulnerability privately on GitHub](https://github.com/mttcn83/matrix-desktop/security/advisories/new)**. Sign in, give the report a short title and describe the security impact. You can also open **Security → Report a vulnerability** in this repository. Please keep sensitive details out of public issues, discussions and pull requests.
+
+Include what you know, even if you do not have a fix.
+
+- Which Matrix release or commit, Fedora version and GNOME Shell version were you using?
+- Which component and settings were involved? Did you use the setup bundle or a standalone extension?
+- What should have happened, what happened instead, and who could be affected?
+- What minimal steps reproduce the problem in a disposable profile? Include harmless sample data or a small redacted log if useful.
+
+Use only systems and accounts you control. Stop testing if you encounter someone else’s data. Remove passwords, tokens, personal paths, notifications, audio and private files. Never attach an entire recovery directory or browser profile.
+
+Use the private advisory thread for follow-up and to coordinate disclosure. For ordinary bugs and feature requests, use [GitHub Issues](https://github.com/mttcn83/matrix-desktop/issues/new).
+
+## Versions to check
+
+Start with the [latest stable release](https://github.com/mttcn83/matrix-desktop/releases/latest) or current main branch. If you found a problem on an older version, include that version even if you cannot retest.
+
+## Installation and privacy
 
 Download the setup bundle from this repository's release and compare its SHA-256 value with the published checksums. Keep the extracted folder under your control. Run the installer as your desktop user. It requests Fedora package installation separately when necessary.
 
 The shell extensions run with access to your GNOME session. They can see notifications, active windows, media metadata and shortcuts. The screenshot shortcut uses the unlocked desktop and GNOME's normal screenshot storage. The monitor starts its local helper when its page opens. Review [the controls](desktop/tubes@local/NOTES.md) before changing defaults. In particular, enabling online lyrics transmits track metadata to the configured services. Keep external timing integrations disabled unless you trust the software installed separately on your account.
 
-Local preferences, bookmarks, icon caches and recovery files can contain private details. Do not share these directories, complete logs or screenshots of your own data when reporting problems. Use a private report to the repository owner and include the release version, GNOME version, steps and a minimal example using test files.
+Local preferences, bookmarks, icon caches and recovery files can contain private details. Do not share these directories, complete logs or screenshots of your own data when reporting problems.
 
 ## Release checks
 
