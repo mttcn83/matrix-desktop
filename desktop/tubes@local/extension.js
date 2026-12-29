@@ -231,12 +231,56 @@ export default class Tubes extends Extension {
         for (const signal of ['map','destroy','minimize','unminimize'])
             listen(global.window_manager,signal,sync);
         this.populate();
+        this.installDesktopIcons(listen);
         this.removeSettings=installSettingsButton(this);
-        // Quick Settings finishes constructing its system row during login.
-        if (!this.removeSettings && Main.layoutManager._startingUp)
-            listen(Main.layoutManager,'startup-complete',()=>{
-                this.removeSettings=installSettingsButton(this);
+        // Network and Bluetooth imports can finish after startup-complete.
+        // Watch for the system row itself so the first menu has both buttons.
+        const quick=Main.panel.statusArea.quickSettings;
+        if (!this.removeSettings && quick?._indicators)
+            listen(quick._indicators,'child-added',(_box,indicator)=>{
+                if (indicator===quick._system && !this.removeSettings)
+                    this.removeSettings=installSettingsButton(this);
             });
+    }
+
+    installDesktopIcons(listen) {
+        // Ubuntu's Desktop Icons NG accepts margins independently of the
+        // workspace. Keep desktop files clear without shrinking app windows.
+        const area=()=>Main.extensionManager.lookup('ding@rastersoft.com')
+            ?.stateObj?.DesktopIconsUsableArea;
+        const layout=Main.layoutManager;
+        const sync=()=>{
+            const icons=area(), m=layout.primaryMonitor;
+            if (!icons?.setMarginsForExtension || !m || !this.dock) return;
+            const top=Math.ceil(this.box.height);
+            const bottom=Math.max(0,Math.ceil(m.y+m.height-this.dock.y));
+            icons.setMarginsForExtension(this.uuid,{[m.index]:{top,bottom,left:0,right:0}});
+        };
+        const update=()=>{
+            // DING's transparent desktop window receives clicks across the
+            // whole background. Put the clock just above it, below Shell UI.
+            const clock=this.desktopClock;
+            if (!clock?.get_stage() || global.window_group.get_parent()!==Main.uiGroup) return;
+            const active=!!area();
+            if (active && clock.get_parent()===layout._backgroundGroup) {
+                layout._backgroundGroup.remove_child(clock);
+                layout.addChrome(clock,{affectsStruts:false});
+                Main.uiGroup.set_child_above_sibling(clock,global.window_group);
+            } else if (!active && clock.get_parent()===Main.uiGroup) {
+                layout.removeChrome(clock);
+                layout._backgroundGroup.add_child(clock);
+                this.glyph.actor.reactive=clock.reactive=true;
+            }
+            sync();
+        };
+        // Disabling any earlier extension can reload DING without a signal
+        // for DING itself. Recheck its current instance on each state change.
+        listen(Main.extensionManager,'extension-state-changed',update);
+        listen(layout,'monitors-changed',sync);
+        listen(this.box,'notify::height',sync);
+        listen(this.dock,'notify::y',sync);
+        update();
+        this.removeIconMargins=()=>area()?.setMarginsForExtension?.(this.uuid,null);
     }
 
     syncVisibility() {
@@ -278,6 +322,9 @@ export default class Tubes extends Extension {
             item.matrixShown=on;
             const offset=scale*(dock ? 18 : -10);
             if (!dock) {
+                // Release input immediately while fading over a new window.
+                if (item.get_parent()===Main.uiGroup)
+                    this.glyph.actor.reactive=item.reactive=on;
                 this.glyph.covered=!on;
                 this.glyph.motion();
             }
@@ -645,6 +692,8 @@ export default class Tubes extends Extension {
         this.removeSettings?.();
         this.removeSettings=null;
         for (const [obj,id] of this.signals) obj.disconnect(id);
+        this.removeIconMargins?.();
+        this.removeIconMargins=null;
         for (const key of this.bindings) Main.wm.removeKeybinding(key);
         this.bindings.clear();
         this.restoreOverlay?.();

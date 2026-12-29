@@ -1,6 +1,6 @@
 # Lyric timing
 
-The Fedora setup bundle includes Pico Scribe Song and a separate CPU worker. Select **Pico Scribe Song** in Matrix Setup. The installer verifies the compressed English model and installs [pinned wheels](requirements.lock) into a private Python 3.12 environment. The two standalone GNOME extension ZIPs contain the controls only.
+The full Matrix setup bundle includes Pico Scribe Song and a separate CPU worker. Select **Pico Scribe Song** in Matrix Setup. The installer verifies the compressed English model and installs [pinned wheels](requirements.lock) into a private environment. Fedora uses Python 3.12 and uv. Experimental Ubuntu GNOME support uses Python 3.14 and the distribution’s `python3.14-venv` package. The two standalone GNOME extension ZIPs contain the controls only.
 
 1. Open **Matrix Settings** from the launcher or use the sliders beside the camera in Quick Settings.
 2. Turn on **Show lyrics**. Use your own [local lyric text](../desktop/tubes@local/NOTES.md#lyrics-and-timing) or opt into **Find missing lyrics online**.

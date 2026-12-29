@@ -6,7 +6,7 @@ Matrix can follow English lyrics while a desktop app or a browser plays audio on
 
 ## Turn it on
 
-Install Matrix and Pico Scribe Song, then sign back in. You need a local PipeWire session managed by WirePlumber and `/usr/bin/pw-dump` and `/usr/bin/pw-record` (Fedora's `pipewire-utils`).
+Install Matrix and Pico Scribe Song, then sign back in. You need a local PipeWire session managed by WirePlumber and `/usr/bin/pw-dump` and `/usr/bin/pw-record` from `pipewire-utils` on Fedora or `pipewire-bin` on Ubuntu.
 
 Choose one setting. Each is off by default.
 

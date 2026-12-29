@@ -1,4 +1,4 @@
-# Matrix for GNOME 51
+# Matrix for GNOME
 
 The top edge reveals the panel over an app. Hover the centre to expand. Scroll over the island to switch activities. The small companion opens a second activity. Click the centre to open the island immediately. Right-click for the calendar. Middle-click toggles playback. Click the pin to keep the expanded view open.
 
@@ -8,7 +8,7 @@ The top edge reveals the panel over an app. Hover the centre to expand. Scroll o
 * Choose Lyrics in the player or press Super + Shift + Y. Scroll or use the arrow keys to read ahead. Click a timed line to seek if the player allows it. Back to live or Home returns to the current line. Backspace returns to the player. Press Esc to close the island. The reader temporarily pins the island.
 * Set minutes with – and +, click the timer to start, use pause or stop. The bell toggles GNOME Do Not Disturb. A red minus inside a circle means banners are off. Inbox uses GNOME's own notifications and app actions. The calendar button is always available. In the inbox, arrows browse messages, Delete dismisses and Backspace returns.
 * Drag the large desktop digits to move them. Right-click resets the position. Click the circular graphic to cycle through available faces. The timer runs inside the shell extension. Ending the session or disabling the extension cancels it.
-* This build targets GNOME Shell 51 on Fedora. It uses the desktop's installed Python 3, PyGObject, GTK 4 and GdkPixbuf in an on-demand subprocess. It keeps local LED grids in the XDG cache directory under tubes-matrix. Icons update when apps change and when their source files change. Unreadable icons fall back to the app initial. This affects the custom launcher and dock only.
+* The stable target is Fedora with GNOME Shell 51. Ubuntu GNOME support is experimental on 26.04 LTS (Shell 50) and 26.10 (Shell 51). It uses the desktop's installed Python 3, PyGObject, GTK 4 and GdkPixbuf in an on-demand subprocess. It keeps local LED grids in the XDG cache directory under tubes-matrix. Icons update when apps change and when their source files change. Unreadable icons fall back to the app initial. This affects the custom launcher and dock only.
 * This folder contains the extension. The separate font files belong in the user's local fonts folder as well.
 
 ## System activity

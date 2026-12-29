@@ -1,18 +1,18 @@
 """A per-user GTK setup and replayable feature tour for Matrix."""
 
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from threading import Thread
 
+import distribution as distro
 import install
 import tour
 from tour import Adw, Gio, GLib, Gtk, TourWindow, action, apply_style, label, page, scroll
 from preview import dot, RED
 
 OPTIONS = [
-    ('shell','Matrix desktop','GNOME 51 panel, launcher, Matrix Settings, tour, fonts and dark mode',True),
+    ('shell','Matrix desktop','GNOME panel, launcher, Matrix Settings, tour, fonts and dark mode',True),
     ('timing','Pico Scribe Song','Match English lyrics to vocals on this computer. Downloads Python dependencies. Choose audio sources in the tour or Matrix Settings.',True),
     ('wallpaper','Series of Tubes','Dark wallpaper by Jakub Steiner for both appearance modes',True),
     ('gtk','GTK app theme','Matching colors for Settings and other GTK apps',True),
@@ -71,9 +71,13 @@ class Setup(TourWindow):
         heading.append(title)
         heading.append(action('Select all',self.select_all))
         content.append(heading)
+        if distro.UBUNTU:
+            content.append(label(distro.NOTICE, 'steps'))
         content.append(label('Changes apply to this account. Online lookups and live audio require separate permission.','description'))
         group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
         for key, name, summary, default in OPTIONS:
+            if key == 'shell' and distro.dock_present():
+                summary = 'Replaces Ubuntu Dock for this account. Includes the panel, launcher, settings, fonts and dark mode.'
             row = Adw.ActionRow(title=name, subtitle=summary, use_markup=False)
             row.add_css_class('choose-row')
             toggle = Gtk.Switch(active=default, valign=Gtk.Align.CENTER)
@@ -115,13 +119,17 @@ class Setup(TourWindow):
         selected = {key for key, switch in self.toggles.items() if switch.get_active()}
         if not selected:
             return
-        packages = {'timing': ('uv', 'python3.12', 'pipewire-utils', 'wireplumber'), 'terminal': ('fish',), 'profile': ('ptyxis',),
-                    'files': ('desktop-file-utils',)}
-        missing = [p for k, packages_ in packages.items() if k in selected for p in packages_
-                   if not shutil.which({'desktop-file-utils':'desktop-file-validate',
-                                        'pipewire-utils':'pw-record'}.get(p,p))]
-        if missing and Path('/usr/bin/dnf').is_file() and Path('/usr/bin/pkexec').is_file():
-            msg = ('Fedora needs ' + ', '.join(missing) + '. Install these system packages and their '
+        try:
+            missing = distro.missing_packages(selected)
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+            self.problem('Check your desktop', str(error))
+            return
+        if missing:
+            if not (Path(distro.manager()).is_file() and Path('/usr/bin/pkexec').is_file()):
+                self.problem('Install missing software', 'Run this in a terminal, then try again.\n\n'
+                             + 'sudo ' + ' '.join(distro.install_command(missing)))
+                return
+            msg = (distro.NAME + ' needs ' + ', '.join(missing) + '. Install these system packages and their '
                    'dependencies with administrator approval, then continue setup for this account? '
                    'You can also go back and switch off these components.')
             confirm = Adw.AlertDialog(heading='Install missing software?', body=msg)
@@ -147,8 +155,8 @@ class Setup(TourWindow):
                 GLib.idle_add(self.progress.set_description, GLib.markup_escape_text(message))
             try:
                 if packages:
-                    report('Waiting for Fedora to install the required packages…')
-                    subprocess.run(['/usr/bin/pkexec','/usr/bin/dnf','-y','install',*packages],check=True)
+                    report(f'Waiting for {distro.NAME} to install the required packages…')
+                    subprocess.run(['/usr/bin/pkexec', *distro.install_command(packages)],check=True)
                 backup = install.install(selected, report, edits)
             except (Exception, SystemExit) as exc:
                 GLib.idle_add(self.failed, str(exc))

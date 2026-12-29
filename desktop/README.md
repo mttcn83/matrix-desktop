@@ -1,6 +1,8 @@
 # Matrix desktop
 
-Matrix adds a dot clock, launcher, media and lyric controls, notification inbox, focus timer and on-demand system monitor to **GNOME Shell 51**. The [control guide](tubes@local/NOTES.md) covers shortcuts, local files and the optional integrations. The desktop works with or without the companion, app theme and terminal.
+Matrix adds a dot clock, launcher, media and lyric controls, notification inbox, focus timer and on-demand system monitor to **GNOME Shell**. The [control guide](tubes@local/NOTES.md) covers shortcuts, local files and the optional integrations. The desktop works with or without the companion, app theme and terminal.
+
+**[Experimental](../README.md#experimental)** · Ubuntu GNOME support is experimental on 26.04 LTS (Shell 50) and 26.10 (Shell 51). Use Matrix Setup to handle the Ubuntu Dock and per-user settings.
 
 ## Install from the release
 
@@ -31,7 +33,7 @@ gnome-extensions enable tubes@local
 gnome-extensions enable shortcuts@matrix.local
 ```
 
-By default, **Super** opens the launcher, **Super + W** opens Overview and **Super + Shift + U** opens System. Choose **GNOME Overview** under **Super opens** on the shortcuts page in Matrix Tour to change the solo key. Open the player and choose **Lyrics** to read local files. In Quick Settings, the sliders beside the camera open **Matrix Settings** and the gear opens **GNOME Settings**. You can also run `gnome-extensions prefs tubes@local` to change icons, island behavior and [lyrics settings](tubes@local/NOTES.md#lyrics-and-timing). For acoustic timing use the full Fedora bundle.
+By default, **Super** opens the launcher, **Super + W** opens Overview and **Super + Shift + U** opens System. Choose **GNOME Overview** under **Super opens** on the shortcuts page in Matrix Tour to change the solo key. Open the player and choose **Lyrics** to read local files. In Quick Settings, the sliders beside the camera open **Matrix Settings** and the gear opens **GNOME Settings**. You can also run `gnome-extensions prefs tubes@local` to change icons, island behavior and [lyrics settings](tubes@local/NOTES.md#lyrics-and-timing). For acoustic timing use the full setup bundle for your distribution.
 
 For an upgrade, back up the previous extension directory first. The CLI normally refuses to replace an existing extension. Add `--force` to the install command only when you intend to replace that copy. The font copy step skips existing files. Check for older font versions if the dot face looks wrong.
 

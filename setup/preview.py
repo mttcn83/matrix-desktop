@@ -4,6 +4,7 @@ from math import atan2, cos, hypot, pi, sin
 from pathlib import Path
 import sys
 
+from distribution import NAME
 from gi.repository import Gtk, GLib, Pango, PangoCairo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,7 +125,7 @@ def terminal(c,t):
     panel(c,95,25,470,230,18)
     for x,y,color in fish_frame(int(t*12)%36):
         dot(c,117+2.2*x,51+2.2*y,.85,color)
-    for i,(name,value) in enumerate((('SYSTEM','Fedora'),('SHELL','fish'),('DESKTOP','GNOME'))):
+    for i,(name,value) in enumerate((('SYSTEM',NAME),('SHELL','fish'),('DESKTOP','GNOME'))):
         text(c,347,96+27*i,name,12,GRAY)
         text(c,432,96+27*i,value,14,bold=True)
     text(c,348,191,'~',16)

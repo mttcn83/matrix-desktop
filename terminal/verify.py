@@ -59,6 +59,12 @@ assert b'\033' not in subprocess.check_output([exe,'--swim'],env=env)
 assert subprocess.run([exe,'--invalid'],capture_output=True).returncode==2
 print('Redirects, reduced motion, color options, invalid argument OK')
 
+for session,expected in [('ubuntu:GNOME','GNOME'),('ubuntu:GNOME:Unity','GNOME'),
+                         ('GNOME','GNOME'),('ubuntu:GNOME-like','ubuntu'),('KDE','KDE')]:
+    code,text=fetch(104,31,'--no-logo','--plain',options={'XDG_CURRENT_DESKTOP':session})
+    assert code==0 and re.search(r'DESKTOP\s+'+expected+r'\s*$',text,re.MULTILINE),session
+print('Ubuntu GNOME and other desktop sessions OK')
+
 # An early SIGWINCH used to exit successfully with only the first few dots.
 def art(frame):
     return ''.join(c for c in frame if 0x2800<ord(c)<0x2900)

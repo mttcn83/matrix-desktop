@@ -1,4 +1,6 @@
 """Run from qa.sh inside an isolated GNOME session with a temporary home."""
+import ast
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +15,7 @@ from controls import SHELL, SHORTCUTS, WINDOWS, extension_settings
 from tour import Adw, GLib, Gtk
 import wizard
 from wizard import Setup
+import distribution as distro
 
 out=Path(os.environ['RUN'])
 if Path.home()!=out/'home' or not (out/'.isolated-setup').is_file() or os.environ.get('GSETTINGS_BACKEND')!='keyfile':
@@ -23,9 +26,20 @@ success=False
 
 def capture(win,name):
     paint=Gtk.WidgetPaintable.new(win)
-    snap=Gtk.Snapshot()
-    paint.snapshot(snap,win.get_width(),win.get_height())
-    texture=win.get_renderer().render_texture(snap.to_node(),None)
+    # A finished Gtk.Stack transition can precede the first painted frame.
+    # Require a real, nonempty render node before saving the screenshot.
+    node=None
+    def ready():
+        nonlocal node
+        if not win.get_mapped() or not win.get_width() or not win.get_height():
+            return False
+        snap=Gtk.Snapshot()
+        paint.snapshot(snap,win.get_width(),win.get_height())
+        node=snap.to_node()
+        return node is not None
+
+    yield from wait_for(ready)
+    texture=win.get_renderer().render_texture(node,None)
     assert texture.save_to_png(str(out/(name+'.png')))
 
 
@@ -40,6 +54,29 @@ def suite():
     global success
     w=app.get_active_window()
     assert isinstance(w,Setup)
+    if distro.dock_present():
+        before = {'enabled-extensions': [distro.UBUNTU_DOCK, 'keep@local'],
+                  'disabled-extensions': ['off@local', 'tubes@local']}
+        for key, values in before.items():
+            subprocess.run(['gsettings','set','org.gnome.shell',key,repr(values)], check=True)
+        # A partial install and subsequent upgrade must leave session extensions
+        # alone until the desktop itself is selected.
+        wizard.install.install({'files', 'terminal'}, lambda message: None)
+        def check_original_extensions():
+            for key, values in before.items():
+                value = subprocess.check_output(['gsettings','get','org.gnome.shell',key],text=True)
+                assert ast.literal_eval(value) == values
+        check_original_extensions()
+        # Fail after switching docks to verify the rollback restores both lists.
+        with patch.object(wizard.install, 'apply_tour', side_effect=RuntimeError('tour failure')):
+            try:
+                wizard.install.install({'shell'}, lambda message: None)
+            except RuntimeError as error:
+                assert 'tour failure' in str(error) and 'Previous files and preferences restored' in str(error)
+            else:
+                raise AssertionError('Setup did not reach the simulated failure')
+        check_original_extensions()
+        assert not (Path(os.environ['XDG_DATA_HOME'])/'gnome-shell/extensions/tubes@local').exists()
     yield from wait_for(lambda: w.tour_pages[0].get_paintable() is not None)
     assert len(tour.TOUR)==7
     assert w.prefs.changes()==[]
@@ -77,7 +114,7 @@ def suite():
     for n in range(len(tour.TOUR)):
         yield 350
         assert w.pages.get_visible_child_name()==str(n)
-        capture(w,'tour-'+str(n))
+        yield from capture(w,'tour-'+str(n))
         w.foot.get_last_child().emit('clicked')
     yield 340
     assert w.pages.get_visible_child_name()=='choices'
@@ -90,14 +127,14 @@ def suite():
         w.toggles[parent].set_active(True)
         w.toggles[child].set_active(True)
     yield 230
-    capture(w,'choices')
+    yield from capture(w,'choices')
     w.apply.emit('clicked')
     yield from wait_for(lambda: not w.busy)
     if w.get_visible_dialog():
         raise RuntimeError(w.get_visible_dialog().get_body())
     assert w.pages.get_visible_child_name()=='done'
     yield 400
-    capture(w,'done')
+    yield from capture(w,'done')
     data=Path(os.environ['XDG_DATA_HOME'])
     for path in ('matrix-files/matrix-engine','fonts/Matrix/MatrixDots.ttf',
                  'gnome-shell/extensions/tubes@local/schemas/gschemas.compiled',
@@ -108,6 +145,7 @@ def suite():
                  'icons/hicolor/scalable/apps/io.github.mttcn83.MatrixSettings.svg',
                  'icons/hicolor/scalable/apps/io.github.mttcn83.MatrixTour.svg',
                  'matrix-tour/controls.py','matrix-tour/tour.py','matrix-tour/preview.py','matrix-tour/koi.py',
+                 'matrix-tour/distribution.py',
                  'gnome-shell/extensions/tubes@local/prefs.js',
                  'gnome-shell/extensions/tubes@local/settings.js',
                  'tubes-matrix/pico/Pico-Scribe-Song/dist/song/song-v1.zst',
@@ -129,6 +167,16 @@ def suite():
     def read(schema,key):
         directory=data/'gnome-shell/extensions/shortcuts@matrix.local/schemas' if schema==SHORTCUTS else schemas
         return subprocess.check_output(['gsettings','--schemadir',directory,'get',schema,key],text=True).strip()
+    if distro.dock_present():
+        saved = json.loads((Path(w.backup)/'restore.json').read_text())['settings']['org.gnome.shell']
+        assert {k: ast.literal_eval(saved[k]) for k in before} == before
+        assert ast.literal_eval(read('org.gnome.shell','disabled-extensions')) == ['off@local', distro.UBUNTU_DOCK]
+        assert ast.literal_eval(read('org.gnome.shell','enabled-extensions')) == [
+            'keep@local', 'tubes@local', 'shortcuts@matrix.local']
+    if distro.UBUNTU:
+        worker = data/'tubes-matrix/pico/.venv/bin/python'
+        subprocess.run([worker, '-IB', '-c', 'import sys, onnxruntime, numpy, soundfile, soxr, zstandard; '
+                        'assert sys.version_info[:2] == (3,14) and sys.prefix != sys.base_prefix'], check=True)
     assert read(SHORTCUTS,'matrix-close-under-pointer')=='@as []'
     assert read(WINDOWS,'toggle-fullscreen')=="['<Super>f']"
     assert read(SHELL,'overview-modifier-chord')=='true'
@@ -200,7 +248,7 @@ def suite():
             for n in range(len(tour.TOUR)):
                 yield from wait_for(lambda: not viewer.pages.get_transition_running())
                 yield 50
-                capture(viewer, f'welcome-{n}')
+                yield from capture(viewer, f'welcome-{n}')
                 if n+1 < len(tour.TOUR):
                     viewer.foot.get_last_child().emit('clicked')
             with patch.object(tour, 'request_logout') as confirm:

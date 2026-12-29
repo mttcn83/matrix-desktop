@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
@@ -159,7 +160,12 @@ static void read_system(void){
     if(mins>=1440)line(7,"UPTIME","%ldd %ldh %ldm",mins/1440,mins/60%24,mins%60);
     else line(7,"UPTIME","%ldh %ldm",mins/60,mins%60);
     if(!mini){
-        snprintf(a,sizeof a,"%s",env("XDG_CURRENT_DESKTOP","Linux"));
+        const char *desktop=env("XDG_CURRENT_DESKTOP","Linux");
+        // Ubuntu prefixes the desktop name with its session identifier.
+        const size_t prefix=sizeof("ubuntu:GNOME")-1;
+        if(!strncasecmp(desktop,"ubuntu:GNOME",prefix)&&(!desktop[prefix]||desktop[prefix]==':'))
+            desktop="GNOME";
+        snprintf(a,sizeof a,"%s",desktop);
         a[strcspn(a,":")]=0;
         line(5,"DESKTOP","%s",a);
         snprintf(b,sizeof b,"/proc/%ld/comm",(long)getppid());

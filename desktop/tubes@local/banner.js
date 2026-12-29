@@ -9,7 +9,7 @@ const ease=(q,a,b)=>{
     return t*t*(3-2*t);
 };
 
-// GNOME 51 animates opacity, then y, on this one bin. Keep its message,
+// GNOME 50 and 51 animate opacity, then y, on this one bin. Keep its message,
 // queue, interaction model, urgency, focus and completion callbacks. Take
 // over just these two transitions so the message never travels from offstage.
 export class BannerMotion {

@@ -1,6 +1,6 @@
 # Matrix Files
 
-A local GTK 4 and libadwaita file manager for Fedora. The file engine is written in Rust. It lists folders, searches names and measures allocated disk space. The GTK interface uses Python and PyGObject for native tabs, previews, the clipboard and file operations. No background indexing or network service is required.
+A local GTK 4 and libadwaita file manager for GNOME. The file engine is written in Rust. It lists folders, searches names and measures allocated disk space. The GTK interface uses Python and PyGObject for native tabs, previews, the clipboard and file operations. No background indexing or network service is required.
 
 ## Build and run
 

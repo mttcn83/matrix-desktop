@@ -2,19 +2,26 @@
 # Test the piped installer in a clean home using the locally built, pinned tarball.
 set -euo pipefail
 source_dir=$(realpath "$(dirname "$0")/..")
-bundle=$(realpath "${1:?Pass the Fedora setup archive}")
-test -f "$source_dir/install.sh" && test -f "$bundle" || exit 1
-rpm -q python3-gobject python3-cairo gtk4 libadwaita fish ptyxis desktop-file-utils pipewire-utils wireplumber >/dev/null
-command -v uv >/dev/null
-command -v python3.12 >/dev/null
+bundle=$(realpath "${1:?Pass the setup archive}")
+if [[ ${bundle##*/} == Matrix-Setup-Experimental-x86_64.tar.gz ]]; then
+    script=install-ubuntu.sh
+    desktop=ubuntu:GNOME
+else
+    script=install.sh
+    desktop=GNOME
+    rpm -q python3-gobject python3-cairo gtk4 libadwaita fish ptyxis desktop-file-utils pipewire-utils wireplumber >/dev/null
+    command -v uv >/dev/null
+    command -v python3.12 >/dev/null
+fi
+test -f "$source_dir/$script" && test -f "$bundle" || exit 1
 # Use short paths for the compositor and accessibility sockets.
 cd "$(mktemp -d)"
 source "$source_dir/files/qa/environment.sh" setup
 cd "$RUN"
-export GTK_A11Y=atspi XDG_CURRENT_DESKTOP=GNOME TMPDIR="$RUN/tmp"
+export GTK_A11Y=atspi XDG_CURRENT_DESKTOP="$desktop" TMPDIR="$RUN/tmp"
 unset AT_SPI_BUS_ADDRESS DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN
 mkdir "$TMPDIR"
-/usr/bin/python3 -IB - "$source_dir/install.sh" "$bundle" <<'PY'
+/usr/bin/python3 -IB - "$source_dir/$script" "$bundle" <<'PY'
 from pathlib import Path
 import sys
 script = Path(sys.argv[1]).read_text()

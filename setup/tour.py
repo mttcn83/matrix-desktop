@@ -14,6 +14,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+import distribution as distro
 from preview import preview, ROOT
 from controls import Preferences, SHORTCUTS
 
@@ -167,6 +168,8 @@ class TourWindow(Adw.ApplicationWindow):
             heading = label(title, 'title-1')
             heading.set_margin_top(6)
             content.append(heading)
+            if index == 0 and distro.UBUNTU:
+                content.append(label(distro.NOTICE, 'steps'))
             if info:
                 content.append(label(info, 'description'))
             if keys:

@@ -1,1 +1,1 @@
-{"uuid":"shortcuts@matrix.local","name":"Matrix Shortcuts","description":"Close under pointer, force quit and pointer monitor capture","shell-version":["51"],"settings-schema":"org.gnome.shell.extensions.matrix-shortcuts","version":9}
+{"uuid":"shortcuts@matrix.local","name":"Matrix Shortcuts","description":"Close under pointer, force quit and pointer monitor capture","shell-version":["50","51"],"settings-schema":"org.gnome.shell.extensions.matrix-shortcuts","version":9}

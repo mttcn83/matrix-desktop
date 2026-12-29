@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Matrix Files, a native GTK4 file manager for Fedora."""
+"""Matrix Files, a native GTK4 file manager for GNOME."""
 import os
 import sys
 from pathlib import Path

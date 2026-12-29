@@ -1,6 +1,8 @@
 # Matrix Desktop
 
-Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
+Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
+
+**[Experimental](#experimental)** · Ubuntu GNOME support for 26.04 LTS and 26.10 on x86-64
 
 [v0.1.4 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
@@ -18,15 +20,23 @@ The [installer](install.sh) verifies the release bundle and installs the full su
 
 **Matrix Tour opens automatically when setup finishes.** Use the arrow keys to explore, or choose **Skip to settings** to open Matrix Settings and GNOME Settings. Choose **Later** to keep working. Sign out and back in when ready to load the new Shell controls. Search for **Matrix Tour** to replay it offline.
 
-## Update Matrix
+## Experimental
 
-For a full installation, rerun the installer to upgrade in place to the release pinned in [install.sh](install.sh). If you installed only some components, use [guided setup](#guided-setup) to select them again.
+**Ubuntu GNOME support is experimental.** This build of v0.1.4 supports Ubuntu 26.04 LTS (GNOME 50) and 26.10 (GNOME 51) on x86-64. Run this in your Ubuntu desktop terminal as your regular user.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install-ubuntu.sh | bash
 ```
 
-Setup backs up the files it replaces. Sign out and back in to load the updated GNOME extensions.
+The [Ubuntu installer](install-ubuntu.sh) verifies the download, asks before installing missing APT packages and opens Matrix Tour after setup. It installs the full suite, sets Matrix Files as the default folder handler and selects Fish in Ptyxis. Save your work and sign out and back in when ready.
+
+For a preview or a custom install, download the [experimental archive](https://github.com/mttcn83/matrix-desktop/releases/download/v0.1.4/Matrix-Setup-Experimental-x86_64.tar.gz) and its [SHA-256 checksum](https://github.com/mttcn83/matrix-desktop/releases/download/v0.1.4/Matrix-Setup-Experimental-x86_64.tar.gz.sha256). Verify the file, extract it and open **Matrix-Setup**. Choose **Take the tour** or **Choose components**.
+
+Selecting **Matrix desktop** switches off Ubuntu Dock for your account and saves the previous extension lists in the recovery folder. To switch back, disable **Matrix · Tubes** and enable **Ubuntu Dock** in Extensions.
+
+## Update Matrix
+
+For a full installation, rerun the command for [Fedora](#install-everything) or [Ubuntu GNOME](#experimental). If you installed only some components, open the matching setup archive and select them again. Setup backs up the files it replaces. Sign out and back in to load the updated GNOME extensions.
 
 ## Screenshots
 
@@ -63,7 +73,7 @@ Select any screenshot to see it at full size. Files and PicoFetch show sample da
 
 Use the graphical installer to pick components or preview Matrix before installing.
 
-1. Download **Matrix-Setup-Fedora-x86_64.tar.gz** from the [latest release](../../releases/latest). This bundle includes the two compiled programs. The automatic GitHub source archives require a build.
+1. On Fedora, download **Matrix-Setup-Fedora-x86_64.tar.gz** from the [latest release](../../releases/latest). For Ubuntu, use the [experimental archive](#experimental). This bundle includes the two compiled programs. The automatic GitHub source archives require a build.
 2. Extract the archive. Open the **Matrix** folder, right-click **Matrix-Setup** and choose **Run as a Program**. You can also run `./Matrix-Setup` from that folder.
 3. Take the seven-page tour or go straight to **Choose components**. Use **Select all** for the full setup, including the folder handler and the Ptyxis profile. Then choose **Install Matrix**.
 4. If you selected **Matrix desktop**, choose **Matrix Settings** for icons, island behavior and lyrics or **GNOME Settings** for system preferences on the final screen.
@@ -73,7 +83,7 @@ You can also run `./Matrix-Setup --tour` from the extracted folder. The previews
 
 ### What you need
 
-The binary bundle targets Fedora Workstation 45 on x86-64 with GNOME Shell 51. Use your regular desktop account. The wizard uses the system Python 3, PyGObject, GTK 4, libadwaita, Pycairo and the GI Cairo bridge. On a minimal Fedora installation, these packages provide the UI.
+The stable binary bundle targets Fedora Workstation 45 on x86-64 with GNOME Shell 51. For Ubuntu, see [Experimental](#experimental). Use your regular desktop account. The wizard uses the system Python 3, PyGObject, GTK 4, libadwaita, Pycairo and the GI Cairo bridge. On a minimal Fedora installation, these packages provide the UI.
 
 ```bash
 sudo dnf install python3-gobject python3-cairo gtk4 libadwaita
@@ -129,9 +139,13 @@ cd ../matrix-release
 sha256sum -c SHA256SUMS
 ```
 
+For the Ubuntu GNOME preview, pass `--experimental` to `release.py` and use a separate empty output directory. This creates `Matrix-Setup-Experimental-x86_64.tar.gz` with its own checksums.
+
 The packager builds from the committed revision. It also produces two standalone extension ZIPs for manual installation. The [desktop](desktop/README.md), [file manager](files/README.md) and [terminal](terminal/README.md) have their own verification guides. Run `bash setup/qa.sh` in an extracted bundle to exercise guided setup, welcome and replay in a disposable home directory with headless Mutter. The test uses the Files QA dependencies and replaces the logout call with a test double.
 
-To test the one-command path from the checkout, run `bash setup/qa-quick.sh ../matrix-release/Matrix-Setup-Fedora-x86_64.tar.gz` after pinning the build checksum in `install.sh`. This uses a temporary profile, headless Mutter and AT-SPI to check that the tour opens and reopens after cleanup. Install the full suite’s Fedora dependencies first. The model runtime still needs network access for its Python packages.
+To test the one-command path from the checkout on Fedora, run `bash setup/qa-quick.sh ../matrix-release/Matrix-Setup-Fedora-x86_64.tar.gz` after pinning the build checksum in `install.sh`. This uses a temporary profile, headless Mutter and AT-SPI to check that the tour opens and reopens after cleanup. Install the full suite’s Fedora dependencies first. The model runtime still needs network access for its Python packages.
+
+On Ubuntu GNOME, run `bash setup/qa-quick.sh ../matrix-experimental/Matrix-Setup-Experimental-x86_64.tar.gz` with the pinned archive, all setup packages, Mutter, AT-SPI and `gir1.2-atspi-2.0` installed.
 
 ## License
 

@@ -37,7 +37,7 @@ export function directCamera(shutter) {
     };
 }
 
-// GNOME 51 saves the file and clipboard before constructing this thumbnail.
+// GNOME 50 and 51 save the file and clipboard before constructing this thumbnail.
 // Its screencast and error messages share the source, but have no image.
 export function isCapturePreview(notification) {
     const icon=notification.source.icon;

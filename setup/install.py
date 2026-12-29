@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
+import distribution as distro
 import timing
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ TERMINAL = ROOT / 'terminal'
 FILES = ROOT / 'files'
 EXTENSIONS = {'shell': 'tubes@local', 'shortcuts': 'shortcuts@matrix.local'}
 APP = 'io.local.MatrixFiles'
-BUNDLE = 'Matrix-Setup-Fedora-x86_64.tar.gz'
+BUNDLE = 'Matrix-Setup-Experimental-x86_64.tar.gz' if distro.UBUNTU else 'Matrix-Setup-Fedora-x86_64.tar.gz'
 # Recognize only exact, unedited files from earlier manual installations.
 LEGACY = {
     'io.github.mttcn83.MatrixSettings.desktop': 'e29d46851dc9a8ff4249c9e6a0dc1a04b516dd92c70af88190b4a910145a999e',
@@ -91,7 +92,7 @@ class Plan:
 
     def file(self, name, src, dst):
         if not isinstance(src, bytes) and (src.is_symlink() or not src.is_file()):
-            raise ValueError(f'Missing {src.name}. Use {BUNDLE} from the release.')
+            raise ValueError(f'Missing {src.name}. Use the extracted {BUNDLE} bundle.')
         validate(dst)
         if dst.exists():
             if not dst.is_file():
@@ -106,7 +107,8 @@ class Plan:
     def desktop_apps(self):
         # Replay uses its own small runtime and never needs the extracted installer.
         tour = self.data/'matrix-tour'
-        for source in (ROOT/'setup/tour.py', ROOT/'setup/controls.py', ROOT/'setup/preview.py', TERMINAL/'koi.py'):
+        for source in (ROOT/'setup/tour.py', ROOT/'setup/controls.py', ROOT/'setup/preview.py',
+                       ROOT/'setup/distribution.py', TERMINAL/'koi.py'):
             self.file('shell', source, tour/source.name)
         for app, script in [('MatrixSettings', self.extensions/'tubes@local/settings.js'),
                             ('MatrixTour', tour/'tour.py')]:
@@ -138,6 +140,11 @@ class Plan:
                     self.file(name, src/'fonts'/filename, self.fonts/filename)
         elif name == 'timing':
             validate(self.pico)
+            if distro.UBUNTU:
+                try:
+                    run('python3.14', '-IB', '-c', 'import ensurepip')
+                except (OSError, RuntimeError):
+                    raise ValueError('Install python3.14-venv to enable the optional lyric model.') from None
             timing.check(self.pico)
         elif name == 'wallpaper':
             for filename in ('tubes-d.jxl', 'COPYING', 'CREDITS.md'):
@@ -213,7 +220,8 @@ class Plan:
         if 'timing' in self.selected and 'shell' not in self.selected:
             self.errors.append('Select the Matrix desktop to use lyric timing.')
         requirements = {
-            'timing': ['uv', 'python3.12', 'pw-record', 'pw-dump', 'wireplumber'],
+            'timing': (['python3.14'] if distro.UBUNTU else ['uv', 'python3.12']) +
+                      ['pw-record', 'pw-dump', 'wireplumber'],
             'shell': ['gnome-shell', 'gnome-extensions', 'gjs', 'glib-compile-schemas', 'fc-cache', 'gsettings'],
             'shortcuts': ['gnome-shell', 'glib-compile-schemas', 'gsettings'],
             'files': ['bash', 'desktop-file-validate', 'update-desktop-database'],
@@ -233,7 +241,12 @@ class Plan:
             except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
                 self.conflict(name, error)
         if self.selected.intersection(EXTENSIONS) and shutil.which('gnome-shell'):
-            if not re.search(r'\b51(?:\.|\b)', run('gnome-shell', '--version')):
+            if distro.UBUNTU:
+                try:
+                    distro.check_host()
+                except (ValueError, OSError, subprocess.SubprocessError) as error:
+                    self.errors.append(str(error))
+            elif not re.search(r'\b51(?:\.|\b)', run('gnome-shell', '--version')):
                 self.errors.append('The desktop extensions require GNOME Shell 51.')
         if self.selected & {'shell', 'files', 'profile'}:
             try:
@@ -411,12 +424,21 @@ def install_extensions(plan, tx, progress):
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'gschemas.compiled'))
         shutil.copyfile(DESKTOP/'COPYING', target/'COPYING')
         run('glib-compile-schemas', '--strict', target/'schemas')
+    # Ubuntu enables its dock in the session mode even on a new profile.
+    # Keep the other session extensions and back up both lists for rollback.
+    replace_dock = 'shell' in plan.selected and distro.dock_present()
+    if replace_dock:
+        progress('Switching from Ubuntu Dock to the Matrix dock for this account')
     for name in ('disabled-extensions', 'enabled-extensions'):
         before = ast.literal_eval(tx.get('org.gnome.shell', name).removeprefix('@as '))
         if name == 'disabled-extensions':
             after = [item for item in before if item not in ids]
+            if replace_dock and distro.UBUNTU_DOCK not in after:
+                after.append(distro.UBUNTU_DOCK)
         else:
             kept = migrate_shortcuts(plan, tx, before) if 'shortcuts' in plan.selected else before
+            if replace_dock:
+                kept = [item for item in kept if item != distro.UBUNTU_DOCK]
             after = kept + [item for item in ids if item not in kept]
         if after != before:
             tx.set('org.gnome.shell', name, repr(after))
@@ -454,7 +476,7 @@ def install(selected: set[str], progress, edits=()) -> str | None:
         with tempfile.TemporaryDirectory(prefix='matrix-setup-') as temp:
             tmp = Path(temp)
             if 'timing' in selected:
-                timing.stage(plan.pico, tx, progress)
+                timing.stage(plan.pico, tx, progress, ubuntu=distro.UBUNTU)
             if 'files' in selected:
                 progress('Installing Matrix Files')
                 install_files(plan, tx, tmp)

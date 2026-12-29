@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build reproducible Fedora x86-64 assets from the committed source tree."""
+"""Build reproducible Matrix x86-64 assets from the committed source tree."""
 import argparse
 import gzip
 import hashlib
@@ -19,6 +19,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 BUNDLE = "Matrix-Setup-Fedora-x86_64.tar.gz"
+EXPERIMENTAL_BUNDLE = "Matrix-Setup-Experimental-x86_64.tar.gz"
 EXTENSIONS = {
     "tubes@local": "Matrix.shell-extension.zip",
     "shortcuts@matrix.local": "Matrix-Shortcuts.shell-extension.zip",
@@ -49,7 +50,7 @@ def export(tree, revision):
         "desktop/tubes@local/sliders.svg", "desktop/tubes@local/settings.js",
         "desktop/COPYING", "desktop/wallpaper/COPYING", "desktop/wallpaper/tubes-d.jxl",
         "desktop/wallpaper/CREDITS.md", "desktop/tubes@local/fonts/Doto-OFL.txt",
-        "desktop/tubes@local/fonts/Geist-OFL.txt",
+        "desktop/tubes@local/fonts/Geist-OFL.txt", "setup/distribution.py",
     )
     for name in required:
         if tree / name not in files:
@@ -106,8 +107,9 @@ def permissions(path):
     return 0o755 if path.stat().st_mode & 0o111 else 0o644
 
 
-def package(tree, files, dest, epoch):
-    with (dest / BUNDLE).open("xb") as raw, gzip.GzipFile(
+def package(tree, files, dest, epoch, *, experimental=False):
+    bundle = EXPERIMENTAL_BUNDLE if experimental else BUNDLE
+    with (dest / bundle).open("xb") as raw, gzip.GzipFile(
             filename="", mode="wb", fileobj=raw, mtime=epoch) as stream:
         with tarfile.open(fileobj=stream, mode="w") as tar:
             for path in sorted(files):
@@ -127,7 +129,7 @@ def package(tree, files, dest, epoch):
                 entry.external_attr = (0o100000 | permissions(path)) << 16
                 archive.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     lines = []
-    for filename in sorted([BUNDLE, *EXTENSIONS.values()]):
+    for filename in sorted([bundle, *EXTENSIONS.values()]):
         with (dest / filename).open("rb") as src:
             digest = hashlib.file_digest(src, "sha256").hexdigest()
         lines.append(f"{digest}  {filename}\n")
@@ -139,6 +141,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New or empty directory outside the checkout")
     parser.add_argument("--model", type=Path, required=True, help="Verified song-v1.zst from the setup bundle")
+    parser.add_argument("--experimental", action="store_true",
+                        help="Build the separate experimental Ubuntu GNOME installer archive")
     args = parser.parse_args()
     dest = args.output.expanduser().resolve()
     model = args.model.expanduser().resolve(strict=True)
@@ -151,14 +155,14 @@ def main():
     revision = git("rev-parse", "HEAD").decode().strip()
     # The bootstrap script pins the finished archive checksum and is excluded
     # from that archive. Updating only its pin must not change archive dates.
-    epoch = int(git("log", "-1", "--format=%ct", revision, "--", ".", ":(exclude)install.sh"))
+    epoch = int(git("log", "-1", "--format=%ct", revision, "--", ".", ":(exclude)install.sh", ":(exclude)install-ubuntu.sh"))
     dest.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix=".matrix-", dir=dest.parent) as folder:
         tree = Path(folder) / "Matrix"
         tree.mkdir()
         files = export(tree, revision)
         build(tree, files, epoch, model)
-        package(tree, files, dest, epoch)
+        package(tree, files, dest, epoch, experimental=args.experimental)
     print(f"Built {revision} in {dest}")
 
 

@@ -3,6 +3,24 @@
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'setup'))
+import distribution
+
+if distribution.UBUNTU:
+    try:
+        distribution.check_host()
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))
+    try:
+        import gi
+        gi.require_foreign('cairo')
+        gi.require_version('Gtk', '4.0')
+        gi.require_version('Adw', '1')
+        gi.require_version('GdkPixbuf', '2.0')
+    except (ImportError, ValueError) as error:
+        sys.exit(f'Matrix Setup needs GTK for Ubuntu GNOME ({error}).\n'
+                 'Run this command and reopen setup.\n\nsudo apt install '
+                 + ' '.join(distribution.GTK_PACKAGES))
+
 from wizard import main
 
 if __name__ == '__main__':

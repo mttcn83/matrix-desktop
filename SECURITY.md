@@ -6,7 +6,7 @@
 
 Include what you know, even if you do not have a fix.
 
-- Which Matrix release or commit, Fedora version and GNOME Shell version were you using?
+- Which Matrix release or commit, Linux distribution and version, and GNOME Shell version were you using?
 - Which component and settings were involved? Did you use the setup bundle or a standalone extension?
 - What should have happened, what happened instead, and who could be affected?
 - What minimal steps reproduce the problem in a disposable profile? Include harmless sample data or a small redacted log if useful.
@@ -21,7 +21,7 @@ Start with the [latest stable release](https://github.com/mttcn83/matrix-desktop
 
 ## Installation and privacy
 
-Download the setup bundle from this repository's release and compare its SHA-256 value with the published checksums. Keep the extracted folder under your control. Run the installer as your desktop user. It requests Fedora package installation separately when necessary.
+Download the setup bundle from this repository's release and compare its SHA-256 value with the published checksums. Keep the extracted folder under your control. Run the installer as your desktop user. It requests system package installation separately when necessary.
 
 The shell extensions run with access to your GNOME session. They can see notifications, active windows, media metadata and shortcuts. The screenshot shortcut uses the unlocked desktop and GNOME's normal screenshot storage. The monitor starts its local helper when its page opens. Review [the controls](desktop/tubes@local/NOTES.md) before changing defaults. In particular, enabling online lyrics transmits track metadata to the configured services. Live audio sources require separate opt-in. PipeWire app labels are local metadata and cannot authenticate which tab is playing. Browsers may combine tabs into one stream. Pause unrelated tabs and calls before matching. The worker stops on ambiguous streams, pause or reader close and does not write audio to disk.
 
@@ -31,4 +31,4 @@ Local preferences, bookmarks, icon caches and recovery files can contain private
 
 ## Release checks
 
-Review the locked Rust dependencies against [RustSec](https://rustsec.org/) and [OSV](https://osv.dev/). Test the Python helpers and Fish integration, inspect the file list, run a secret scan and exercise setup with a disposable profile. Check both the normal and failed installation paths. Keep Fedora packages current, including the libraries used to decode fonts and images. Automated scanning is limited to known issues and the files tested.
+Review the locked Rust dependencies against [RustSec](https://rustsec.org/) and [OSV](https://osv.dev/). Test the Python helpers and Fish integration, inspect the file list, run a secret scan and exercise setup with a disposable profile. Check both the normal and failed installation paths. Keep system packages current, including the libraries used to decode fonts and images. Automated scanning is limited to known issues and the files tested.

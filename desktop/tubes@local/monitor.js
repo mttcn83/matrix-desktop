@@ -100,11 +100,15 @@ export class Monitor {
         this.heading=text('sys-heading','SYSTEM');
         this.heading.x_expand=true;
         add(this.footer,this.back,this.heading);
-        const app=Shell.AppSystem.get_default().lookup_app('org.gnome.SystemMonitor.desktop');
+        // Ubuntu ships Resources. Its desktop ID changed between 26.04 and 26.10.
+        const apps=Shell.AppSystem.get_default();
+        const app=apps.lookup_app('org.gnome.SystemMonitor.desktop') ??
+            apps.lookup_app('org.gnome.Resources.desktop') ??
+            apps.lookup_app('net.nokyan.Resources.desktop');
         if (app) {
             const label=box('tube-inline');
             add(label,text('sys-process-label','Processes'),led('out',15));
-            this.processes=button(label,'Open GNOME System Monitor','tube-inbox',()=>{
+            this.processes=button(label,'Open '+app.get_name(),'tube-inbox',()=>{
                 drawer.close(false,true);
                 app.activate();
             });
