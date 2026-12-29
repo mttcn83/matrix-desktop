@@ -12,7 +12,8 @@ import subprocess
 import sys
 import time
 
-BLOCK = 2 * 7680  # 480 ms at 16 kHz, mono signed 16-bit
+BYTES_PER_SECOND = 2 * 16000  # mono signed 16-bit
+BLOCK = 2 * 7680  # 480 ms
 NODE = "PipeWire:Interface:Node"
 LINK = "PipeWire:Interface:Link"
 
@@ -185,6 +186,32 @@ class Graph:
                 "-P", json.dumps(props), "-"]
 
 
+class AudioBlocks:
+    """Time the newest complete block by its samples, independent of inference."""
+    def __init__(self):
+        self.pending = bytearray()
+        self.previous = self.first = None
+
+    def push(self, data, received):
+        self.pending.extend(data)
+        # The reader can be preempted or busy running the model. Receipt
+        # gives an upper bound on the first sample's time. Keep the tightest
+        # bound from this block and its predecessor, then expire it so a
+        # small difference between the two device clocks cannot accumulate.
+        first = received - len(self.pending) / BYTES_PER_SECOND
+        self.first = first if self.first is None else min(self.first, first)
+        if len(self.pending) < BLOCK:
+            return None
+        end = len(self.pending) // BLOCK * BLOCK
+        start = self.first if self.previous is None else min(self.previous, self.first)
+        self.previous = self.first + end / BYTES_PER_SECOND
+        self.first = None
+        # Skip older complete blocks if behind, but keep any partial tail.
+        samples = self.pending[end - BLOCK:end]
+        del self.pending[:end]
+        return samples, start + end / BYTES_PER_SECOND
+
+
 def follow(spec):
     folder = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     server = folder / "pipewire-0"
@@ -198,7 +225,8 @@ def follow(spec):
             not isinstance(s, str) or len(s) > 512 for s, _ in lines):
         raise ValueError("Invalid lyric lines")
     graph = Graph(spec["player"])
-    pending = bytearray()
+    blocks = AudioBlocks()
+    waiting = 0
     deadline = time.monotonic() + 6
     audio = follower = None
     with contextlib.ExitStack() as stack:
@@ -206,15 +234,18 @@ def follow(spec):
         monitor = stack.enter_context(pipe(["/usr/bin/pw-dump", "-N", "-m"]))
         selector.register(monitor, selectors.EVENT_READ)
         while True:
-            remaining = deadline - time.monotonic()
+            before = time.monotonic()
+            remaining = deadline - before
             if remaining <= 0:
                 return
             ready = selector.select(remaining)
+            waiting += time.monotonic() - before
             if not ready:
                 return
             # Always handle graph changes before accepting more audio.
             for key, _ in sorted(ready, key=lambda e: e[0].fileobj is not monitor):
                 block = os.read(key.fd, 65536)
+                received = time.monotonic()
                 if not block:
                     return
                 if key.fileobj is monitor:
@@ -223,24 +254,29 @@ def follow(spec):
                         audio = stack.enter_context(pipe(graph.command()))
                         selector.register(audio, selectors.EVENT_READ)
                     continue
-                if not graph.active or graph.buffer:
+                trusted = graph.active and not graph.buffer
+                # Count only time actually waiting for the pipe, excluding
+                # model work. A capture gap must not join unrelated samples.
+                gap = waiting - len(block) / BYTES_PER_SECOND
+                waiting = 0
+                if not trusted or gap > .18:
+                    blocks = AudioBlocks()
+                    if follower is not None:
+                        follower.reset()
+                if not trusted:
                     continue
+                packet = blocks.push(block, received)
+                deadline = received + 5
                 if follower is None:
                     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
                     import live
                     import numpy as np
                     follower = live.Follower(live.network(), lines)
+                if packet is None:
                     continue
-                pending.extend(block)
-                deadline = time.monotonic() + 5
-                if len(pending) < BLOCK:
-                    continue
-                # Preserve the unconsumed tail if a PipeWire quantum straddles
-                # two blocks. Drop whole stale blocks rather than lag behind.
-                end = len(pending) // BLOCK * BLOCK
-                samples = np.frombuffer(pending[end-BLOCK:end], "<i2").astype("float32") / 32768
-                del pending[:end]
-                match = follower.push(samples, 16000, origin + time.monotonic() - len(pending) / 32000)
+                raw, end = packet
+                samples = np.frombuffer(raw, "<i2").astype("float32") / 32768
+                match = follower.push(samples, 16000, origin + end)
                 if match:
                     print(json.dumps(match), flush=True)
 

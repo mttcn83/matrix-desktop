@@ -28,7 +28,7 @@ export class Feedback {
         this.stopPreviews=watchCapturePreviews(this.tray,listen,image=>this.capture.show(image));
         this.sources = new Map();
         this.osds = new Map();
-        this.busy = false;
+        this.busy = this.coversIsland = false;
         const changed = () => owner.drawer?.refresh();
         const watch = source => {
             if (!this.sources.has(source))
@@ -67,36 +67,56 @@ export class Feedback {
         for (const win of this.osds.keys()) {
             if (win !== osd) this.releaseOsd(win);
         }
-        if (!osd || this.osds.has(osd)) return;
+        if (!osd || this.osds.has(osd)) {
+            this.update();
+            return;
+        }
         const ids = [
             osd.connect('notify::visible',()=>this.update()),
+            // The tray can already be gone during compositor teardown.
+            // bindOsds() refreshes placement on a monitor change.
             osd.connect('destroy',()=>{this.osds.delete(osd);}),
         ];
-        this.osds.set(osd,{ids,reset:osdLevelDisplay(osd._level,osd._hbox),align:osd.y_align,oldOpacity:osd._hbox.opacity});
+        this.osds.set(osd,{ids,reset:osdLevelDisplay(osd._level,osd._hbox),
+            align:osd.y_align,oldOpacity:osd._hbox.opacity,oldY:osd._hbox.translation_y});
         osd.y_align = Clutter.ActorAlign.START;
         osd._hbox.add_style_class_name('matrix-osd');
         this.update();
     }
 
     releaseOsd(win) {
-        const {ids,reset,align,oldOpacity} = this.osds.get(win);
+        const {ids,reset,align,oldOpacity,oldY} = this.osds.get(win);
         reset?.();
         for (const id of ids) win.disconnect(id);
         win.y_align = align;
         win._hbox.opacity = oldOpacity;
+        win._hbox.translation_y = oldY;
         win._hbox.remove_style_class_name('matrix-osd');
         this.osds.delete(win);
     }
 
     update() {
-        let busy = this.tray.visible;
-        for (const win of this.osds.keys()) {
+        const drawer=this.owner.drawer;
+        let covers=this.tray.visible;
+        this.busy=covers;
+        for (const [win,state] of this.osds) {
             win._hbox.opacity = this.tray.visible ? 0 : 255;
-            if (win.visible) busy = true;
+            // Keep a volume/brightness meter below the live controls.
+            // Preserve its position if the user closes the drawer first.
+            if (!win.visible) state.offset=0;
+            else if (drawer?.surface.visible) {
+                const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                state.offset=drawer.surface.height+8*scale;
+            }
+            win._hbox.translation_y=state.offset || 0;
+            if (win.visible) {
+                this.busy=true;
+                if (!state.offset) covers=true;
+            }
         }
-        if (this.busy === busy) return;
-        this.busy = busy;
-        if (busy) this.owner.drawer?.close(false,true);
+        if (this.coversIsland===covers) return;
+        this.coversIsland=covers;
+        if (covers) drawer?.close(false,true);
         this.owner.updateCenter();
     }
 

@@ -6,7 +6,6 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as Favorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 
 const center = Clutter.ActorAlign.CENTER;
 const vertical = Clutter.Orientation.VERTICAL;
@@ -86,7 +85,7 @@ export class Launcher {
             extension.openOverview();
         };
         this.system = Shell.AppSystem.get_default();
-        this.favorites = Favorites.getAppFavorites();
+        this.dockApps = extension.dockApps;
         this.isOpen = false;
         this.mode = 0;
     }
@@ -115,6 +114,17 @@ export class Launcher {
             this.root = new St.Widget({reactive: true, style_class: 'tube-launch-shade',
                 width: global.stage.width, height: global.stage.height});
             Main.layoutManager.addTopChrome(this.root);
+            // The sheet outlives the keyboard grab during its exit.
+            St.Settings.get().connectObject('notify::enable-animations', settings => {
+                if (settings.enable_animations) return;
+                this.present(this.isOpen);
+                if (!this.pageView) return;
+                this.retiring?.destroy();
+                this.retiring = null;
+                this.pageView.remove_all_transitions();
+                this.pageView.opacity = 255;
+                this.pageView.translation_x = 0;
+            }, this.root);
         }
         this.grab = Main.pushModal(this.root, {actionMode: Shell.ActionMode.POPUP});
         if (this.grab.is_revoked()) {
@@ -136,11 +146,8 @@ export class Launcher {
             watch(Main.sessionMode, 'updated', () => {
                 if (Main.sessionMode.isLocked) this.close(true);
             });
-            watch(St.Settings.get(), 'notify::enable-animations', settings => {
-                if (!settings.enable_animations) this.present(true);
-            });
             watch(this.system, 'installed-changed', () => this.refresh());
-            watch(this.favorites, 'changed', () => this.refresh());
+            watch(this.dockApps.settings, 'changed::dock-pins', () => this.refresh());
             watch(global.display, 'window-created', () => this.deferRefresh());
             watch(global.window_manager, 'destroy', () => this.deferRefresh());
         } catch (e) {
@@ -211,14 +218,22 @@ export class Launcher {
             return Clutter.EVENT_PROPAGATE;
         });
         this.grid.connect('scroll-event', (_, event) => {
+            // Mutter also emits a discrete copy of a smooth wheel step.
+            if (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED)
+                return Clutter.EVENT_STOP;
             const direction = event.get_scroll_direction();
             if (direction === Clutter.ScrollDirection.SMOOTH) {
-                this.scroll = (this.scroll ?? 0) + event.get_scroll_delta()[1];
+                const [dx, dy] = event.get_scroll_delta();
+                const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+                if (this.scroll * delta < 0) this.scroll = 0;
+                this.scroll += delta;
                 if (Math.abs(this.scroll) < 1) return Clutter.EVENT_STOP;
                 this.turn(Math.sign(this.scroll));
                 this.scroll = 0;
             } else {
-                this.turn(direction === Clutter.ScrollDirection.UP ? -1 : 1);
+                this.scroll = 0;
+                this.turn(direction === Clutter.ScrollDirection.UP ||
+                    direction === Clutter.ScrollDirection.LEFT ? -1 : 1);
             }
             return Clutter.EVENT_STOP;
         });
@@ -286,7 +301,7 @@ export class Launcher {
     refresh() {
         const selected = this.selected ?? 0;
         const current = this.items?.[selected];
-        this.pins = this.favorites.getFavorites();
+        this.pins = this.dockApps.pins();
         this.apps = [];
         for (const info of this.system.get_installed()) {
             if (!info.should_show()) continue;
@@ -340,16 +355,30 @@ export class Launcher {
     paint(direction = 0) {
         // At most two layers, including if the wheel moves faster than the
         // transition. Retiring tiles must never launch against the new list.
-        this.retiring?.destroy();
+        const target = Math.floor(this.selected / this.capacity);
+        // Reversing a wheel step can reuse the outgoing page, including its
+        // live position. Search and app updates replace the list identity.
+        const reuse = this.retiring?.tiles?.items === this.items &&
+            this.retiring.tiles.page === target;
+        const layer = reuse ? this.retiring : new St.BoxLayout({orientation: vertical,
+            x_expand: true, y_expand: true});
+        if (reuse) {
+            layer.remove_all_transitions();
+            this.grid.set_child_above_sibling(layer, this.pageView);
+        } else {
+            this.retiring?.destroy();
+            this.grid.add_child(layer);
+        }
         this.retiring = null;
         const previous = this.pageView;
         for (const {cell} of this.cells ?? []) cell.reactive = false;
-        const layer = this.pageView = new St.BoxLayout({orientation: vertical,
-            x_expand: true, y_expand: true});
-        this.grid.add_child(layer);
-        this.cells = [];
+        if (previous) previous.tiles.active = this.active;
+        this.pageView = layer;
+        layer.tiles ??= {items: this.items, page: target, cells: [], active: null};
+        this.cells = layer.tiles.cells;
+        for (const {cell} of this.cells) cell.reactive = true;
         const count = Math.ceil(this.items.length / this.capacity);
-        this.page = Math.floor(this.selected / this.capacity);
+        this.page = target;
         const start = this.page * this.capacity;
         this.back.visible = this.next.visible = count > 1;
         this.pageLabel.visible = count > 1 && this.cols > 3;
@@ -363,7 +392,7 @@ export class Launcher {
             b.connect('clicked', () => this.focus(i * this.capacity));
             this.pageLabel.add_child(b);
         }
-        this.active = null;
+        this.active = layer.tiles.active;
         if (this.cat) this.cat.reactive=false;
         this.cat=null;
         if (!this.items.length && this.entry.get_text().trim().toLowerCase()===':cat') {
@@ -376,7 +405,7 @@ export class Launcher {
                 x_align: center, y_align: center, y_expand: true}));
         }
         let row;
-        this.items.slice(start, start + this.capacity).forEach((item, offset) => {
+        if (!reuse) this.items.slice(start, start + this.capacity).forEach((item, offset) => {
             if (offset % this.cols === 0) {
                 row = new St.BoxLayout();
                 layer.add_child(row);
@@ -415,15 +444,20 @@ export class Launcher {
         this.retiring = previous;
         const distance = direction * 40 * this.scale;
         previous.remove_all_transitions();
-        previous.ease({opacity: 0, translation_x: -distance, duration: direction ? 155 : 90,
+        // Replace the retiring layer at its live opacity on quick reversals.
+        // Matching curves keep both layers from fading to black together.
+        const duration = direction ? 210 : 110;
+        if (!reuse) {
+            layer.opacity = 255 - previous.opacity;
+            layer.translation_x = distance * previous.opacity / 255;
+        }
+        previous.ease({opacity: 0, translation_x: -distance, duration,
             mode: glide, onComplete: () => {
                 if (this.retiring !== previous) return;
                 this.retiring = null;
                 previous.destroy();
             }});
-        layer.opacity = 0;
-        layer.translation_x = distance;
-        layer.ease({opacity: 255, translation_x: 0, duration: direction ? 260 : 130, mode: glide});
+        layer.ease({opacity: 255, translation_x: 0, duration, mode: glide});
     }
 
     highlight(tile, on) {
@@ -488,8 +522,7 @@ export class Launcher {
     togglePin() {
         const app = this.items[this.selected]?.app;
         if (!app || app.is_window_backed()) return;
-        if (this.pins.includes(app)) this.favorites.removeFavorite(app.get_id());
-        else this.favorites.addFavorite(app.get_id());
+        this.dockApps.setPinned(app, !this.pins.includes(app));
     }
 
     launch(fresh) {

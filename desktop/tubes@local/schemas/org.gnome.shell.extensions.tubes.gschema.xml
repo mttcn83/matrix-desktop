@@ -1,5 +1,13 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.tubes" path="/org/gnome/shell/extensions/tubes/">
+    <key name="dock-pins" type="as">
+      <default>['@browser', '@files']</default>
+      <summary>Ordered Matrix dock and launcher pins</summary>
+    </key>
+    <key name="dock-excluded" type="as">
+      <default>[]</default>
+      <summary>Apps left out of the dock until pinned again</summary>
+    </key>
     <key name="super-opens-overview" type="b">
       <default>false</default>
       <summary>Let GNOME handle a tap of Super to open Overview</summary>
@@ -13,6 +21,10 @@
     <key name="tubes-island" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;slash']</default></key>
     <key name="tubes-lyrics" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;y']</default></key>
     <key name="tubes-monitor" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;u']</default></key>
+    <key name="island-full-redraw" type="b">
+      <default>true</default>
+      <summary>Use full frames while showing the panel over an app</summary>
+    </key>
     <key name="island-hide-maximized" type="b">
       <default>true</default>
       <summary>Hide the top panel over maximized windows</summary>

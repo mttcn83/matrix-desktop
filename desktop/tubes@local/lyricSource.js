@@ -1,6 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {outputKeys,permitted,playbackApp} from './playbackSync.js';
+import {outputKeys,permitted,playbackApp,TimingCheck} from './playbackSync.js';
 
 // Only these four fields can leave the machine. In particular, never send an
 // MPRIS URL, browser origin, window title or path to the lookup process.
@@ -18,7 +18,8 @@ export function recording(entry) {
         localName=key;
     // The path stays outside request, which is the metadata lookup input.
     return {key,app:playbackApp(entry),audio:entry.audio ?? null,
-        player:entry.name,trackId:entry.track,request:{title,artist,album,duration,localName}};
+        player:entry.name,trackId:entry.track,session:entry.session,
+        request:{title,artist,album,duration,localName}};
 }
 
 const now=()=>GLib.get_monotonic_time()/1000;
@@ -37,11 +38,14 @@ export class LyricSource {
         this.reader=[runtime+'/.venv/bin/python','-IB',runtime+'/reader.py'];
         this.networkId=this.settings.connect('changed::lyrics-online',()=>{
             this.cache.clear();
+            this.calibration=null;
             if (this.track) this.load(this.track,true);
         });
         // Revoking access kills a running job and restores the original cues.
         // Reuse the lookup result so this switch never triggers a web request.
         const changeTiming=()=>{
+            this.calibration=null;
+            this.manual=null;
             if (!this.track || !this.original) return;
             this.cancel();
             this.deliver(this.track,this.original);
@@ -79,13 +83,16 @@ export class LyricSource {
 
     load(track,force=false) {
         if (!track || (!force && this.track?.key===track.key && this.track.audio===track.audio &&
-            this.track.player===track.player && this.track.trackId===track.trackId)) return;
+            this.track.player===track.player && this.track.trackId===track.trackId &&
+            this.track.session===track.session)) return;
+        if (force || this.calibration?.session!==track.session) this.calibration=null;
+        if (force || this.manual?.session!==track.session) this.manual=null;
         this.cancel();
         this.track=track;
         this.original=null;
         this.watch();
         const hit=this.cache.get(track.key);
-        if (!force && hit && hit.until>now()) {
+        if (!force && hit && hit.relative===this.allowRelative(track) && hit.until>now()) {
             this.deliver(track,hit.data);
             return;
         }
@@ -134,6 +141,23 @@ export class LyricSource {
         });
     }
 
+    // A confirmed check survives closing the drawer but belongs only to the
+    // exact cached cues and current playback. Never pool votes across opens.
+    timing(data) {
+        const session=this.track?.session;
+        const prior=this.calibration;
+        if (session && prior?.session===session && prior.check.lines===data.lines &&
+            prior.check.timeline) {
+            prior.check.observed.clear();
+            prior.check.started=false;
+            return prior.check;
+        }
+        const check=new TimingCheck(data.lines,data.relative,data.extraMs);
+        if (data.relative && check.introEnd===null) return null;
+        this.calibration={session,check};
+        return check;
+    }
+
     // Keep the original timeline immutable. A correction belongs to this
     // playback session, never to a cache shared by different players.
     deliver(track,data) {
@@ -172,10 +196,14 @@ export class LyricSource {
         });
     }
 
+    allowRelative(track) {
+        return this.settings.get_boolean('lyrics-model') &&
+            this.settings.get_boolean('lyrics-check-timing') && permitted(track.app,this.settings);
+    }
+
     run(track) {
         const online=this.settings.get_boolean('lyrics-online') && !(this.limitedUntil>now());
-        const relative=this.settings.get_boolean('lyrics-model') &&
-            this.settings.get_boolean('lyrics-check-timing') && permitted(track.app,this.settings);
+        const relative=this.allowRelative(track);
         this.invoke(['/usr/bin/python3','-I',this.path],{...track.request,online,relative},16000,data=>{
             if (!Array.isArray(data?.lines)) data=empty('failed');
             if (data.retryAfter) this.limitedUntil=now()+1000*data.retryAfter;
@@ -186,7 +214,7 @@ export class LyricSource {
             if (ttl) {
                 this.cache.delete(track.key);
                 if (this.cache.size>=12) this.cache.delete(this.cache.keys().next().value);
-                this.cache.set(track.key,{track,data,until:now()+ttl});
+                this.cache.set(track.key,{track,data,relative,until:now()+ttl});
             }
             this.deliver(track,data);
         });
@@ -209,6 +237,8 @@ export class LyricSource {
 
     suspend() {
         this.stop();
+        this.calibration=null;
+        this.manual=null;
         this.monitor?.cancel();
         this.monitor=null;
         this.cache.clear();

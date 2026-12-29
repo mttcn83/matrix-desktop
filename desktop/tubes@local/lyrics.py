@@ -182,7 +182,7 @@ def text_only(result):
     return response('ok', result['source'], [{'text': s, 'time': None} for s in result['words']])
 
 
-def relative_lines(result, length, duration):
+def relative_lines(result, length, duration, *, intro_span=0):
     """Keep reference spacing separate until playback confirms an alignment."""
     # Use the sorted LRC lines directly. Plain text can group repeats or omit
     # sections, which would misalign its indices with the reference timeline.
@@ -191,29 +191,30 @@ def relative_lines(result, length, duration):
         return text_only(result)
     lines = [{'text': line['text'], 'time': None} for line in cues]
     return dict(response('ok', result['source'], lines),
-                extraMs=max(0, round((duration - length) * 1000)),
+                extraMs=max(intro_span, round((duration - length) * 1000)),
                 relative=[line['time'] for line in cues])
 
 
 def cue_distance(a, b):
-    """Compare the ordered words and starts, ignoring empty LRC markers."""
-    i = j = count = error = 0
-    while i < len(a) and j < len(b):
-        ta, word_a = a[i]
-        tb, word_b = b[j]
-        if abs(ta - tb) <= 220 and word_a == word_b:
-            error += abs(ta - tb)
-            i += 1
-            j += 1
-            count += 1
-        elif ta < tb:
-            i += 1
-        else:
-            j += 1
-    size = max(len(a), len(b))
-    if count * 10 < 9 * size:
+    """Allow omissions only when the shorter list is an ordered subset."""
+    if len(a) > len(b):
+        a, b = b, a
+    if not a or len(a) * 10 < 9 * len(b):
         return None
-    return (error + 220 * (size - count)) / size
+    # Counting matches alone treats a line moved several seconds away as
+    # missing in both editions. Every shared line must agree on its start.
+    error = 220 * (len(b) - len(a))
+    remaining = iter(b)
+    for ta, word_a in a:
+        for tb, word_b in remaining:
+            if tb > ta + 220:
+                return None
+            if word_a == word_b and abs(ta - tb) <= 220:
+                error += abs(ta - tb)
+                break
+        else:
+            return None
+    return error / len(b)
 
 
 def shared_timing(candidates):
@@ -227,25 +228,54 @@ def shared_timing(candidates):
         if album not in albums:
             albums[album] = (cues, result)
         elif albums[album]:
-            if cue_distance(cues, albums[album][0]) is None:
+            previous = albums[album][0]
+            if cue_distance(cues, previous) is None:
                 albums[album] = None
-            elif cues < albums[album][0]:
+            elif (-len(cues), cues) < (-len(previous), previous):
                 albums[album] = (cues, result)
     if len(albums) < 2:
         return None
-    # Prefer the actual recording closest to the others. The API can
-    # reorder results, so settle remaining ties by a stable album key.
-    best, rank = None, (0, 0)
+    # Prefer the closest recording. Break ties by completeness before
+    # using the album key so a missing rapid cue survives the comparison.
+    best, rank = None, (0, 0, 0)
     for album in sorted(albums):
         item = albums[album]
         if item is None:
             continue
         distances = [cue_distance(item[0], row[0]) for row in albums.values() if row]
         matches = [d for d in distances if d is not None]
-        score = (len(matches), -sum(matches))
+        score = (len(matches), -sum(matches), len(item[0]))
         if score > rank and len(matches) * 2 > len(albums):
             best, rank = item[1], score
     return best
+
+
+def shared_spacing(candidates, duration):
+    """Keep the intervals of releases that differ only by an intro offset."""
+    if len({label for label, _ in candidates}) < 2:
+        return None
+    # Require every competing timed release to contain exactly the same
+    # ordered words, including repetitions. An edited verse or tempo change
+    # invalidates the spacing even if the opening happens to match.
+    records = []
+    for label, result in candidates:
+        cues = [(line['time'], key(line['text'])) for line in result['lines'] if line['text']]
+        if len({word for _, word in cues if word}) < 4:
+            return None
+        records.append((cues[0][0], label, cues, result))
+    first, _, reference, source = min(records, key=lambda row: row[:3])
+    latest = max(row[0] for row in records)
+    if not 220 < latest - first <= min(30000, duration * 200):
+        return None
+    for start, _, cues, _ in records:
+        if len(cues) != len(reference):
+            return None
+        for (time_a, word_a), (time_b, word_b) in zip(reference, cues):
+            if word_a != word_b or abs((time_b - start) - (time_a - first)) > 80:
+                return None
+    # Cover the latest plausible intro in the first listening window.
+    # The player still needs to confirm the shift from actual vocal starts.
+    return relative_lines(source, duration, duration, intro_span=latest - first)
 
 
 def matching(records, title, artist, album, duration, *, relative=False):
@@ -280,6 +310,13 @@ def matching(records, title, artist, album, duration, *, relative=False):
             plain = parse(row.get('plainLyrics'), 'LRCLIB')
             timed = parse(row.get('syncedLyrics'), 'LRCLIB')
             result = timed or plain
+            if result and result['synced'] and duration:
+                # Some files use an empty far-future marker to clear the
+                # display. Keep playable silences and validate all sung cues.
+                end = ((length if candidate else duration) + 1) * 1000
+                lines = result['lines']
+                while lines and lines[-1]['time'] > end and not lines[-1]['text']:
+                    lines.pop()
             if result and plain and result is not plain:
                 # Plain text can expand repeats that share one LRC source line.
                 result['words'] = plain.get('words') or [line['text'] for line in plain['lines']]
@@ -311,7 +348,8 @@ def matching(records, title, artist, album, duration, *, relative=False):
     # a different pressing over an explicit matching album or instrumental.
     if (score and not score[0] and (ambiguous or not best['synced'])
             and best['status'] == 'ok' and len(releases) >= 2):
-        shared = shared_timing((label, timed) for label, timed, delta in releases if delta == -score[1])
+        closest = [(label, timed) for label, timed, delta in releases if delta == -score[1]]
+        shared = shared_timing(closest) or shared_spacing(closest, duration)
         if shared:
             return shared
     return text_only(best) if ambiguous else best

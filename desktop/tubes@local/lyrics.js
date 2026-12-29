@@ -1,7 +1,7 @@
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
-import {PlaybackSync,TimingCheck} from './playbackSync.js';
+import {alignCue,PlaybackSync} from './playbackSync.js';
 import {led} from './display.js';
 import {LyricSource,recording} from './lyricSource.js';
 
@@ -46,7 +46,7 @@ export class Lyrics {
         this.drawer=drawer;
         this.player=drawer.player;
         this.source=new LyricSource(drawer.owner,data=>this.receive(data));
-        this.live=new PlaybackSync((index,start)=>this.onVocal(index,start));
+        this.live=new PlaybackSync((index,start)=>this.onVocal(index,start),()=>this.disconnected());
         this.settings=drawer.owner.config;
         this.liveTimes=new Map();
         this.lines=[];
@@ -73,9 +73,13 @@ export class Lyrics {
         this.footer=new St.BoxLayout({style_class:'tube-lyric-footer',x_expand:true,visible:false});
         this.back=button('Back to player',led('back',19),()=>this.leave());
         this.resume=button('Back to live lyrics',label('tube-label','Back to live'),()=>this.follow(),'tube-inbox');
+        this.reset=button('Undo lyric timing',label('tube-label','Undo timing'),()=>this.undoTiming(),'tube-inbox');
+        this.hint=label('tube-lyric-detail','Shift + click a line as it starts');
+        this.hint.hide();
         // The drawer supplies the pin at the far right. Keep the return
         // action centered between it and the back button while browsing.
-        add(this.footer,this.back,new St.Widget({x_expand:true}),this.resume,new St.Widget({x_expand:true}));
+        add(this.footer,this.back,new St.Widget({x_expand:true}),this.resume,this.reset,
+            this.hint,new St.Widget({x_expand:true}));
 
         // Mutter can send smooth and emulated discrete events for a single
         // wheel step. Use the same discrete controller as Shell's volume slider.
@@ -96,6 +100,14 @@ export class Lyrics {
         const row=new St.BoxLayout({style_class:'tube-lyric-row'});
         add(row,mark,copy);
         const b=button('Lyric',row,()=>this.seek(b.line),'tube-lyric-hit');
+        // Use the line under the pointer at press time, before row recycling
+        // or the button's normal click-to-seek handler can move it.
+        b.connect('captured-event',(_actor,event)=>{
+            if (event.type()!==Clutter.EventType.BUTTON_PRESS || event.get_button()!==1 ||
+                !(event.get_state()&Clutter.ModifierType.SHIFT_MASK)) return Clutter.EVENT_PROPAGATE;
+            this.align(b.line);
+            return Clutter.EVENT_STOP;
+        });
         b.copy=copy;
         b.mark=mark;
         b.x_align=Clutter.ActorAlign.START;
@@ -134,7 +146,7 @@ export class Lyrics {
             this.footer.show();
             this.root.grab_key_focus();
             // Re-anchor once on entry, including after a long buffered session.
-            if (this.player.selected) this.player.resync(this.player.selected);
+            if (this.player.selected) this.player.resync(this.player.selected,this.player.playing);
         }
         const track=recording(this.player.selected);
         if (!track) { this.stop(); return; }
@@ -145,9 +157,27 @@ export class Lyrics {
 
     syncPlayback() {
         this.drawer.cancel('checkStart');
+        if (this.manual) return;
+        const pausedSeek=this.pausedAt!=null && Math.abs(this.player.position-this.pausedAt)>=.4;
+        this.pausedAt=this.player.playing ? null : this.player.position;
+        const moved=this.live.moved(this.player);
+        if (moved || pausedSeek) {
+            this.check?.observed.clear();
+            // An untimed line belongs to the audio heard before the seek.
+            // Clear its marker even when the next section is silent or paused.
+            if (!this.synced && this.liveIndex!=null) {
+                this.liveIndex=null;
+                this.index=-1;
+                this.following=false;
+                this.updateResume();
+                this.display(this.cursor);
+            }
+        }
+        if (!this.player.playing || this.player.selected?.rate!==1) this.resetRecovery();
+        if (this.recovering || this.failures>=2) return;
         if (this.check) {
             const running=this.player.playing && this.player.selected?.rate===1;
-            if (this.check.started && (!running || this.live.moved(this.player))) {
+            if (this.check.started && (!running || moved)) {
                 this.drawer.cancel('checkEnd');
                 this.live.stop();
                 this.check.started=false;
@@ -166,11 +196,41 @@ export class Lyrics {
             }
             this.useLive=true;
             this.check.started=true;
-            if (this.synced)
-                this.drawer.after('checkEnd',this.check.windowMs(position),()=>this.finishCheck(false));
+            if (this.synced) {
+                this.drawer.after('checkEnd',this.check.windowMs(position),()=>{
+                    const extra=this.check.confirmationMs(this.player.position*1000);
+                    if (extra>0) this.drawer.after('checkEnd',extra,()=>this.finishCheck(false));
+                    else this.finishCheck(false);
+                });
+            }
         }
         if (this.useLive) this.live.sync(this.player,this.lines,this.settings);
         else this.live.stop();
+    }
+
+    disconnected() {
+        this.drawer.cancel('checkEnd');
+        if (this.check) {
+            this.check.started=false;
+            this.check.observed.clear();
+        }
+        // A stream can be replaced while the audio graph reconnects. Give it
+        // one retry, then wait for a new play, track or explicit reopen.
+        if (++this.failures>=2 || !this.player.playing) {
+            this.updateResume();
+            return;
+        }
+        this.recovering=true;
+        this.drawer.after('checkRetry',1200,()=>{
+            this.recovering=false;
+            this.syncPlayback();
+        });
+    }
+
+    resetRecovery() {
+        this.drawer.cancel('checkRetry');
+        this.recovering=false;
+        this.failures=0;
     }
 
     finishCheck(success) {
@@ -178,14 +238,17 @@ export class Lyrics {
         this.live.stop();
         this.check.started=false;
         this.check.finish(this.player.position*1000,success);
+        this.updateResume();
         this.syncPlayback();
     }
 
     stopPlayback() {
+        this.resetRecovery();
         this.drawer.cancel('checkStart');
         this.drawer.cancel('checkEnd');
         this.live.stop();
         this.check=null;
+        this.pausedAt=null;
         this.held=null;
         this.useLive=false;
     }
@@ -194,13 +257,16 @@ export class Lyrics {
         if (!this.drawer.opened || !this.root.visible) return;
         this.stopPlayback();
         this.shift=0;
+        const saved=this.source.manual;
+        this.manual=saved && saved.lines===data.lines && saved.session===this.source.track?.session
+            ? saved.timeline : null;
         this.useLive=!!data.live;
         if (data.live && (data.synced || data.relative)) {
-            this.check=new TimingCheck(data.lines,data.relative,data.extraMs);
-            if (data.relative && this.check.introEnd===null) this.check=null;
+            this.check=this.source.timing(data);
+            this.shift=this.check?.shift ?? 0;
             // A local file probe returned no match. Start checking the
             // timeline already on screen without replaying its entrance.
-            if (this.lines===data.lines && this.synced && data.synced) {
+            if (this.lines===data.lines && this.synced && data.synced && !this.manual) {
                 this.syncPlayback();
                 this.tick();
                 return;
@@ -213,7 +279,7 @@ export class Lyrics {
         this.liveIndex=null;
         this.liveTimes.clear();
         this.lines=data.lines;
-        this.synced=data.synced && this.lines.length>0;
+        this.synced=!!(data.synced || this.check?.timeline || this.manual) && this.lines.length>0;
         this.syncPlayback();
         this.following=this.synced && !browsing;
         this.index=-1;
@@ -259,7 +325,7 @@ export class Lyrics {
     }
 
     onVocal(index,start) {
-        if (!this.root.visible || !this.drawer.opened || !this.player.playing) return;
+        if (this.manual || !this.root.visible || !this.drawer.opened || !this.player.playing) return;
         if (this.check) {
             const shift=this.check.observe(index,start);
             if (shift!==undefined) {
@@ -280,6 +346,10 @@ export class Lyrics {
             this.liveTimes.set(index,start);
             this.painted=null;
         }
+        const position=this.player.position;
+        if (this.liveIndex!=null && index<this.liveIndex && position>=this.lastVocalAt &&
+            position-this.lastVocalAt<1.2) return;
+        this.lastVocalAt=position;
         this.liveIndex=this.index=index;
         if (!this.browsing) this.following=true;
         this.updateResume();
@@ -290,6 +360,10 @@ export class Lyrics {
         const show=(this.synced || this.liveIndex!=null) && !this.following;
         if (!show && this.resume.has_key_focus()) this.root.grab_key_focus();
         this.resume.visible=show;
+        this.reset.visible=!!this.manual && !show;
+        // Only offer a manual adjustment when a real attempt was inconclusive.
+        this.hint.visible=!!(this.check && !this.check.timeline && !show && !this.manual &&
+            (this.check.ended!==undefined || this.failures>=2));
     }
 
     follow() {
@@ -305,7 +379,7 @@ export class Lyrics {
         this.drawer.cancel('cue');
         if (!this.synced || !this.source.track || !this.drawer.opened) return;
         const ms=this.player.position*1000;
-        const timeline=this.check?.timeline ?? this.lines;
+        const timeline=this.timeline;
         const active=cueAt(timeline,ms);
         // A small correction can put an already visible line just ahead
         // of the clock. Avoid flashing the previous line. A seek wins.
@@ -337,7 +411,7 @@ export class Lyrics {
     }
 
     seekTime(index) {
-        const timeline=this.check?.timeline ?? this.lines;
+        const timeline=this.timeline;
         const ms=this.synced ? timeline[index]?.time : this.liveTimes.get(index);
         if (!Number.isSafeInteger(ms) || ms<0 || (this.player.length && ms>=this.player.length*1000))
             return null;
@@ -348,6 +422,34 @@ export class Lyrics {
         const seconds=this.seekTime(index);
         if (seconds!==null && this.player.canSeek && this.player.seekTo(seconds))
             this.follow();
+    }
+
+    get timeline() {
+        return this.manual ?? this.check?.timeline ?? this.lines;
+    }
+
+    align(index) {
+        const session=this.source.track?.session;
+        if (!session || session!==this.player.selected?.session) return;
+        const times=this.synced ? this.timeline.map(l=>l.time) : this.check?.times;
+        if (!times) return;
+        const timeline=alignCue(this.lines,times,index,this.player.position);
+        if (!timeline) return;
+        this.stopPlayback();
+        this.manual=timeline;
+        this.source.manual={session,lines:this.lines,timeline};
+        this.synced=true;
+        this.painted=null;
+        this.follow();
+    }
+
+    undoTiming() {
+        if (!this.manual) return;
+        this.source.manual=this.manual=null;
+        this.synced=false;
+        this.root.grab_key_focus();
+        if (this.source.track && this.source.original)
+            this.source.deliver(this.source.track,this.source.original);
     }
 
     // Five reusable actors instead of a scroll view of hundreds of labels.
@@ -367,7 +469,7 @@ export class Lyrics {
         const anim=this.root.mapped && St.Settings.get().enable_animations;
         // Light the active text and dot while the row is moving. Leave
         // most of a rapid cue available for reading at rest.
-        const cues=this.check?.timeline ?? this.lines;
+        const cues=this.timeline;
         const gap=this.synced ? Math.min(
             cues[cursor]?.time-cues[cursor-1]?.time || Infinity,
             cues[cursor+1]?.time-cues[cursor]?.time || Infinity) : 480;
@@ -389,7 +491,8 @@ export class Lyrics {
                 mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
             b.copy.text=line?.text || '•  •  •';
             b.copy.set_style('width: '+width+'px;');
-            b.can_focus=b.reactive=canSeek && !!line && this.seekTime(n)!==null;
+            b.can_focus=canSeek && !!line && this.seekTime(n)!==null;
+            b.reactive=b.can_focus || !!(line?.text && (this.synced || this.check?.times));
             b.accessible_name=b.copy.text;
             // Measure with the same finite width that BinLayout will allocate.
             // Measuring unconstrained returns a single line even for wrapped text.
@@ -441,11 +544,14 @@ export class Lyrics {
         else if (k===Clutter.KEY_Page_Up || k===Clutter.KEY_Page_Down) this.browse(k===Clutter.KEY_Page_Up?-4:4);
         else if (k===Clutter.KEY_Home) this.follow();
         else if (k===Clutter.KEY_BackSpace) this.leave();
-        else if (k===Clutter.KEY_Return && global.stage.get_key_focus()===this.root) this.seek(this.cursor);
+        else if (k===Clutter.KEY_Return && global.stage.get_key_focus()===this.root) {
+            if (event.get_state()&Clutter.ModifierType.SHIFT_MASK) this.align(this.cursor);
+            else this.seek(this.cursor);
+        }
         else if (k===Clutter.KEY_space && global.stage.get_key_focus()===this.root) this.player.toggle.perform();
         else if (k===Clutter.KEY_Tab || k===Clutter.KEY_ISO_Left_Tab) {
             const items=[this.back,this.player.prev,this.player.toggle,this.player.next,
-                this.retry,this.resume,this.drawer.pin]
+                this.retry,this.resume,this.reset,this.drawer.pin]
                 .filter(b=>b.mapped && b.can_focus);
             const i=items.indexOf(global.stage.get_key_focus());
             const reverse=!!(event.get_state()&Clutter.ModifierType.SHIFT_MASK);

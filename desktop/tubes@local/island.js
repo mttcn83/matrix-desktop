@@ -12,6 +12,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
 const center = Clutter.ActorAlign.CENTER;
+// A dim last frame at the page boundary keeps the display from blinking off.
+const pageLow = 32;
 const label = (style,text='') => new St.Label({style_class:style,text,y_align:center});
 const row = style => new St.BoxLayout({style_class:style});
 const column = style => new St.BoxLayout({style_class:style,orientation:Clutter.Orientation.VERTICAL,x_expand:true});
@@ -45,7 +47,7 @@ export class Island {
         this.content.y_expand=true;
         this.content.y_align = Clutter.ActorAlign.START;
         this.vessel = new Vessel(this,owner);
-        this.pageMotion = new Clutter.Timeline({actor:this.surface,duration:340});
+        this.pageMotion = new Clutter.Timeline({actor:this.surface,duration:270});
         this.pageMotion.connect('new-frame',()=>this.animatePage(this.pageMotion.get_progress()));
         this.pageMotion.connect('completed',()=>this.finishPage());
         add(this.surface,this.vessel.actor,this.vessel.cover);
@@ -160,36 +162,57 @@ export class Island {
         add(this.tools,this.utilities,this.lyrics.footer,this.monitor.footer,this.pin);
         add(this.content,this.activity,this.seek,this.lyrics.root,this.ticks,
             this.monitor.root,this.tools,this.history.root);
+        // The translating panel gets its final input region too late for
+        // early clicks. Keep a stationary target below the drawer, including
+        // the gap between the pill and the monitor edge.
+        this.target = new St.Widget({visible:false,reactive:true,track_hover:true});
+        // syncTarget owns visibility, including fullscreen. Shell otherwise
+        // re-shows the hidden target when a different monitor changes state.
+        Main.layoutManager.addChrome(this.target,{affectsStruts:false});
         Main.layoutManager.addChrome(this.surface,{affectsStruts:false});
-        listen(owner.island,'notify::hover',()=>{
-            if (owner.island.hover) {
-                this.cancel('close');
-                if (!this.opened) this.after('hover',210,()=>this.open());
-            } else {
-                this.cancel('hover');
-                this.maybeClose();
-            }
+        listen(owner.island,'notify::mapped',()=>this.syncTarget());
+        listen(this.surface,'notify::height',()=>{
+            if (this.feedback.busy && this.surface.visible) this.feedback.update();
         });
-        listen(this.surface,'notify::hover',()=>{
-            if (this.surface.hover) {
+        const hover=()=>{
+            if (this.disposed) return;
+            if (this.hovered()) {
                 this.cancel('close');
                 this.cancel('peek');
-                // Only a pointer-driven dismissal may be reversed by hover.
-                // Escape, the pin shortcut and foreground handoffs stay closed.
-                if (this.autoClosing && this.vessel.motion.is_playing()) this.open();
-            } else this.maybeClose();
-        });
+                if (this.autoClosing) this.open();
+                else if (!this.opened && !this.surface.visible && !this.dismissed && !this.timers.has('hover'))
+                    this.after('hover',145,()=>{ if (this.hovered() && !this.dismissed) this.open(); });
+            } else {
+                // The top edge can reveal the panel faster than the hover
+                // dwell. Continue a downward reach into the player even
+                // before the moving surface is large enough to pick.
+                if (owner.revealed && this.timers.has('hover') && this.reachingDown())
+                    this.open();
+                this.cancel('hover');
+                // Leave can precede enter during the handoff. Rearm an
+                // explicit dismissal only when the pointer really leaves.
+                if (!this.overTarget()) this.dismissed=false;
+                this.maybeClose();
+                if (owner.revealed) owner.checkLeave();
+            }
+        };
+        for (const actor of [owner.island,this.target,this.surface])
+            listen(actor,'notify::hover',hover);
         const wheel = (_,event)=>{
             // A native scroll controller handles lyrics. Its companion wheel
             // event must not also advance the island to the timer.
             if (this.lyrics.root.mapped && this.lyrics.root.contains(global.stage.get_event_actor(event)))
                 return true;
             if (this.slider.hover && this.slider.mapped) return false;
+            // Mice and touchpads can each emit a second, emulated event.
+            if (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED) return true;
             const dir = event.get_scroll_direction();
             let step = dir===Clutter.ScrollDirection.DOWN || dir===Clutter.ScrollDirection.RIGHT ? 1 : -1;
             if (dir===Clutter.ScrollDirection.SMOOTH) {
                 const [dx,dy]=event.get_scroll_delta();
-                this.delta = (this.delta??0)+(Math.abs(dx)>Math.abs(dy)?dx:dy);
+                const amount=Math.abs(dx)>Math.abs(dy)?dx:dy;
+                if (Math.sign(this.delta)!==Math.sign(amount)) this.delta=0;
+                this.delta+=amount;
                 if (Math.abs(this.delta)<1) return true;
                 step=Math.sign(this.delta);
                 this.delta=0;
@@ -204,6 +227,7 @@ export class Island {
         };
         listen(this.surface,'scroll-event',wheel);
         listen(owner.island,'scroll-event',wheel);
+        listen(this.target,'scroll-event',wheel);
         listen(this.surface,'key-press-event',(_,event)=>{
             if (this.monitor.root.visible && this.monitor.key(event)) return true;
             if (this.lyrics.root.visible && this.lyrics.key(event)) return true;
@@ -244,6 +268,70 @@ export class Island {
     cancel(name) {
         if (this.timers.has(name)) GLib.Source.remove(this.timers.get(name));
         this.timers.delete(name);
+    }
+
+    syncTarget() {
+        if (this.disposed) return;
+        const o=this.owner, m=Main.layoutManager.primaryMonitor;
+        if (!m || m.inFullscreen || o.target!==0 || o.centerHidden || !o.island.mapped ||
+            o.menus.size || Main.overview.visibleTarget || !o.primaryPill.width) {
+            this.target.hide();
+            return;
+        }
+        // During an automatic fold the card is still reachable at its full
+        // width, including the gap above it. Contract the input region only
+        // after the card is gone. Explicit dismissals still release it now.
+        const expanded=(this.opened || this.autoClosing) && this.surface.visible;
+        const width=expanded ? this.surface.width : o.primaryPill.width;
+        const x=expanded ? this.surface.x : Math.round(o.primaryPill.get_transformed_position()[0]);
+        const height=Math.ceil((o.box.height+o.primaryPill.height)/2);
+        if (this.target.x!==x || this.target.y!==m.y) this.target.set_position(x,m.y);
+        if (this.target.width!==width || this.target.height!==height) this.target.set_size(width,height);
+        this.target.show();
+    }
+
+    overTarget() {
+        const a=this.target;
+        const edge=this.owner.edgeX;
+        if (edge!=null && a.visible && edge>=a.x && edge<a.x+a.width) return true;
+        const [x,y]=global.get_pointer();
+        return a.visible && x>=a.x && x<a.x+a.width && y>=a.y && y<a.y+a.height;
+    }
+
+    reachingDown() {
+        const [x,y]=global.get_pointer();
+        const a=this.target;
+        if (!a.visible || x<a.x || x>=a.x+a.width || y<a.y+a.height) return false;
+        const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const [,height]=this.content.get_preferred_height(this.bodyWidth(scale));
+        return y<a.y+9*scale+height;
+    }
+
+    overBody() {
+        const a=this.surface;
+        const [x,y]=global.get_pointer();
+        return a.visible && x>=a.x && x<a.x+a.width && y>=a.y && y<a.y+a.height;
+    }
+
+    watchReturn(active) {
+        if (this.returnSignal) {
+            this.tracker.disconnect(this.returnSignal);
+            this.returnSignal=0;
+        }
+        if (!active) return;
+        // A folding card's clip shrinks its hit area too. Observe returns
+        // during the fold without placing an invisible button over the app.
+        this.tracker=global.backend.get_cursor_tracker();
+        this.returnSignal=this.tracker.connect('position-invalidated',()=>{
+            if (!this.autoClosing || !(this.overBody() || this.overTarget())) return;
+            this.open();
+            // The pointer can move out again before the first enter event.
+            if (!this.hovered()) this.maybeClose();
+        });
+    }
+
+    hovered() {
+        return this.target.hover || this.surface.hover || this.owner.island.hover;
     }
 
     activities() {
@@ -292,51 +380,81 @@ export class Island {
         if (!this.opened) this.open();
         if (!this.opened || this.nextPage===page) return;
         const previous=this.currentPage();
-        this.finishPage(false);
-        if (previous===page || this.vessel.amount<1 || !St.Settings.get().enable_animations) {
+        if (this.vessel.amount<1 && this.vessel.compact.opacity===0 && St.Settings.get().enable_animations) {
+            // Already painted. Let the fold finish before changing its
+            // layout. A reverse wheel step can cancel the pending turn.
+            this.nextPage=previous===page ? null : page;
+            this.pendingStep=step;
+            return;
+        }
+        if (this.vessel.amount<1 || !St.Settings.get().enable_animations) {
+            this.finishPage(false);
             this.showPage(page);
             return;
         }
-        this.nextPage=page;
+        if (previous===page && !this.nextPage) return;
+
+        // On reversal the visible face may be on either side of the swap.
+        // Keep its live pose, including a partially completed entrance.
+        this.pageMotion.stop();
+        this.nextPage=previous===page ? null : page;
         this.pageStep=step*St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        // Music and focus share a display and controls. The inbox replaces
-        // both, so in that case move the whole body under the same outline.
-        const lyrics=page==='lyrics' || previous==='lyrics';
-        if (page==='inbox' || previous==='inbox' || page==='monitor' || previous==='monitor')
-            this.pageParts=[this.content];
-        else if (lyrics && (page==='media' || previous==='media'))
-            this.pageParts=[this.lyrics.root,this.utilities,this.lyrics.footer];
-        else this.pageParts=[this.header,this.media,this.seek,this.ticks,this.lyrics.root,
-            ...(lyrics ? [this.lyrics.footer,this.utilities] : [])];
+        this.incomingParts=this.partsFor(previous,page);
+        this.pageParts??=this.incomingParts;
+        this.pageAlpha=this.pageParts[0].opacity;
+        this.pageX=this.pageParts[0].translation_x;
+        this.pageOut=this.nextPage ? Math.round(100*Math.sqrt(this.pageAlpha/255)) : 0;
+        this.pageMotion.duration=this.pageOut+170;
         this.pageMotion.start();
+    }
+
+    partsFor(previous,page) {
+        // Keep shared controls still when switching between related pages.
+        if (page==='inbox' || previous==='inbox' || page==='monitor' || previous==='monitor')
+            return [this.content];
+        const lyrics=page==='lyrics' || previous==='lyrics';
+        if (lyrics && (page==='media' || previous==='media'))
+            return [this.lyrics.root,this.utilities,this.lyrics.footer];
+        return [this.header,this.media,this.seek,this.ticks,this.lyrics.root,
+            ...(lyrics ? [this.lyrics.footer,this.utilities] : [])];
+    }
+
+    posePage(alpha,x) {
+        for (const actor of this.pageParts) {
+            actor.opacity=Math.round(alpha);
+            actor.translation_x=x;
+        }
     }
 
     animatePage(t) {
         if (!this.pageParts) return;
-        const outgoing=t<.31;
-        if (!outgoing && this.nextPage) {
+        const elapsed=t*this.pageMotion.duration;
+        if (elapsed<this.pageOut) {
+            const u=(elapsed/this.pageOut)**2;
+            this.posePage(this.pageAlpha*(1-u)+pageLow*u,this.pageX*(1-u)-12*this.pageStep*u);
+            return;
+        }
+        if (this.nextPage) {
             const page=this.nextPage;
             this.nextPage=null;
+            this.posePage(255,0);
+            this.pageParts=this.incomingParts;
+            this.pageAlpha=pageLow;
+            this.pageX=17*this.pageStep;
             this.showPage(page);
         }
         if (!this.pageParts) return;
-        const u=outgoing ? t/.31 : (t-.31)/.69;
-        const progress=outgoing ? u*u : 1-(1-u)**3;
-        for (const actor of this.pageParts) {
-            actor.opacity=Math.round(255*(outgoing ? 1-progress : progress));
-            actor.translation_x=this.pageStep*(outgoing ? -12*progress : 17*(1-progress));
-        }
+        const remaining=(1-(elapsed-this.pageOut)/(this.pageMotion.duration-this.pageOut))**3;
+        this.posePage(255-(255-this.pageAlpha)*remaining,this.pageX*remaining);
     }
 
     finishPage(commit=true) {
-        if (!this.pageParts) return;
-        this.pageMotion.stop();
-        for (const actor of this.pageParts) {
-            actor.opacity=255;
-            actor.translation_x=0;
+        if (this.pageParts) {
+            this.pageMotion.stop();
+            this.posePage(255,0);
         }
         const page=this.nextPage;
-        this.pageParts=this.nextPage=null;
+        this.incomingParts=this.pageParts=this.nextPage=null;
         if (commit && page) this.showPage(page);
     }
 
@@ -439,7 +557,7 @@ export class Island {
             this.open();
             if (this.opened && !this.surface.hover) this.after('peek',2900,()=>this.maybeClose());
         }
-        if (changed && this.opened) {
+        if (changed && this.opened && this.media.visible && this.vessel.amount===1 && !this.pageParts) {
             this.title.translation_y = 7;
             this.title.opacity = 60;
             this.title.ease({opacity:255,translation_y:0,duration:245,mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
@@ -453,8 +571,11 @@ export class Island {
 
     updateProgress() {
         this.cancel('progress');
-        if (!this.opened || !this.media.visible || !this.seek.visible) return;
-        if (!this.dragging && !this.timers.has('seek')) {
+        if (!this.opened || !this.media.visible) return;
+        if (this.lyrics?.root.visible && this.player.playing && this.player.selected?.rate > 0)
+            this.player.resync(this.player.selected, true);
+        if (!this.seek.visible && !this.lyrics?.root.visible) return;
+        if (this.seek.visible && !this.dragging && !this.timers.has('seek')) {
             const t = this.player.position;
             this.elapsed.text = fmt(t);
             this.duration.text = fmt(this.player.length);
@@ -501,10 +622,14 @@ export class Island {
         if (this.opened) this.place();
     }
 
+    bodyWidth(scale) {
+        return Math.min(Math.round(476*scale),Main.layoutManager.primaryMonitor.width-24*scale);
+    }
+
     place() {
         const m = Main.layoutManager.primaryMonitor;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const width = Math.min(Math.round(476*scale),m.width-24*scale);
+        const width = this.bodyWidth(scale);
         this.surface.set_width(width);
         this.surface.set_position(m.x+Math.floor((m.width-width)/2),m.y+9*scale);
         this.fit();
@@ -545,7 +670,7 @@ export class Island {
     }
 
     open() {
-        if (this.opened || this.feedback.busy || this.owner.menus.size ||
+        if (this.opened || this.feedback.coversIsland || this.owner.menus.size ||
             this.owner.launcher?.isOpen || Main.overview.visibleTarget ||
             Main.sessionMode.isLocked || !Main.layoutManager.primaryMonitor ||
             Main.layoutManager.primaryMonitor.inFullscreen) return;
@@ -554,18 +679,27 @@ export class Island {
         if (!this.surface.visible || this.mode==='monitor') this.mode=this.remaining?'focus':'media';
         this.opened = true;
         this.autoClosing=false;
+        this.watchReturn(false);
+        this.dismissed=false;
+        this.cancel('hover');
         this.cancel('close');
         this.owner.slide();
         this.refresh();
         this.surface.show();
+        if (this.feedback.busy) this.feedback.update();
         this.owner.syncPanelMotion();
-        this.vessel.set(true,this.owner.primaryPill.width,false);
+        this.vessel.set(true,this.owner.primaryPill.width,false,()=>{
+            if (!this.nextPage) return;
+            const page=this.nextPage;
+            this.nextPage=null;
+            this.select(page,this.pendingStep);
+        });
     }
 
     maybeClose() {
         if (!this.opened || this.pinned || this.dragging || this.timers.has('peek')) return;
         this.after('close',165,()=>{
-            if (!this.pinned && !this.dragging && !this.surface.hover)
+            if (!this.pinned && !this.dragging && !this.hovered() && !this.overTarget() && !this.overBody())
                 this.close(false,false,true);
         });
     }
@@ -578,6 +712,9 @@ export class Island {
         this.cancel('close');
         if (!this.opened && (!this.surface.visible || (!immediate && !handoff))) return;
         this.autoClosing=auto;
+        this.watchReturn(auto);
+        this.dismissed=!auto && this.overTarget();
+        if (this.pageParts) this.vessel.holdPage(this.pageParts);
         this.finishPage(false);
         this.tools.remove_transition('translation-y');
         this.opened = this.pinned = this.dragging = this.pin.checked = false;
@@ -590,11 +727,12 @@ export class Island {
         const finish = ()=>{
             if (this.opened) return;
             this.autoClosing=false;
+            this.watchReturn(false);
             this.surface.hide();
             this.lyrics.sync(false);
             this.history.reset();
             this.owner.updateCenter();
-            this.owner.dismissReveal();
+            this.owner.syncReveal();
             this.owner.slide();
         };
         this.vessel.set(false,this.owner.primaryPill.width,immediate,finish,handoff);
@@ -602,6 +740,7 @@ export class Island {
 
     stopTimers() {
         this.disposed=true;
+        this.watchReturn(false);
         this.monitor?.stop();
         this.player.onUpdate = null;
         for (const id of this.timers.values()) GLib.Source.remove(id);
@@ -615,6 +754,8 @@ export class Island {
         this.history.reset();
         this.ribbon.setPlaying(false);
         this.vessel.motion.stop();
+        Main.layoutManager.removeChrome(this.target);
+        this.target.destroy();
         Main.layoutManager.removeChrome(this.surface);
         this.surface.destroy();
     }

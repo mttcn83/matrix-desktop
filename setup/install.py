@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
+import cursor
 import distribution as distro
 import timing
 
@@ -74,6 +75,9 @@ class Plan:
         self.state = Path(os.getenv('XDG_STATE_HOME') or self.home/'.local/state')
         self.bin = self.home/'.local/bin'
         self.fonts = self.data/'fonts/Matrix'
+        self.cursor = self.data/'icons'/cursor.THEME
+        self.cursor_alias = self.home/'.icons'/cursor.THEME
+        self.cursor_files = None
         self.extensions = self.data/'gnome-shell/extensions'
         self.runtime = self.data/'matrix-files'
         self.appfile = self.data/f'applications/{APP}.desktop'
@@ -136,6 +140,9 @@ class Plan:
             run('glib-compile-schemas', '--strict', '--dry-run', src/'schemas')
             if name == 'shell':
                 self.desktop_apps()
+                if not dst.exists() and cursor.defaults(self.home, self.data):
+                    validate(self.cursor)
+                    self.cursor_files = cursor.verified_files()
                 for filename in ('Geist.ttf', 'Doto.ttf', 'Geist-OFL.txt', 'Doto-OFL.txt'):
                     self.file(name, src/'fonts'/filename, self.fonts/filename)
         elif name == 'timing':
@@ -317,11 +324,14 @@ class Transaction:
         for path, old in reversed(self.paths.items()):
             try:
                 if path.is_symlink():
-                    if path != self.plan.launcher or path.readlink() != self.plan.runtime/'app.py':
+                    links = {self.plan.launcher: self.plan.runtime/'app.py',
+                             self.plan.cursor_alias: self.plan.cursor}
+                    if path not in links or path.readlink() != links[path]:
                         raise ValueError(f'Symbolic link appeared at {path}')
                     path.unlink()
                 elif path.is_dir():
-                    if path not in (self.plan.runtime, self.plan.pico, *(self.plan.extensions/u for u in EXTENSIONS.values())):
+                    if path not in (self.plan.runtime, self.plan.pico, self.plan.cursor,
+                                    *(self.plan.extensions/u for u in EXTENSIONS.values())):
                         raise ValueError(f'Directory appeared at {path}')
                     shutil.rmtree(path)
                 else:
@@ -336,7 +346,10 @@ class Transaction:
         for schema, values in self.settings.items():
             for key, old in values.items():
                 try:
-                    self.gsettings('set', schema, key, old)
+                    if old is None:
+                        self.gsettings('reset', schema, key)
+                    else:
+                        self.gsettings('set', schema, key, old)
                 except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                     failures.append(str(error))
         if self.plan.appfile in self.paths:
@@ -362,6 +375,33 @@ class Transaction:
             finally:
                 Path(out.name).unlink(missing_ok=True)
         self.plan.managed[str(dest)] = digest(source)
+
+
+def install_cursor(plan, tx, progress):
+    values = cursor.defaults(plan.home, plan.data)
+    if not values:
+        return
+    progress('Installing Bibata Modern Classic')
+    validate(plan.cursor)
+    plan.cursor.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Record ownership only after exclusive creation. Never merge with another theme.
+    plan.cursor.mkdir(mode=0o700)
+    tx.paths[plan.cursor] = None
+    cursor.unpack(plan.cursor_files, plan.cursor)
+    # libXcursor searches ~/.local/share/icons even with a custom XDG_DATA_HOME.
+    # Its fallback ~/.icons also works for native Wayland clients.
+    alias = plan.cursor_alias
+    if (plan.data != plan.home/'.local/share' and not alias.parent.is_symlink() and
+            (not alias.parent.exists() or alias.parent.is_dir())):
+        validate(alias)
+        alias.parent.mkdir(mode=0o700, exist_ok=True)
+        if not alias.exists():
+            alias.symlink_to(plan.cursor, target_is_directory=True)
+            tx.paths[alias] = None
+    for key, value in values.items():
+        # Restore inherited defaults on rollback, even for the same numeric size.
+        tx.settings.setdefault(cursor.INTERFACE, {})[key] = None
+        tx.gsettings('set', cursor.INTERFACE, key, value)
 
 
 def install_files(plan, tx, tmp):
@@ -494,6 +534,8 @@ def install(selected: set[str], progress, edits=()) -> str | None:
                     progress('Installing ' + names[name])
                     previous = name
                 tx.put(dst, src)
+            if plan.cursor_files:
+                install_cursor(plan, tx, progress)
             if plan.fastfetch_skipped:
                 progress('Kept the existing Fastfetch configuration')
             if any(p.parent == plan.fonts for p in plan.changes) and shutil.which('fc-cache'):

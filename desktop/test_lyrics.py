@@ -172,6 +172,18 @@ class LyricsTest(unittest.TestCase):
         self.reply([RECORD])
         self.assertFalse(lyrics.lookup(dict(TRACK, duration=0))['synced'])
 
+    def test_end_marker_cannot_invalidate_real_cues(self):
+        text = '[00:01]Pebble\n[00:02]\n[00:03]Bridge\n[99:59]\n[99:59.99]'
+        row = dict(RECORD, syncedLyrics=text)
+        self.reply(row)
+        result = lyrics.lookup(TRACK)
+        self.assertEqual(result['lines'], [{'time': 1000, 'text': 'Pebble'},
+                                           {'time': 2000, 'text': ''},
+                                           {'time': 3000, 'text': 'Bridge'}])
+        invalid = dict(RECORD, syncedLyrics=text + 'Another verse')
+        self.reply(invalid, [invalid])
+        self.assertFalse(lyrics.lookup(TRACK)['synced'])
+
     def test_conflicting_timelines_and_duplicates(self):
         shifted = dict(RECORD, albumName='Another edition', syncedLyrics='[00:07]Steam on the sill')
         for candidates in ([RECORD, shifted], [shifted, RECORD]):
@@ -212,6 +224,53 @@ class LyricsTest(unittest.TestCase):
         self.assertEqual(lyrics.lookup(request)['lines'][0]['time'], 1000)
         self.reply(404, [a, b, dict(a, albumName='Playlist', syncedLyrics=None, plainLyrics='Other text')])
         self.assertFalse(lyrics.lookup(request)['synced'])
+
+    def test_cross_release_preserves_missing_rapid_cue_but_rejects_retiming(self):
+        lines = [f'[00:0{i // 4}.{i % 4 * 25:02d}]Sample {i}' for i in range(12)]
+        full = dict(RECORD, albumName='Zebra', syncedLyrics='\n'.join(lines))
+        shorter = dict(RECORD, albumName='Apple', syncedLyrics='\n'.join(lines[:4] + lines[5:]))
+        late = dict(shorter, syncedLyrics=full['syncedLyrics'].replace('01.00', '09.00'))
+        request = dict(TRACK, album='', relative=True)
+        for records in ([full, shorter], [shorter, full]):
+            self.reply(records)
+            result = lyrics.lookup(request)
+            self.assertTrue(result['synced'])
+            self.assertEqual(result['lines'][4], {'time': 1000, 'text': 'Sample 4'})
+            self.assertEqual(len(result['lines']), len(lines))
+        for records in ([full, late], [late, full]):
+            self.reply(records)
+            result = lyrics.lookup(request)
+            self.assertFalse(result['synced'])
+            self.assertNotIn('relative', result)
+
+    def test_shared_spacing_needs_audio_when_intros_disagree(self):
+        a = dict(RECORD, syncedLyrics='[00:06]Marbled glass\n[00:07.30]Moss covered\n'
+                                      '[00:07.58]Blue table\n[00:09.45]Paper clip')
+        b = dict(a, albumName='Compilation', syncedLyrics='[offset:-3600]\n' +
+                 a['syncedLyrics'].replace('07.58', '07.61'))
+        for album in ('', 'Playlist'):
+            for records in ([a, b], [b, a]):
+                self.reply(*([404] if album else []), records)
+                result = lyrics.lookup(dict(TRACK, album=album, relative=True))
+                self.assertEqual(result['relative'], [6000, 7300, 7580, 9450])
+                self.assertFalse(result['synced'])
+                self.assertTrue(all(line['time'] is None for line in result['lines']))
+        self.reply([a, dict(b, syncedLyrics=b['syncedLyrics'].replace('3600', '24500'))])
+        result = lyrics.lookup(dict(TRACK, album='', relative=True))
+        self.assertEqual(result['extraMs'], 24500)
+        self.assertEqual(result['relative'][0], 6000)
+        self.reply([a, b])
+        self.assertNotIn('relative', lyrics.lookup(dict(TRACK, album='')))
+        for conflict in (dict(b, albumName=a['albumName']),
+                         dict(b, duration=152.1),
+                         dict(b, syncedLyrics=b['syncedLyrics'].replace('07.61', '07.89')),
+                         dict(b, syncedLyrics=b['syncedLyrics'].replace('table', 'sky')),
+                         dict(b, syncedLyrics=b['syncedLyrics'].replace('3600', '31000')),
+                         dict(b, syncedLyrics=b['syncedLyrics'].split('[00:09')[0])):
+            self.reply(404, [a, conflict])
+            result = lyrics.lookup(dict(TRACK, album='Playlist', relative=True))
+            self.assertNotIn('relative', result)
+            self.assertFalse(result['synced'])
 
     def test_relative_cues_are_ordered_separate_and_opt_in(self):
         self.reply(404, [REFERENCE])

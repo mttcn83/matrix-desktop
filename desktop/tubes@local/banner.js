@@ -38,6 +38,11 @@ export class BannerMotion {
         listen(bin,'child-removed',(_,actor)=>{
             if (actor===this.message) this.clear();
         });
+        listen(St.Settings.get(),'notify::enable-animations',settings=>{
+            if (settings.enable_animations || !this.clock) return;
+            this.clock.stop();
+            this.finish?.();
+        });
     }
 
     prepare(message) {
@@ -46,6 +51,13 @@ export class BannerMotion {
         this.q=0;
         this.startWidth=this.compactWidth();
         this.face=new St.DrawingArea({x_expand:true,y_expand:true});
+        // During stage teardown the bin can destroy the backdrop before
+        // removing the notification. Don't destroy a disposed actor twice.
+        this.face.connect('destroy',()=>{
+            this.clock?.stop();
+            this.clock=null;
+            this.face=null;
+        });
         this.face.connect('repaint',actor=>this.paint(actor));
         this.icon=message._header?.get_first_child();
         if (this.icon) this.icon.opacity=0;

@@ -13,7 +13,8 @@ import {Player} from './player.js';
 import {installSettingsButton} from './settingsButton.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as Favorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {DockApps} from './dock.js';
 import St from 'gi://St';
 import Shell from 'gi://Shell';
 import GLib from 'gi://GLib';
@@ -28,6 +29,8 @@ export default class Tubes extends Extension {
             this.signals.push([obj, obj.connect(signal, callback)]);
         this.preferences = new Gio.Settings({schema_id:'org.gnome.desktop.interface'});
         this.logos = new Logos(this,listen);
+        this.apps = Shell.AppSystem.get_default();
+        this.dockApps = new DockApps(this.config,this.apps,Shell.AppUsage.get_default());
         this.launcher = new Launcher(this);
         this.groups = [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox];
         for (const group of this.groups)
@@ -91,6 +94,7 @@ export default class Tubes extends Extension {
         this.island.add_style_class_name('matrix-center');
         this.primaryPill=this.nativeClock.get_parent();
         this.primaryPill.add_style_class_name('matrix-primary');
+        this.oldPillOpacity=this.primaryPill.opacity;
         this.oldPanelX=this.island.translation_x;
         // GNOME normally centres *all* the children, including the inbox.
         // Align the main pill using actual allocations. The translated group
@@ -103,6 +107,7 @@ export default class Tubes extends Extension {
                 x+=a.x;
             }
             this.island.translation_x=Math.round((Main.panel.width-this.primaryPill.width)/2)-x;
+            this.drawer?.syncTarget();
         };
         for (const actor of [Main.panel,this.island,this.primaryPill])
             listen(actor,'notify::allocation',align);
@@ -113,9 +118,13 @@ export default class Tubes extends Extension {
         this.installEdge(listen);
         this.feedback = new Feedback(this,listen);
         this.drawer = new Island(this,listen);
+        listen(this.drawer.target,'enter-event',(_,event)=>{
+            this.anchorEdge(...event.get_coords());
+            return Clutter.EVENT_PROPAGATE;
+        });
         // Intercept presses before PanelMenu.Button can toggle GNOME's date
         // menu. The detached activity keeps its own click handler.
-        listen(this.island,'captured-event',(_,event)=>{
+        const pressIsland=(_,event)=>{
             const type=event.type();
             const touch=type===Clutter.EventType.TOUCH_BEGIN;
             if (!touch && type!==Clutter.EventType.BUTTON_PRESS &&
@@ -131,10 +140,21 @@ export default class Tubes extends Extension {
                 this.player.toggle.perform();
             } else if (button===3) this.drawer.calendar();
             return Clutter.EVENT_STOP;
-        });
+        };
+        listen(this.island,'captured-event',pressIsland);
+        listen(this.drawer.target,'captured-event',pressIsland);
         // Mutter emits overlay-key only for a standalone Super tap. Leave
         // accelerators, including Super+Tab and workspace chords, to Mutter.
         this.sticky=new Gio.Settings({schema_id:'org.gnome.desktop.a11y.keyboard'});
+        // Mutter can still emit seat events after Shell starts disposing JS.
+        // Logout does not always call disable() before the last event.
+        listen(global,'shutdown',()=>{
+            this.panelStopping=true;
+            this.releaseEdge();
+            this.composePanel(false);
+            this.removeOverviewChord?.();
+            this.removeOverviewChord=null;
+        });
         const original=GObject.signal_handler_find(global.display,{signalId:'overlay-key'});
         if (original) {
             // In Overview mode GNOME owns the tap, including its double-tap
@@ -206,22 +226,40 @@ export default class Tubes extends Extension {
             this.launcher.close();
             this.updateCenter();
         });
-        listen(Main.layoutManager,'monitors-changed',()=>this.drawer.close(true));
-        listen(global.display,'in-fullscreen-changed',()=>{this.drawer.close(true);this.syncVisibility();});
+        listen(Main.layoutManager,'monitors-changed',()=>{
+            this.releaseEdge();
+            this.drawer.close(true);
+        });
+        listen(global.display,'in-fullscreen-changed',()=>{
+            // Mutter sends this for every monitor, including secondary video.
+            if (Main.layoutManager.primaryMonitor?.inFullscreen) this.drawer.close(true);
+            this.syncVisibility();
+        });
         this.tick();
 
         this.tip = new St.Label({style_class:'tube-tip',visible:false,opacity:0});
         Main.layoutManager.addChrome(this.tip);
-        this.dock = new St.BoxLayout({style_class:'alpine-dock',reactive:true});
+        this.dock = new St.BoxLayout({style_class:'alpine-dock',reactive:true,track_hover:true});
         // Display restacks can still arrive in GNOME's shutdown main loop
         // after the stage and the entire panel have been destroyed.
         this.dock.connect('destroy',()=>{this.dock=null;});
         Main.layoutManager.addChrome(this.dock, {affectsStruts:false});
         listen(this.dock,'notify::visible',()=>{if (!this.dock.visible) this.hideTip(true);});
-        this.apps = Shell.AppSystem.get_default();
-        this.favorites = Favorites.getAppFavorites();
-        listen(this.apps,'app-state-changed',()=>this.populate());
-        listen(this.favorites,'changed',()=>this.populate());
+        this.dockMenus = new PopupMenu.PopupMenuManager(this.dock);
+        const rank=()=>this.queueDock();
+        listen(this.apps,'app-state-changed',rank);
+        listen(this.apps,'installed-changed',rank);
+        listen(global.display,'notify::focus-window',rank);
+        listen(this.dockApps.privacy,'changed::remember-app-usage',()=>this.queueDock(true));
+        for (const key of ['dock-pins','dock-excluded'])
+            listen(this.config,'changed::'+key,()=>this.queueDock(true));
+        listen(this.dock,'notify::allocation',()=>this.placeDock());
+        listen(this.dock,'notify::hover',()=>{
+            if (!this.dock.hover && this.dockPending) this.queueDock();
+        });
+        listen(global.stage,'notify::key-focus',()=>{
+            if (this.dockPending) this.queueDock();
+        });
         listen(Main.layoutManager,'monitors-changed',()=>this.populate());
         const sync = ()=>{this.updateCenter();this.syncVisibility();};
         for (const signal of ['showing','hiding','hidden']) listen(Main.overview,signal,sync);
@@ -320,6 +358,10 @@ export default class Tubes extends Extension {
             if (item.matrixShown===on) continue;
             const first=item.matrixShown===undefined;
             item.matrixShown=on;
+            if (dock) {
+                if (on) this.syncDock();
+                else this.dockMenu?.close();
+            }
             const offset=scale*(dock ? 18 : -10);
             if (!dock) {
                 // Release input immediately while fading over a new window.
@@ -356,6 +398,7 @@ export default class Tubes extends Extension {
     }
 
     syncPanelMotion() {
+        this.drawer?.syncTarget();
         // Auto-hide translates the native panel offscreen but keeps it mapped.
         const active=!this.centerHidden && !this.target && !this.drawer?.opened;
         this.phase.setActive(active);
@@ -363,7 +406,7 @@ export default class Tubes extends Extension {
     }
 
     updateCenter() {
-        const hide=!!((this.feedback?.busy && !this.feedback?.banner?.returning) ||
+        const hide=!!((this.feedback?.coversIsland && !this.feedback?.banner?.returning) ||
             Main.overview.visibleTarget);
         if (hide===this.centerHidden) return;
         this.centerHidden=hide;
@@ -424,16 +467,25 @@ export default class Tubes extends Extension {
 
     installEdge(listen) {
         const layout = Main.layoutManager;
+        this.panelStopping=false;
         this.box = layout.panelBox;
         // Remove the reserved top strip so maximized apps can reach the edge.
         this.edge = new St.Widget({reactive:true,track_hover:true});
-        this.edge.connect('destroy',()=>{this.edge=null;});
+        this.edge.connect('destroy',()=>{
+            this.edge=null;
+            this.composePanel(false);
+        });
         layout.addChrome(this.edge,{affectsStruts:false});
         layout.untrackChrome(this.box);
         layout.trackChrome(this.box,{affectsStruts:false,trackFullscreen:true});
         // Both modes share the same overlay. Moving only the panel leaves
         // maximized windows and the workspace's usable rectangle untouched.
         this.hideMaximized=this.config.get_boolean('island-hide-maximized');
+        this.fullRedraw=this.config.get_boolean('island-full-redraw');
+        listen(this.config,'changed::island-full-redraw',()=>{
+            this.fullRedraw=this.config.get_boolean('island-full-redraw');
+            this.slide();
+        });
         listen(this.config,'changed::island-hide-maximized',()=>{
             this.hideMaximized=this.config.get_boolean('island-hide-maximized');
             this.slide();
@@ -445,17 +497,20 @@ export default class Tubes extends Extension {
             if (!menu?.connect) continue;
             listen(menu,'open-state-changed',(_,open)=>{
                 if (open) { this.menus.add(menu); this.drawer?.close(false,true); }
-                else { this.menus.delete(menu); this.dismissReveal(); }
+                else { this.menus.delete(menu); this.syncReveal(); }
                 this.slide();
             });
         }
         listen(this.box,'notify::height',()=>this.syncVisibility());
         listen(global.stage,'notify::key-focus',()=>this.slide());
-        listen(this.edge,'enter-event',()=>{
-            this.revealed = true;
+        const enter=(_,event)=>{
+            this.anchorEdge(...event.get_coords());
+            this.holdPanel();
             this.slide();
             return Clutter.EVENT_PROPAGATE;
-        });
+        };
+        listen(this.edge,'enter-event',enter);
+        listen(Main.panel,'enter-event',enter);
         listen(Main.panel,'leave-event',()=>{
             this.checkLeave();
             return Clutter.EVENT_PROPAGATE;
@@ -474,43 +529,128 @@ export default class Tubes extends Extension {
         listen(global.display,'window-created',(_,win)=>watch(win));
     }
 
-    checkLeave() {
+    // The trigger disappears when the panel takes over. Its synthetic leave
+    // and subsequent repicks are not pointer movement. Keep the physical
+    // edge anchored until the seat reports movement away from the strip.
+    anchorEdge(x,y) {
+        const m=Main.layoutManager.primaryMonitor;
+        if (!m || m.inFullscreen || !this.edge || x<m.x || x>=m.x+m.width ||
+            y<m.y || y>=m.y+this.edge.height) return false;
+        this.edgeX=x;
+        if (!this.edgeMotion) {
+            this.edgeTracker=global.backend.get_cursor_tracker();
+            this.edgeMotion=this.edgeTracker.connect('position-invalidated',()=>{
+                const [px,py]=global.get_pointer();
+                if (this.anchorEdge(px,py)) return;
+                this.releaseEdge();
+                this.checkLeave();
+                this.drawer?.maybeClose();
+            });
+        }
+        return true;
+    }
+
+    releaseEdge() {
+        if (this.edgeMotion) this.edgeTracker.disconnect(this.edgeMotion);
+        this.edgeMotion=0;
+        this.edgeTracker=this.edgeX=null;
+    }
+
+    holdPanel() {
         if (this.leaveId) GLib.Source.remove(this.leaveId);
+        this.leaveId=0;
+        this.revealed=true;
+    }
+
+    checkLeave() {
+        if (this.leaveId || !this.revealed) return;
         this.leaveId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,160,()=>{
             this.leaveId = 0;
-            this.dismissReveal();
+            this.syncReveal();
             this.slide();
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    dismissReveal() {
-        // The pointer may leave the drawer directly for the app underneath,
-        // bypassing the panel's own leave-event.
-        const m = Main.layoutManager.primaryMonitor;
-        const [x,y] = global.get_pointer();
-        if (!m || x<m.x || x>=m.x+m.width || y<m.y || y>=m.y+this.box.height)
-            this.revealed = false;
+    pointerInPanel(height) {
+        if (this.edgeX!=null) return true;
+        const m=Main.layoutManager.primaryMonitor;
+        const [x,y]=global.get_pointer();
+        return m && x>=m.x && x<m.x+m.width && y>=m.y && y<m.y+height;
+    }
+
+    syncReveal() {
+        // A menu or the drawer can take the panel's enter/leave events.
+        // Rebuild the hold in both directions when that surface goes away.
+        if (this.pointerInPanel(this.box.height)) this.holdPanel();
+        else this.revealed=false;
+    }
+
+    // Shell holds compositing during ease(), then drops that hold as soon as
+    // the animation stops. Keep our own, like the volume OSD, for the whole
+    // time we're showing controls over a window, including a paused player.
+    composePanel(active) {
+        // Some displays keep presenting old pixels even though the stage
+        // capture contains the panel. Release the flag when controls hide.
+        // This changes damage handling, never schedules a continuous repaint.
+        const full=Clutter.DrawDebugFlag.DISABLE_CLIPPED_REDRAWS;
+        if (active && this.fullRedraw) {
+            if (!this.ownsFullRedraw && !(Clutter.get_debug_flags()[1] & full)) {
+                Clutter.add_debug_flags(0,full,0);
+                this.ownsFullRedraw=true;
+            }
+        } else if (this.ownsFullRedraw) {
+            Clutter.remove_debug_flags(0,full,0);
+            this.ownsFullRedraw=false;
+        }
+        if (active === !!this.panelCompositor) return;
+        if (active) {
+            const compositor=global.compositor;
+            compositor.disable_unredirect();
+            this.panelCompositor=compositor;
+        } else {
+            this.panelCompositor.enable_unredirect();
+            this.panelCompositor=null;
+        }
+        if (!this.panelStopping && this.edge)
+            global.stage.queue_redraw();
     }
 
     slide() {
-        if (!this.edge) return;
+        if (!this.edge || this.panelStopping) return;
         const focus = global.stage.get_key_focus();
         const fullscreen=Main.layoutManager.primaryMonitor?.inFullscreen;
+        // Never start a hide underneath a stationary pointer. While hidden,
+        // only the thin trigger belongs to us, not the app's title bar.
+        if (fullscreen) {
+            this.releaseEdge();
+            this.revealed=false;
+        } else if (this.hideMaximized && this.overlap &&
+            this.pointerInPanel(this.target===0 ? this.box.height : this.edge.height))
+            this.holdPanel();
         const hide = !Main.overview.visibleTarget && (fullscreen ||
             (this.hideMaximized && this.overlap && !this.revealed && !this.drawer?.opened &&
+                !this.drawer?.surface.visible &&
                 !this.menus.size && !(focus && this.box.contains(focus))));
         const target = hide ? -this.box.height : 0;
+        this.composePanel(!!(this.overlap && !hide && !fullscreen && !Main.overview.visibleTarget &&
+            (this.hideMaximized || this.revealed || this.drawer?.opened || this.drawer?.surface.visible)));
         this.edge.visible = !!hide && !fullscreen;
-        if (this.target === target) return;
+        if (this.target === target) {
+            this.drawer?.syncTarget();
+            return;
+        }
         this.target = target;
         this.syncPanelMotion();
-        this.box.ease({translation_y:target,duration:hide?205:260,
+        const distance=Math.min(1,Math.abs(this.box.translation_y-target)/Math.max(1,this.box.height));
+        this.box.ease({translation_y:target,duration:Math.round((hide?165:170)*Math.sqrt(distance)),
             mode:hide?Clutter.AnimationMode.EASE_IN_OUT_CUBIC:Clutter.AnimationMode.EASE_OUT_CUBIC});
         if (this.revealed) this.checkLeave();
     }
 
     removeEdge() {
+        this.releaseEdge();
+        this.composePanel(false);
         if (this.leaveId) GLib.Source.remove(this.leaveId);
         this.leaveId = 0;
 
@@ -597,7 +737,7 @@ export default class Tubes extends Extension {
     }
 
     dockHover(btn,name) {
-        const hot=btn.hover && this.dock.matrixShown;
+        const hot=btn.hover && this.dock.matrixShown && !this.dockMenu?.isOpen;
         if (!hot && this.tipOwner!==btn) return;
         const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const m=Main.layoutManager.primaryMonitor;
@@ -643,19 +783,96 @@ export default class Tubes extends Extension {
         this.showDate = w >= 950;
         this.rail.visible = w >= 850;
 
+        this.dockLimit = Math.max(1,Math.floor((w-91)/64));
         this.syncVisibility();
+        this.syncDock(true);
+        this.placeDock();
+    }
+
+    placeDock() {
+        const m=Main.layoutManager.primaryMonitor;
+        if (!m || !this.dock?.get_stage()) return;
+        const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const x=m.x+Math.round((m.width-this.dock.width)/2);
+        const y=m.y+m.height-this.dock.height-12*scale;
+        if (this.dock.x!==x || this.dock.y!==y) this.dock.set_position(x,y);
+    }
+
+    queueDock(explicit=false) {
+        if (!this.dock?.matrixShown) return;
+        this.dockEdit ||= explicit;
+        if (this.dockIdle) return;
+        this.dockIdle=GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE,()=>{
+            this.dockIdle=0;
+            if (this.dock?.matrixShown) this.syncDock();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    dockOptions(btn,app) {
+        this.dockMenu?.destroy();
+        this.hideTip(true);
+        const pinned=this.dockApps.pinIds().has(app.get_id());
+        const menu=new PopupMenu.PopupMenu(btn,.5,St.Side.BOTTOM);
+        this.dockMenu=menu;
+        Main.uiGroup.add_child(menu.actor);
+        menu.actor.hide();
+        this.dockMenus.addMenu(menu);
+        menu.addAction(pinned ? 'Unpin from dock' : 'Pin to dock',
+            ()=>this.dockApps.setPinned(app,!pinned));
+        if (!pinned)
+            menu.addAction('Hide from dock',()=>this.dockApps.setPinned(app,false));
+        menu.connect('menu-closed',()=>{
+            if (this.dockPending || this.dockEdit) this.queueDock();
+        });
+        menu.open();
+    }
+
+    syncDock(layout=false) {
+        if (!this.dock?.get_stage() || !this.dockLimit) return;
+        // Don't change a target under a pointer or an open context menu.
+        const focus=global.stage.get_key_focus();
+        if (!layout && (this.dockMenu?.actor.visible || (!this.dockEdit &&
+            (this.dock.hover || (focus && this.dock.contains(focus)))))) {
+            this.dockPending=true;
+            return;
+        }
+        this.dockPending=this.dockEdit=false;
+        const all=this.dockApps.list(this.dockLimit);
+        const running=app=>app.state===Shell.AppState.RUNNING;
+        if (this.dockOrder?.length===all.length && all.every((app,i)=>this.dockOrder[i]===app)) {
+            all.forEach((app,i)=>{
+                const disc=this.discs[i].child;
+                if (running(app)) disc.add_style_class_name('alpine-running');
+                else disc.remove_style_class_name('alpine-running');
+            });
+            return;
+        }
+        this.dockOrder=all;
+        this.dockMenu?.destroy();
+        this.dockMenu=null;
         this.hideTip(true);
         this.discs=[];
         this.dock.destroy_all_children();
-        const pins = this.favorites.getFavorites();
-        const tools = ['brave-browser.desktop','org.gnome.Ptyxis.desktop'].map(id => this.apps.lookup_app(id)).filter(Boolean);
-        const all = [...new Set([...tools, ...pins, ...this.apps.get_running()])];
-        const max = Math.max(1,Math.floor(w/66)-2);
-        const add = (icon, name, action, running=false) => {
+        const add = (icon, name, action, app=null) => {
             const disc=new St.Bin({style_class:'alpine-icon',child:icon,x_align:center,y_align:center});
             const btn = new St.Button({style_class:'matrix-target',accessible_name:name,
                 can_focus:true,track_hover:true,child:disc});
-            if (running) disc.add_style_class_name('alpine-running');
+            if (app) {
+                if (running(app)) disc.add_style_class_name('alpine-running');
+                btn.connect('button-press-event',(_,event)=>{
+                    if (event.get_button()!==3) return Clutter.EVENT_PROPAGATE;
+                    this.dockOptions(btn,app);
+                    return Clutter.EVENT_STOP;
+                });
+                btn.connect('key-press-event',(_,event)=>{
+                    const key=event.get_key_symbol();
+                    if (key!==Clutter.KEY_Menu && !(key===Clutter.KEY_F10 &&
+                        event.get_state() & Clutter.ModifierType.SHIFT_MASK)) return Clutter.EVENT_PROPAGATE;
+                    this.dockOptions(btn,app);
+                    return Clutter.EVENT_STOP;
+                });
+            }
             if (icon.greet) {
                 disc.add_style_class_name('matrix-grid');
                 btn.connect('notify::hover',()=>icon.greet(btn.hover));
@@ -671,22 +888,24 @@ export default class Tubes extends Extension {
             btn.connect('clicked',action);
             this.dock.add_child(btn);
         };
-        for (const app of all.slice(0,max))
+        for (const app of all)
             add(this.logos.actor(app,36),app.get_name(),()=>{
                 const focused = global.display.focus_window;
                 if (focused && focused.can_minimize() && app.get_windows().includes(focused))
                     focused.minimize();
                 else app.activate();
-            },
-                app.state===Shell.AppState.RUNNING);
-        this.dock.add_child(new St.Widget({style_class:'alpine-divider',y_align:center}));
+            },app);
+        if (all.length) this.dock.add_child(new St.Widget({style_class:'alpine-divider',y_align:center}));
         add(appGrid(),'Applications',()=>this.toggleLauncher());
-        const [,width] = this.dock.get_preferred_width(-1);
-        const [,height] = this.dock.get_preferred_height(width);
-        this.dock.set_position(m.x+Math.round((m.width-width)/2),m.y+m.height-height-12*scale);
+        this.placeDock();
     }
 
     disable() {
+        if (this.dockIdle) GLib.Source.remove(this.dockIdle);
+        this.dockIdle=0;
+        this.dockEdit=this.dockPending=false;
+        this.dockMenu?.destroy();
+        this.dockMenu=this.dockMenus=this.dockOrder=this.dockLimit=null;
         this.removeOverviewChord?.();
         this.removeOverviewChord=null;
         this.removeSettings?.();
@@ -720,6 +939,7 @@ export default class Tubes extends Extension {
         this.desktopClock.destroy();
         this.matrix = this.caption = this.desktopClock = this.logos = this.glyph = null;
         this.panelTime.destroy();
+        this.primaryPill.opacity=this.oldPillOpacity;
         this.primaryPill.remove_style_class_name('matrix-primary');
         this.primaryPill=null;
         this.satellite.destroy();
@@ -745,6 +965,6 @@ export default class Tubes extends Extension {
         Main.layoutManager.removeChrome(this.tip);
         this.tip.destroy();
         this.tipOwner = this.discs = this.tip = this.dock = null;
-        this.groups = this.signals = this.apps = this.favorites = null;
+        this.groups = this.signals = this.apps = this.dockApps = null;
     }
 }

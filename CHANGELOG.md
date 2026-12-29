@@ -1,5 +1,42 @@
 # Matrix Desktop release notes
 
+## [v0.1.5](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.5) · Island, dock and lyric timing
+
+The island now stays visible when you rest the pointer against the top edge over a maximized app. This patch also changes how the dock picks apps and how Lyrics recovers after an intro, pause or seek.
+
+### Island and dock
+
+- Keep the player open through the end of its animation, including when paused. Returning to the island mid-close reverses the motion. **Reduce island flicker** is on by default. You can switch it off in Matrix Settings if your display works without full-frame redraws and you prefer to save power.
+- Start with your default browser and file manager pinned. The dock fills spare slots from GNOME’s most-used apps when **Remember App Usage** is on. Icons stay in place while you hover.
+- Right-click to pin, unpin or hide an app. To bring one back, select it in the launcher and press **Ctrl + P**. GNOME Overview keeps its own favorites.
+- Fresh desktop installs include Bibata Modern Classic. Upgrades preserve your cursor settings.
+
+### Lyrics
+
+- Fast passages after silence or background sound get a fresh high-resolution timing check. A second vocal start can now confirm the first even when it lands just beyond the normal listening window.
+- Ignore stale player positions on pause and resume, and clear the previous live highlight after a seek. Corrected timing stays available when you reopen Lyrics during the same playback.
+- If the recording starts at a different time, **Shift + click** a line as you hear it start. This moves the lyrics without seeking. Choose **Undo timing** to resume automatic matching.
+
+The English model weights are unchanged. A check needs two agreeing vocal starts. If it cannot confirm a correction, the reader keeps the available timing and offers the shortcut. Noisy mixes, repeated phrases and alternate recordings can still cause misses.
+
+### Install or update
+
+Use the setup archive for your platform. For a custom upgrade, update **Matrix desktop** and the **Pico Scribe Song** component together. Save your work, then sign out and back in once to load the new Shell code.
+
+**Fedora Workstation 45 · GNOME 51 · x86-64**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/v0.1.5/install.sh | bash
+```
+
+**Experimental · Ubuntu 26.04 LTS and 26.10 · GNOME 50 and 51 · x86-64**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/v0.1.5/install-ubuntu.sh | bash
+```
+
+Both commands install the full suite, set Matrix Files as the folder handler and select Fish in Ptyxis. Ubuntu setup also disables Ubuntu Dock for the current user. Live audio access remains opt-in.
+
 ## [v0.1.4](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.4) · Choose what Super opens
 
 In **Matrix Tour → Choose your shortcuts**, use **Super opens** to pick **Matrix Launcher** or **GNOME Overview**. This changes what happens when you tap Super on its own. Matrix Launcher remains the default.

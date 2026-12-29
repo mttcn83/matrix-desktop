@@ -15,6 +15,7 @@ from controls import SHELL, SHORTCUTS, WINDOWS, extension_settings
 from tour import Adw, GLib, Gtk
 import wizard
 from wizard import Setup
+import cursor
 import distribution as distro
 
 out=Path(os.environ['RUN'])
@@ -77,6 +78,7 @@ def suite():
                 raise AssertionError('Setup did not reach the simulated failure')
         check_original_extensions()
         assert not (Path(os.environ['XDG_DATA_HOME'])/'gnome-shell/extensions/tubes@local').exists()
+    cursor_defaults = cursor.defaults(Path.home(), Path(os.environ['XDG_DATA_HOME']))
     yield from wait_for(lambda: w.tour_pages[0].get_paintable() is not None)
     assert len(tour.TOUR)==7
     assert w.prefs.changes()==[]
@@ -177,6 +179,17 @@ def suite():
         worker = data/'tubes-matrix/pico/.venv/bin/python'
         subprocess.run([worker, '-IB', '-c', 'import sys, onnxruntime, numpy, soundfile, soxr, zstandard; '
                         'assert sys.version_info[:2] == (3,14) and sys.prefix != sys.base_prefix'], check=True)
+    if cursor_defaults:
+        theme = data/'icons'/cursor.THEME
+        assert (theme/'cursors/left_ptr').read_bytes()[:4] == b'Xcur'
+        if data != Path.home()/'.local/share':
+            assert (Path.home()/'.icons'/cursor.THEME).resolve(strict=True) == theme
+        for key, value in cursor_defaults.items():
+            assert read(cursor.INTERFACE, key) == value
+        for path in (theme/'cursors').iterdir():
+            assert path.resolve().parent == theme/'cursors' and path.is_file()
+        for name in ('COPYING', 'CREDITS.md', cursor.SOURCE):
+            assert (theme/name).read_bytes() == (cursor.FILES/name).read_bytes()
     assert read(SHORTCUTS,'matrix-close-under-pointer')=='@as []'
     assert read(WINDOWS,'toggle-fullscreen')=="['<Super>f']"
     assert read(SHELL,'overview-modifier-chord')=='true'
@@ -201,7 +214,8 @@ def suite():
     for key, expected in {'lyrics-local-worker':'true','lyrics-online':'false',
                           'lyrics-spotify-output':'false','lyrics-brave-output':'false',
                           'lyrics-other-outputs':'false','lyrics-model':'true','lyrics-enabled':'true',
-                          'island-hide-maximized':'true','icon-style':"'matrix'"}.items():
+                          'island-hide-maximized':'true','island-full-redraw':'true',
+                          'icon-style':"'matrix'"}.items():
         assert subprocess.check_output(['gsettings','--schemadir',schemas,'get',
             'org.gnome.shell.extensions.tubes',key],text=True).strip()==expected,key
     assert (Path.home()/'.local/bin/picofetch').is_file()
@@ -240,14 +254,16 @@ def suite():
             rows['lyrics-check-timing'].set_active(False)
             rows['icon-style'].set_selected(2)
             rows['island-hide-maximized'].set_active(False)
+            assert rows['island-full-redraw'].get_active()
+            rows['island-full-redraw'].set_active(False)
             tour.Gio.Settings.sync()
+            assert read(SHELL,'island-full-redraw')=='false'
             assert read(SHELL,'icon-style')=="'original'"
             assert read(SHELL,'super-opens-overview')=='false'
             assert read(WINDOWS,'toggle-fullscreen')=='@as []'
             assert read(SHORTCUTS,'matrix-close-under-pointer')=="['<Super>q']"
             for n in range(len(tour.TOUR)):
                 yield from wait_for(lambda: not viewer.pages.get_transition_running())
-                yield 50
                 yield from capture(viewer, f'welcome-{n}')
                 if n+1 < len(tour.TOUR):
                     viewer.foot.get_last_child().emit('clicked')
@@ -259,6 +275,7 @@ def suite():
             assert viewer.prefs.rows['super-opens-overview'].get_active_name()=='launcher'
             assert viewer.prefs.rows['icon-style'].get_selected()==2
             assert not viewer.prefs.rows['island-hide-maximized'].get_active()
+            assert not viewer.prefs.rows['island-full-redraw'].get_active()
             assert not viewer.prefs.rows['lyrics-online'].get_active()
             assert not viewer.prefs.rows['lyrics-brave-output'].get_active()
             assert viewer.page_key(None,tour.Gdk.KEY_Right,0,0) and viewer.index==1

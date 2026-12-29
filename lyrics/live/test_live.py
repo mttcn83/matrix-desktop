@@ -98,12 +98,55 @@ def check_dense_recovery(live, network):
         hit = follower.push(block, 16000, (i+1)*.48)
         if hit and 'start' in hit:
             detected[hit['line']] = hit['start']
+    assert 0 in detected, detected  # retain the opening, even at this pace
     assert len(detected) >= 2, detected
     assert max(detected.values()) - min(detected.values()) >= 1200, detected
     assert all(abs(start - starts[i]) < 120 for i, start in detected.items()), detected
     # A new playback position must clear the cadence and votes together.
     assert follower.push(blocks[0], 16000, .48) is None
     assert follower.dense_until is None and not follower.history
+    assert follower.windows == 0
+
+    # At this speed the initial 20 ms pass emits too few letters to infer
+    # density. Acquire the voice without receiving any reference timestamps.
+    blocks, starts = phrase_blocks(FAST, 360)
+    follower.reset()
+    hits = []
+    for i, block in enumerate(blocks):
+        hit = follower.push(block, 16000, (i+1)*.48)
+        if i == 1:
+            # The second phrase has already started at 960 ms. A match
+            # should be available without waiting another 480 ms.
+            assert hit and hit['line'] == 1, hit
+        if hit:
+            hits.append(hit)
+    numbers = [hit['line'] for hit in hits]
+    assert len(set(numbers)) >= 5 and numbers == sorted(numbers), hits
+    measured = {hit['line']: hit['start'] for hit in hits if 'start' in hit}
+    assert len(measured) >= 2, hits
+    assert all(abs(start - starts[i]) < 120 for i, start in measured.items()), measured
+
+    # Opening Lyrics during an intro must still catch the fast first verse.
+    # The model receives no timestamps. Known starts are only the test oracle.
+    import numpy as np
+    noise = np.stack([np.random.default_rng(i).uniform(-.04, .04, 7680)
+                      for i in range(10)]).astype("float32")
+    for intro in (np.zeros((8, 7680), dtype="float32"), noise):
+        follower.reset()
+        hits = []
+        for i, block in enumerate(np.concatenate([intro, blocks])):
+            hit = follower.push(block, 16000, (i+1)*.48)
+            if i < len(intro):
+                assert hit is None, hit
+            if hit:
+                hits.append(hit)
+        numbers = [hit["line"] for hit in hits]
+        assert len(set(numbers)) >= 7 and numbers == sorted(numbers), hits
+        offsets = {hit["line"]: hit["start"] - starts[hit["line"]] for hit in hits if "start" in hit}
+        assert len(offsets) >= 2, offsets
+        assert all(abs(v - len(intro)*480) < 120 for v in offsets.values()), offsets
+        assert any(starts[b]-starts[a] >= 600 and abs(offsets[b]-offsets[a]) <= 60
+                   for a in offsets for b in offsets), offsets
 
 
 class TestLive(unittest.TestCase):

@@ -44,13 +44,15 @@ def export(tree, revision):
         raise SystemExit("Missing executable Matrix-Setup in HEAD")
     required = (
         "setup/install.py", "setup/wizard.py", "setup/preview.py", "setup/tour.py", "setup/controls.py",
-        "desktop/tubes@local/overviewChord.js", "terminal/koi.py",
+        "desktop/tubes@local/overviewChord.js", "desktop/tubes@local/dock.js", "terminal/koi.py",
         "setup/io.github.mttcn83.MatrixTour.desktop", "setup/io.github.mttcn83.MatrixSettings.desktop",
         "desktop/icons/io.github.mttcn83.MatrixTour.svg", "desktop/icons/io.github.mttcn83.MatrixSettings.svg",
         "desktop/tubes@local/sliders.svg", "desktop/tubes@local/settings.js",
         "desktop/COPYING", "desktop/wallpaper/COPYING", "desktop/wallpaper/tubes-d.jxl",
         "desktop/wallpaper/CREDITS.md", "desktop/tubes@local/fonts/Doto-OFL.txt",
-        "desktop/tubes@local/fonts/Geist-OFL.txt", "setup/distribution.py",
+        "desktop/tubes@local/fonts/Geist-OFL.txt", "setup/cursor.py", "setup/distribution.py",
+        "desktop/cursor/Bibata-Modern-Classic.tar.xz", "desktop/cursor/Bibata_Cursor-v2.0.6-source.tgz",
+        "desktop/cursor/COPYING", "desktop/cursor/CREDITS.md",
     )
     for name in required:
         if tree / name not in files:
@@ -66,6 +68,7 @@ def export(tree, revision):
 
 def build(tree, files, epoch, model):
     env = dict(os.environ, SOURCE_DATE_EPOCH=str(epoch), PYTHONDONTWRITEBYTECODE="1")
+    subprocess.run([sys.executable, "-IB", tree / "setup/cursor.py"], env=env, check=True)
     for key in ("RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_TARGET"):
         env.pop(key, None)
     # Keep intermediate Cargo products completely outside the exported source.

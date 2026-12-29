@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from playback import Graph, LINK, NODE, PLAYERS
+from playback import AudioBlocks, BLOCK, BYTES_PER_SECOND, Graph, LINK, NODE, PLAYERS
 
 
 def packet(*objects):
@@ -31,6 +31,45 @@ def route():
 def recorder(graph, target=123):
     return {"id": 3, "type": NODE, "info": {"props": {
         "media.class": "Stream/Input/Audio", "node.name": graph.label, "target.object": target}}}
+
+
+class TestAudioBlocks(unittest.TestCase):
+    def test_delayed_reads_do_not_change_the_playback_clock(self):
+        blocks = AudioBlocks()
+        raw = bytes(range(256)) * (BLOCK // 256)
+        # 40 ms quanta. The last quantum of alternating blocks arrives
+        # 240 ms late under load. The queued samples follow immediately.
+        origin = 12.5
+        received = origin
+        ends = []
+        for i in range(1, 73):
+            delay = .24 if i % 24 == 12 else 0
+            received = max(received, origin + i * .04 + delay)
+            packet = blocks.push(raw[:1280], received)
+            if packet:
+                samples, end = packet
+                self.assertEqual(samples, raw)
+                self.assertLessEqual(end, received + 1e-9)
+                ends.append(round((end - origin) * 1000))
+        self.assertEqual(ends, [480, 960, 1440, 1920, 2400, 2880])
+
+    def test_backlog_preserves_newest_block_and_unconsumed_tail(self):
+        blocks = AudioBlocks()
+        first, second, third = (bytes([i]) * BLOCK for i in range(3))
+        size = 1234
+        data, end = blocks.push(first + second + third[:size], .96 + size / BYTES_PER_SECOND)
+        self.assertEqual(data, second)
+        self.assertAlmostEqual(end, .96)
+        data, end = blocks.push(third[size:], 1.44)
+        self.assertEqual(data, third)
+        self.assertAlmostEqual(end, 1.44)
+        self.assertFalse(blocks.pending)
+
+    def test_long_playback_does_not_accumulate_device_clock_skew(self):
+        blocks = AudioBlocks()
+        for i in range(1, 1001):
+            _, end = blocks.push(bytes(BLOCK), i * .4801)
+        self.assertAlmostEqual(end, 480.1, delta=.001)
 
 
 class TestNative(unittest.TestCase):

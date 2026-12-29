@@ -136,21 +136,31 @@ export class Vessel {
         this.done=null;
         done?.();
     }
+    holdPage(parts) {
+        // A close can interrupt either half of a page change. Carry the
+        // visible layer's pose into the fold rather than flashing it at 100%.
+        this.heldPage={parts,alpha:parts[0].opacity/255,x:parts[0].translation_x,mix:0};
+    }
     set(expanded,startWidth,immediate,done=null,handoff=false) {
         this.motion.stop();
         this.done=done;
         this.to=expanded ? 1 : 0;
         this.from=this.amount;
+        if (this.heldPage) this.heldPage.start=this.heldPage.mix;
         this.startWidth=startWidth;
         this.handoff=handoff;
-        const {satellite,panelTime,phase}=this.owner;
+        const {panelTime,phase}=this.owner;
         const monitor=Main.layoutManager.primaryMonitor;
         const middle=monitor ? monitor.x+monitor.width/2 : 0;
-        this.sideOffset=satellite.visible && monitor ?
-            Math.round(panelTime.get_transformed_position()[0]+panelTime.width/2-middle) : 0;
-        this.hasLight=!!(phase.mapped && phase.width && panelTime.width && monitor);
+        // Media can start during login, before mapped actors have a valid
+        // stage transform. Use the centre until we can locate the glyph.
+        const offset=monitor ? panelTime.get_transformed_position()[0]+panelTime.width/2-middle : 0;
+        const origin=phase.mapped && phase.width && panelTime.width && monitor ?
+            phase.get_transformed_position()[0]+phase.width/2-middle : null;
+        this.sideOffset=Number.isFinite(offset) ? Math.round(offset) : 0;
+        this.hasLight=Number.isFinite(origin);
         if (this.hasLight) {
-            this.origin=phase.get_transformed_position()[0]+phase.width/2-middle;
+            this.origin=origin;
             const edge=phase.x+phase.width;
             this.compact.set_clip(edge,0,Math.max(0,panelTime.width-edge),panelTime.height);
         } else {
@@ -161,14 +171,13 @@ export class Vessel {
             this.finish();
             return;
         }
-        // Preserve the instantaneous speed on reversal. Spend at most four
-        // frames at 60 Hz absorbing the old motion, with a shorter arc near
-        // either end. Even a second interruption starts from the live pose.
+        // Preserve speed but turn promptly when the pointer comes back.
+        // Long coasts can carry a still readable player into the clock.
         this.initialSpeed=this.velocity;
         const room=this.velocity>0 ? 1-this.from : this.from;
-        this.brake=this.velocity ? Math.min(60,1.7*room/Math.abs(this.velocity)) : 0;
+        this.brake=this.velocity ? Math.min(expanded ? 20 : 34,1.7*room/Math.abs(this.velocity)) : 0;
         this.turn=this.from+this.initialSpeed*this.brake/2;
-        const ms=expanded ? 460 : handoff ? 185 : 339;
+        const ms=expanded ? 330 : handoff ? 185 : 260;
         this.motion.duration=Math.ceil(this.brake+ms*Math.sqrt(Math.abs(this.to-this.turn)));
         this.frame(this.from);
         this.motion.start();
@@ -195,7 +204,7 @@ export class Vessel {
         const q=this.amount;
         const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const start=Math.clamp(this.startWidth,Math.min(w,40*scale),w);
-        const width=w-(w-start)*(1-q)**3;
+        const width=w-(w-start)*(1-q)**5;
         const height=h-(h-Math.min(h,36*scale))*(1-q)**1.45;
         return {width,height,scale};
     }
@@ -204,50 +213,90 @@ export class Vessel {
         const d=this.drawer;
         const w=this.actor.width, h=this.actor.height;
         const {width,height,scale}=this.bounds(w,h);
-        const fill=this.sideOffset ? smoothstep(0,.14,q) : 1;
+        // Wait for geometry during the transition. A reduced-motion open
+        // finishes before first allocation and has no later animation frame
+        // to reveal the drawer. Its final pose needs no clipping or clones.
+        const ready=q===1 || (w>0 && h>0 && q>0);
+        this.owner.primaryPill.opacity=ready ? 0 : this.owner.oldPillOpacity;
+        // Let the companion recede before the expanding rim reaches
+        // its glyph, including when a short caption widens more quickly.
+        const spread=Math.max(q/.10,(width-this.startWidth)/(30*scale));
+        this.owner.satellite.opacity=Math.round(255*(1-smoothstep(0,1,spread)));
         const visible=this.handoff ? smoothstep(.30,1,q/Math.max(.001,this.from)) : 1;
-        this.actor.opacity=Math.round(255*fill*visible);
-        this.cover.opacity=Math.round(255*visible);
+        this.actor.opacity=ready ? Math.round(255*visible) : 0;
+        this.cover.opacity=this.actor.opacity;
         if (q===1 || !w || !h) d.surface.remove_clip();
         else d.surface.set_clip((w-width)/2,0,width,height);
         // The small red symbol traces a curved path into the record, moon
         // or hourglass. Both actors share an optical centre during the blend.
-        const travel=1-(1-q)**2.65;
-        const rise=smoothstep(0,.84,q);
-        const mix=smoothstep(.07,.43,q);
+        const travel=1-(1-q)**7;
+        const rise=smoothstep(0,.57,q);
+        const mix=smoothstep(.05,.25,q);
         const faceX=d.activity.visible ? d.activity.x+d.switcher.x+d.switcher.width/2-w/2 : this.origin;
         const faceY=d.activity.visible ? d.activity.y+d.switcher.y+d.switcher.height/2 : 18*scale;
         const x=this.origin+(faceX-this.origin)*travel;
-        const y=18*scale+(faceY-18*scale)*rise;
-        const size=.28+.72*smoothstep(0,.77,q);
-        this.light.opacity=this.hasLight ? Math.round(255*fill*(1-mix)) : 0;
+        const captionY=Math.floor(18*scale-this.owner.panelTime.height/2);
+        const startY=captionY+this.owner.phase.y+this.owner.phase.height/2;
+        const y=startY+(faceY-startY)*rise;
+        const size=.28+.72*smoothstep(0,.57,q);
+        this.light.opacity=this.hasLight ? Math.round(255*(1-mix)) : 0;
         this.light.translation_x=x;
         this.light.translation_y=y-this.owner.phase.height/2;
         this.light.set_scale(1+mix*.65,1+mix*.65);
-        this.compact.opacity=Math.round(255*fill*(1-smoothstep(.08,.39,q)));
+        // Only one caption owns the surface at a time, in either direction.
+        // The moving glyph remains visible throughout the handoff.
+        const handover=.14;
+        const captionExit=smoothstep(.015,handover,q);
+        this.compact.opacity=Math.round(255*(1-captionExit));
         this.compact.translation_x=this.sideOffset*(1-q);
-        this.compact.translation_y=Math.round(18*scale-this.owner.panelTime.height/2)-smoothstep(.10,.39,q)*8*scale;
+        this.compact.translation_y=captionY-captionExit*6*scale;
         d.switcher.opacity=Math.round(255*mix);
         d.switcher.translation_x=x-faceX;
         d.switcher.translation_y=y-faceY;
         d.switcher.set_scale(size,size);
         d.content.opacity=q===0 ? 0 : 255;
-        const reveal=(actor,low,high,dy,dx=0)=>{
+        const reveal=(actor,low,high,dy)=>{
             const t=smoothstep(low,high,q);
             actor.opacity=Math.round(255*t);
             actor.translation_y=dy*scale*(1-t);
-            if (dx) actor.translation_x=dx*scale*(1-t);
         };
-        reveal(d.media,.24,.61,-13);
-        reveal(d.header,.24,.61,-13);
-        reveal(d.player.actor,.46,.79,0,-18);
-        reveal(d.returnMusic,.46,.79,0,-18);
-        reveal(d.seek,.52,.83,-16);
-        reveal(d.lyrics.root,.59,.93,-18);
-        reveal(d.ticks,.52,.83,-16);
-        reveal(d.monitor.root,.30,.80,-12);
-        reveal(d.tools,.66,.96,-24);
-        reveal(d.history.root,.49,.88,-18);
+        reveal(d.media,handover,.32,-10);
+        reveal(d.header,handover,.32,-10);
+        // The width of the starting pill depends on the time and track.
+        // Keep the text between the moving glyph and the transport even
+        // when a short pill expands into a long, ellipsized title.
+        const inset=Math.max(0,(w-width)/2-18*scale);
+        const lead=Math.max(0,x-faceX-(1-size)*d.switcher.width/2);
+        for (const row of [d.media,d.header]) {
+            const text=row.get_first_child();
+            text.translation_x=lead;
+            if (lead+inset>0 && text.width>0)
+                text.set_clip(0,0,Math.max(0,text.width-lead-inset),text.height);
+            else text.remove_clip();
+        }
+        for (const control of [d.player.actor,d.returnMusic]) {
+            reveal(control,.21,.40,0);
+            control.translation_x=-inset;
+        }
+        reveal(d.seek,.31,.56,-16);
+        reveal(d.lyrics.root,.40,.82,-18);
+        reveal(d.ticks,.31,.56,-16);
+        reveal(d.monitor.root,handover,.50,-12);
+        reveal(d.tools,.53,.86,-24);
+        reveal(d.history.root,handover,.50,-12);
+        const held=this.heldPage;
+        if (held) {
+            // If the pointer returns before the fold ends, ease back from
+            // the same pose. Restore all transforms once folded or open.
+            if (q===0 || (this.to && q===1)) held.mix=1;
+            else if (this.to) held.mix=held.start+(1-held.start)*smoothstep(this.from,1,q);
+            for (const actor of held.parts) {
+                const base=actor===d.utilities || actor===d.lyrics.footer ? 255 : actor.opacity;
+                actor.opacity=Math.round(base*(held.alpha+(1-held.alpha)*held.mix));
+                actor.translation_x=held.x*(1-held.mix);
+            }
+            if (held.mix===1) this.heldPage=null;
+        }
         this.actor.queue_repaint();
     }
     paint(a) {

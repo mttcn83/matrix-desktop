@@ -4,7 +4,7 @@ Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME
 
 **[Experimental](#experimental)** · Ubuntu GNOME support for 26.04 LTS and 26.10 on x86-64
 
-[v0.1.4 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v0.1.5 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -22,7 +22,7 @@ The [installer](install.sh) verifies the release bundle and installs the full su
 
 ## Experimental
 
-**Ubuntu GNOME support is experimental.** This build of v0.1.4 supports Ubuntu 26.04 LTS (GNOME 50) and 26.10 (GNOME 51) on x86-64. Run this in your Ubuntu desktop terminal as your regular user.
+**Ubuntu GNOME support is experimental.** Version 0.1.5 supports Ubuntu 26.04 LTS (GNOME 50) and 26.10 (GNOME 51) on x86-64. Run this in your Ubuntu desktop terminal as your regular user.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install-ubuntu.sh | bash
@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install
 
 The [Ubuntu installer](install-ubuntu.sh) verifies the download, asks before installing missing APT packages and opens Matrix Tour after setup. It installs the full suite, sets Matrix Files as the default folder handler and selects Fish in Ptyxis. Save your work and sign out and back in when ready.
 
-For a preview or a custom install, download the [experimental archive](https://github.com/mttcn83/matrix-desktop/releases/download/v0.1.4/Matrix-Setup-Experimental-x86_64.tar.gz) and its [SHA-256 checksum](https://github.com/mttcn83/matrix-desktop/releases/download/v0.1.4/Matrix-Setup-Experimental-x86_64.tar.gz.sha256). Verify the file, extract it and open **Matrix-Setup**. Choose **Take the tour** or **Choose components**.
+For a preview or a custom install, download the [experimental archive](https://github.com/mttcn83/matrix-desktop/releases/download/v0.1.5/Matrix-Setup-Experimental-x86_64.tar.gz) and its [SHA-256 checksum](https://github.com/mttcn83/matrix-desktop/releases/download/v0.1.5/Matrix-Setup-Experimental-x86_64.tar.gz.sha256). Verify the file, extract it and open **Matrix-Setup**. Choose **Take the tour** or **Choose components**.
 
 Selecting **Matrix desktop** switches off Ubuntu Dock for your account and saves the previous extension lists in the recovery folder. To switch back, disable **Matrix · Tubes** and enable **Ubuntu Dock** in Extensions.
 
@@ -96,11 +96,16 @@ If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 
 | Component | How to use it |
 | --- | --- |
 | [Desktop](desktop/README.md) | By default, press **Super** for the launcher, **Super + W** for workspaces or **Super + Shift + /** to pin the island. Drag the clock to move it. |
+| [Cursor](desktop/cursor/CREDITS.md) | Fresh desktop installs include Bibata Modern Classic at size 24, with no extra download. Setup keeps custom cursor preferences and existing Bibata files. Upgrades leave your cursor alone. |
 | [Activity panel](desktop/tubes@local/NOTES.md) | Use the player, local lyrics, inbox and focus timer. Open System with **Super + Shift + U**. Sensor availability depends on hardware and drivers. |
 | Shortcuts | **Super + Shift + S** captures the monitor under the pointer. **Super + Q** closes the window under the pointer. **Super + Ctrl + Q** force quits the focused app and can discard unsaved work. |
 | [Wallpaper](desktop/wallpaper/CREDITS.md) and GTK | The wallpaper option sets the dark artwork in both appearance modes. The GTK option styles supported apps. The desktop option selects GNOME dark mode. |
 | [Matrix Files](files/README.md) | Use tabs, search and bookmarks. Press **Ctrl + U** to find large files and **Ctrl + Shift + D** to compare drives. Changing the folder handler is optional. |
 | [Terminal](terminal/README.md) | Start Fish or run `picofetch --welcome`. The optional Ptyxis profile adjusts terminal preferences and selects Fish inside Ptyxis. Your account login shell stays unchanged. |
+
+### Choose what stays in the dock
+
+Your default browser and file manager start pinned. The [dock](desktop/tubes@local/NOTES.md#dock) fills the remaining spots using GNOME’s local app ranking when **Remember App Usage** is on. Right-click to pin, unpin or hide an app. Select it in the launcher and press **Ctrl + P** to bring it back.
 
 ### Pick your shortcuts
 
@@ -110,11 +115,13 @@ Each switch controls just the listed combination. Keep **Super + W** for Overvie
 
 ### Matrix Settings
 
-In **Quick Settings**, the sliders beside the camera open **Matrix Settings**. The gear opens **GNOME Settings**. You can also search for either app in the launcher. The island hides over maximized windows by default. Switch it off to keep the panel floating without resizing apps. Matrix, Mono and Original switch both the launcher and dock immediately.
+In **Quick Settings**, the sliders beside the camera open **Matrix Settings**. The gear opens **GNOME Settings**. You can also search for either app in the launcher. The island hides over maximized windows by default. Switch it off to keep the panel floating without resizing apps. **Reduce island flicker** redraws full frames while the panel is visible over apps. You can turn it off to reduce power use. Matrix, Mono and Original switch both the launcher and dock immediately.
 
 <img src="docs/screenshots/settings.png" width="440" alt="Matrix Settings with icon previews, island auto-hide and separate lyric controls">
 
 Press **Super + Shift + Y** during playback. [Pico Scribe Song](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. For automatic timing correction, select **Match lyrics to the vocals** and **Start with matching timestamps** in Matrix Settings, then allow your player under **Audio sources**. Loose timing, masked vocals and mixed browser tabs can affect recognition. No browser extension is required.
+
+If the timing is off, **Shift + click** a line when you hear it begin, or select it with the arrow keys and press **Shift + Enter**. This adjusts the timeline for the current playback. Choose **Undo timing** to go back to automatic matching.
 
 ### Recovery and privacy
 
@@ -151,4 +158,4 @@ On Ubuntu GNOME, run `bash setup/qa-quick.sh ../matrix-experimental/Matrix-Setup
 
 Copyright © 2026 [mttcn83](https://github.com/mttcn83). Original Matrix Desktop work, including Matrix Files, PicoFetch, setup, artwork and documentation, is licensed under [Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)](LICENSE). For noncommercial sharing and adaptations, credit mttcn83, link to [Matrix Desktop](https://github.com/mttcn83/matrix-desktop) and the [license](https://creativecommons.org/licenses/by-nc/4.0/), and identify your changes.
 
-The GNOME Shell extensions are GPL-2.0-or-later. Fonts, wallpaper and dependencies retain their respective licenses. See [component notices](THIRD_PARTY.md).
+The GNOME Shell extensions are GPL-2.0-or-later. Fonts, cursors, wallpaper and dependencies retain their respective licenses. See [component notices](THIRD_PARTY.md).

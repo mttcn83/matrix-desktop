@@ -2,8 +2,8 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import Clutter from 'gi://Clutter';
+import {checkedPosition} from './playbackSync.js';
 
-const bus = Gio.DBus.session;
 const dbus = 'org.freedesktop.DBus';
 const iface = 'org.mpris.MediaPlayer2.Player';
 const path = '/org/mpris/MediaPlayer2';
@@ -36,6 +36,12 @@ function anchor(entry, seconds) {
     entry.base = Number.isFinite(seconds) ? seconds : 0;
     entry.stamp = now();
     entry.revision++;
+}
+
+// A player without a running Position clock can return zero or repeat a
+// cached sample even on pause/resume. Seeked signals bypass this filter.
+function freshPosition(entry, us) {
+    return Number.isFinite(us) && us > 0 && us !== entry.lastSample;
 }
 
 // Each bit is a round LED. Mirror the skip stencil so both ends have equal weight.
@@ -137,14 +143,15 @@ export class Player {
         this.toggle = control('Play','PlayPause');
         this.toggle.add_style_class_name('peak-play');
         this.next = control('Next','Next');
-        this.watch = bus.signal_subscribe(dbus,dbus,'NameOwnerChanged',
+        this.bus = Gio.DBus.session;
+        this.watch = this.bus.signal_subscribe(dbus,dbus,'NameOwnerChanged',
             '/org/freedesktop/DBus',null,0,(_b,_s,_p,_i,_n,params)=>{
                 const [name,,owner] = params.deepUnpack();
                 if (!name.startsWith(prefix)) return;
                 this.remove(name);
                 if (owner) this.add(name);
             });
-        bus.call(dbus,'/org/freedesktop/DBus',dbus,'ListNames',null,null,0,3000,
+        this.bus.call(dbus,'/org/freedesktop/DBus',dbus,'ListNames',null,null,0,3000,
             this.cancel,(conn,res)=>{
                 try {
                     const [names] = conn.call_finish(res).deepUnpack();
@@ -160,7 +167,7 @@ export class Player {
             revision:0, base:0, stamp:now(), rate:1};
         this.players.set(name,entry);
         const flags = Gio.DBusProxyFlags.DO_NOT_AUTO_START | Gio.DBusProxyFlags.GET_INVALIDATED_PROPERTIES;
-        Gio.DBusProxy.new(bus,flags,null,name,path,iface,this.cancel,(_,result)=>{
+        Gio.DBusProxy.new(this.bus,flags,null,name,path,iface,this.cancel,(_,result)=>{
             try {
                 const proxy = Gio.DBusProxy.new_finish(result);
                 if (this.players.get(name)!==entry) return;
@@ -170,6 +177,7 @@ export class Player {
                 });
                 entry.seekSignal = proxy.connect('g-signal',(_p,_sender,signal,params)=>{
                     if (signal !== 'Seeked') return;
+                    entry.lastSample=null;
                     anchor(entry,params.deepUnpack()[0]/1e6);
                     if (entry === this.selected) this.onUpdate?.();
                 });
@@ -214,7 +222,12 @@ export class Player {
         const switched = entry.track !== track || entry.title !== title || entry.artist !== artistName;
         const transitioned = status !== entry.status;
         const position = !changed || 'Position' in changed ? read(proxy,'Position') : undefined;
-        const previous = estimate(entry);
+        const previous = switched || entry.status==='Stopped' || status==='Stopped' ? 0 : estimate(entry);
+        if (switched || status==='Stopped') {
+            // Distinguish a replay from reopening Lyrics on the same track.
+            entry.session={};
+            entry.lastSample=null;
+        }
         entry.track = track;
         entry.title = title;
         entry.hasTitle = !!metadataTitle;
@@ -224,21 +237,41 @@ export class Player {
         entry.status = status;
         entry.rate = read(proxy,'Rate') ?? 1;
         entry.length = Math.max(0,Number(field(data,'mpris:length'))/1e6 || 0);
-        if (switched || transitioned || position !== undefined || 'Rate' in (changed ?? {})) {
-            anchor(entry,Number.isFinite(position) ? position/1e6 : switched ? 0 : previous);
+        if (switched || transitioned || 'Rate' in (changed ?? {})) {
+            const fresh=freshPosition(entry,position);
+            anchor(entry,fresh ? position/1e6 : previous);
+            if (fresh) entry.lastSample=position;
             if (position === undefined && (switched || transitioned) && status !== 'Stopped')
                 this.resync(entry);
+        } else if (freshPosition(entry,position)) {
+            const seconds=status==='Playing'
+                ? checkedPosition(position,entry.lastSample,previous,0,entry.rate)
+                : position/1e6;
+            entry.lastSample=position;
+            if (seconds!==null) anchor(entry,seconds);
         }
         if (transitioned && status === 'Playing') entry.started = now();
         this.update();
     }
 
-    resync(entry) {
+    resync(entry,verify=false,seekTarget=null) {
+        // Reuse the visible progress strip, including through long intros and
+        // after the last cue. A busy passage must not cause extra bus traffic.
+        const sent=now();
+        if (verify && sent-Math.max(entry.stamp,entry.lastProbe ?? 0)<1) return;
+        entry.lastProbe=sent;
         // Ignore delayed replies when a seek or track change has already won.
         const revision = entry.revision;
         this.property(entry,iface,'Position',value=>{
-            if (revision !== entry.revision || !Number.isFinite(value)) return;
-            anchor(entry,value/1e6);
+            if (revision!==entry.revision || sent!==entry.lastProbe) return;
+            if (!freshPosition(entry,value) && (seekTarget===null || value!==seekTarget)) return;
+            const elapsed=now()-sent;
+            const seconds=verify
+                ? checkedPosition(value,entry.lastSample,estimate(entry),elapsed,entry.rate)
+                : value/1e6+(entry.status==='Playing' && elapsed<=.2 ? elapsed*entry.rate/2 : 0);
+            entry.lastSample=value;
+            if (seconds===null) return;
+            anchor(entry,seconds);
             if (entry === this.selected) this.onUpdate?.();
         });
     }
@@ -272,9 +305,10 @@ export class Player {
                     proxy.call_finish(result);
                 } catch (e) {
                     if (!this.cancel.is_cancelled()) console.warn(e.message);
+                    return;
                 }
                 if (this.players.get(entry.name)===entry && entry.revision===revision)
-                    this.resync(entry);
+                    this.resync(entry,false,us);
             });
         return true;
     }
@@ -322,7 +356,7 @@ export class Player {
         if (this.cancel.is_cancelled()) return;
         this.onUpdate = null;
         this.cancel.cancel();
-        bus.signal_unsubscribe(this.watch);
+        this.bus.signal_unsubscribe(this.watch);
         for (const name of this.players.keys()) this.remove(name);
     }
 

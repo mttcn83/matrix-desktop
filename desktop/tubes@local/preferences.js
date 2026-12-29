@@ -98,8 +98,11 @@ export function fillWindow(window,settings) {
         return row;
     };
     iconPicker(page,settings);
-    toggle(group('Island'),'island-hide-maximized','Hide over maximized windows',
+    const island=group('Island');
+    toggle(island,'island-hide-maximized','Hide over maximized windows',
         'Reveal at the top edge. The island never resizes windows.');
+    toggle(island,'island-full-redraw','Reduce island flicker',
+        'Redrawing the full screen can use more power while the island is visible over apps.');
     const lyrics=group('Lyrics');
     const enabled=toggle(lyrics,'lyrics-enabled','Show lyrics','Open from the player or press Super + Shift + Y.');
     const lookup=toggle(lyrics,'lyrics-online','Find missing lyrics online',

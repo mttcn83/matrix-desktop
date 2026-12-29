@@ -187,6 +187,8 @@ class Preferences:
                    lambda s, k: s.set_string(k, ICON_STYLES[row.get_selected()]))
         self.switch(group, 'island-hide-maximized', 'Hide over maximized windows',
                     'Move the pointer to the top edge to bring it back.')
+        self.switch(group, 'island-full-redraw', 'Reduce island flicker',
+                    'Redrawing the full screen can use more power while the island is visible over apps.')
         return group
 
     def super_key(self):

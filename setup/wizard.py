@@ -12,7 +12,7 @@ from tour import Adw, Gio, GLib, Gtk, TourWindow, action, apply_style, label, pa
 from preview import dot, RED
 
 OPTIONS = [
-    ('shell','Matrix desktop','GNOME panel, launcher, Matrix Settings, tour, fonts and dark mode',True),
+    ('shell','Matrix desktop','GNOME panel, launcher, Matrix Settings, tour, fonts, Bibata cursor and dark mode',True),
     ('timing','Pico Scribe Song','Match English lyrics to vocals on this computer. Downloads Python dependencies. Choose audio sources in the tour or Matrix Settings.',True),
     ('wallpaper','Series of Tubes','Dark wallpaper by Jakub Steiner for both appearance modes',True),
     ('gtk','GTK app theme','Matching colors for Settings and other GTK apps',True),
@@ -77,7 +77,7 @@ class Setup(TourWindow):
         group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
         for key, name, summary, default in OPTIONS:
             if key == 'shell' and distro.dock_present():
-                summary = 'Replaces Ubuntu Dock for this account. Includes the panel, launcher, settings, fonts and dark mode.'
+                summary = 'Replaces Ubuntu Dock for this account. Includes the panel, launcher, settings, fonts and Bibata cursor.'
             row = Adw.ActionRow(title=name, subtitle=summary, use_markup=False)
             row.add_css_class('choose-row')
             toggle = Gtk.Switch(active=default, valign=Gtk.Align.CENTER)

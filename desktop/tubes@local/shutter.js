@@ -114,9 +114,9 @@ export class Shutter {
         this.origin=panel ? phase.get_transformed_position()[0]+phase.width/2-middle : 0;
         if (panel)
             this.caption.translation_x=Math.round(panelTime.get_transformed_position()[0]+panelTime.width/2-middle);
-        const offsetY=drawerOpen ? drawer.surface.y+drawer.surface.height-m.y+8*s :
-            meter ? osd._hbox.get_transformed_position()[1]-m.y+osd._hbox.height+8*s :
-            overview ? 58*s : 9*s;
+        const offsetY=Math.max(overview ? 58*s : 9*s,
+            drawerOpen ? drawer.surface.y+drawer.surface.height-m.y+8*s : 0,
+            meter ? osd._hbox.get_transformed_position()[1]-m.y+osd._hbox.height+8*s : 0);
         this.attached=!!drawerOpen;
         this.row.translation_x=22*s;
         this.actor.show();

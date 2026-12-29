@@ -24,6 +24,27 @@ export function permitted(app,settings) {
     return !!app && settings.get_boolean(outputKeys[app==='spotify' ? 0 : app==='brave' ? 1 : 2]);
 }
 
+// MPRIS Position is sampled during the round trip. Some players keep returning
+// zero, a cached value or whole seconds. Don't let these rewind short lines.
+export function checkedPosition(microseconds,previous,estimate,roundTrip,rate) {
+    if (!Number.isFinite(microseconds) || microseconds<=0 || microseconds===previous ||
+        roundTrip>.2 || !(rate>0)) return null;
+    const measured=microseconds/1e6+roundTrip*rate/2;
+    // Chromium may hold each sample for 100 ms. Re-anchoring to the
+    // bottom of every stair can light the previous line a second time.
+    const resolution=microseconds%1e6===0 ? 1 : .11;
+    return Math.abs(measured-estimate)>=resolution ? measured : null;
+}
+
+// A user's cue fixes the origin for this playback only. Keep the spacing
+// between lines, including any drift already measured between verses.
+export function alignCue(lines,times,index,position) {
+    if (!lines[index]?.text.trim() || !Number.isFinite(position) || position<0 ||
+        times.length!==lines.length || !times.every(Number.isSafeInteger)) return null;
+    const shift=Math.round(position*1000)-times[index];
+    return lines.map(({text},i)=>({text,time:times[i]+shift}));
+}
+
 // Only words go to the worker. Each listening window measures starts
 // of distinctive lines independently of the reference recording.
 const maxShift=30000;
@@ -34,17 +55,27 @@ export class TimingCheck {
         this.anchors=[];
         this.observed=new Map();
         this.cues=new Map();
+        this.longCues=new Set();
         const counts=new Map();
         const keys=lines.map(({text})=>text.normalize('NFD').toLowerCase().replace(/[^a-z]/g,''));
         for (const key of keys) counts.set(key,(counts.get(key) ?? 0)+1);
         keys.forEach((key,i)=>{
-            if (key.length>=6 && counts.get(key)===1) this.cues.set(i,this.times[i]);
+            if (key.length<6 || counts.get(key)!==1) return;
+            this.cues.set(i,this.times[i]);
+            if (key.length>=14) this.longCues.add(this.times[i]);
         });
         // A longer pressing may add silence at the beginning or at the end.
         // Duration only changes how long to listen, never the line times.
         const first=this.cues.values().next().value;
-        const second=[...this.cues.values()].find(t=>t-first>=1200);
+        const second=[...this.cues.values()].find(t=>this.pairable(first,t));
         this.introEnd=second===undefined ? null : second+Math.max(10000,extraMs+4000);
+    }
+
+    // Two substantial phrases can both finish inside the usual 1.2 s
+    // window. Only accept a close pair when the two offsets agree tightly.
+    pairable(first,last) {
+        return last-first>=1200 || (last-first>=600 &&
+            this.longCues.has(first) && this.longCues.has(last));
     }
 
     windowMs(ms) {
@@ -53,18 +84,35 @@ export class TimingCheck {
         return Math.min(42000,Math.max(18000,Math.ceil(this.introEnd-ms)));
     }
 
+    // An entrance near the end of a check can leave its confirming line
+    // inside the cooldown. Budget one extension only for a plausible pair.
+    confirmationMs(ms) {
+        if (this.observed.size!==1) return 0;
+        const [[first,shift]]=this.observed;
+        const age=ms-(first+shift);
+        if (age<0 || age>8000) return 0;
+        for (const reference of this.cues.values()) {
+            if (!this.pairable(first,reference)) continue;
+            const wait=reference+shift-ms;
+            if (wait>=-1800 && wait<=6000) return Math.ceil(wait+2400);
+        }
+        return 0;
+    }
+
     // A seek back can restart a check. Don't wake for a chorus alone.
     delay(ms) {
         let at=ms;
         if (this.ended!==undefined && ms>=this.ended-2000)
             at=Math.max(ms,this.resume);
         const margin=this.anchors.length ? 5000 : maxShift;
-        let first;
+        let first,firstReference;
         for (const [i,reference] of this.cues) {
             const cue=this.timeline?.[i].time ?? reference;
             if (cue+margin<at) continue;
             first??=cue;
-            if (cue-first>=1200) return Math.max(0,Math.ceil(Math.max(at,first-margin)-ms));
+            firstReference??=reference;
+            if (this.pairable(firstReference,reference))
+                return Math.max(0,Math.ceil(Math.max(at,first-margin)-ms));
         }
         return null;
     }
@@ -90,7 +138,11 @@ export class TimingCheck {
         if (pairs.length*2<=this.observed.size) return;
         const first=Math.min(...pairs.map(([t])=>t));
         const last=Math.max(...pairs.map(([t])=>t));
-        if (last-first<1200) return;
+        if (!this.pairable(first,last)) return;
+        if (last-first<1200) {
+            const shifts=pairs.map(([,d])=>d);
+            if (Math.max(...shifts)-Math.min(...shifts)>60) return;
+        }
         let delta=Math.round(pairs.reduce((sum,[,v])=>sum+v,0)/pairs.length);
         // Measure jitter relative to the calibration already in use. Avoid
         // adding tempo drift when one of the votes still supports it.
@@ -111,6 +163,7 @@ export class TimingCheck {
         }
         this.anchors=anchors;
         this.timeline=this.lines.map((line,i)=>({text:line.text,time:this.project(this.times[i])}));
+        this.shift=delta;
         return delta;
     }
 
@@ -139,8 +192,9 @@ export class TimingCheck {
 }
 
 export class PlaybackSync {
-    constructor(receive) {
+    constructor(receive,onDisconnect) {
         this.receive=receive;
+        this.onDisconnect=onDisconnect;
     }
 
     moved(player) {
@@ -173,8 +227,9 @@ export class PlaybackSync {
 
     exchange(output,source,cancel,app,player) {
         const fail=()=>{if (cancel===this.cancel) this.disconnect()};
+        const anchor=time();
         const request=JSON.stringify({player:app,lines:this.lines.map(x=>[x.text,null]),
-            anchor:time(),position:player.position})+'\n';
+            anchor,position:anchor+this.base})+'\n';
         const bytes=new TextEncoder().encode(request);
         if (bytes.length>384*1024) {fail();return}
         const input=new Gio.DataInputStream({base_stream:source});
@@ -184,10 +239,15 @@ export class PlaybackSync {
                 if (cancel!==this.cancel) return;
                 if (!line || line.length>128) {fail();return}
                 const {line:index,start}=JSON.parse(line);
+                // Translate measurements back into the corrected player clock.
+                // Never carry a result across a seek or a different player.
+                const delta=player.position-time()-this.base;
+                const measured=Number.isSafeInteger(start) ? start+Math.round(delta*1000) : start;
                 if (Number.isInteger(index) && index>=0 && index<this.lines.length &&
+                    this.entry===player.selected && Math.abs(delta)<.4 &&
                     (start===undefined || (Number.isSafeInteger(start) && start>=0 &&
-                        start<86400000 && start<=player.position*1000+1000)))
-                    this.receive(index,start);
+                        measured>=0 && measured<86400000 && measured<=player.position*1000+1000)))
+                    this.receive(index,measured);
                 if (cancel===this.cancel) read();
             } catch {fail()}
         });
@@ -200,14 +260,15 @@ export class PlaybackSync {
     }
 
     disconnect() {
+        this.stop();
+        this.onDisconnect?.();
+    }
+
+    stop() {
         this.cancel?.cancel();
         this.cancel=null;
         this.job?.force_exit();
         this.job=null;
-    }
-
-    stop() {
-        this.disconnect();
         this.lines=this.entry=null;
     }
 }

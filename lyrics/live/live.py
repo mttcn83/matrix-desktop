@@ -68,7 +68,20 @@ class Follower:
         self.history = []
         self.recent = None
         self.dense_until = None
+        self.windows = 0
         self.quiet = 0
+        self.attack = 0
+
+    def activity(self, voiced):
+        # Background sound or silence before the voice can exhaust the
+        # initial fine pass. Re-arm on a gap and count only voiced blocks.
+        if voiced:
+            self.quiet = 0
+            self.attack = max(0, self.attack-1)
+        else:
+            self.quiet += 1
+            if self.quiet >= 3:
+                self.attack = 3
 
     def push(self, pcm, rate, end):
         if (pcm.ndim != 1 or not pcm.size or rate <= 0 or not np.isfinite(end)
@@ -79,30 +92,36 @@ class Follower:
         self.last = end
         if rate != SR:
             pcm = soxr.resample(pcm, rate, SR)
-        # Dense phrases need 10 ms acoustic frames. Trade two older
-        # blocks of context for finer resolution without running a second
-        # inference or changing the player's audio or clock.
-        rapid = self.dense_until is not None and end < self.dense_until
+        # The first two windows are short enough to sample at 10 ms without
+        # sacrificing context. At 20 ms rapid consonants can disappear,
+        # delaying the first match and hiding the very density we need to
+        # measure. Keep to one inference per block, including after seeks.
+        probe = self.adjustable and (self.attack > 0 or (self.windows < 2 and self.recent is None))
+        rapid = probe or (self.dense_until is not None and end < self.dense_until)
         hop = 160 if rapid else HOP
         window = 1.92 if rapid else 2.88
         self.pcm = np.concatenate((self.pcm, pcm))[-round(SR*window):]
         if np.max(np.abs(pcm)) < .0001:
-            self.quiet += 1
+            self.activity(False)
             return None
-        self.quiet = 0
         if len(self.pcm) < SR*.9:
             return None
         try:
             scores = emissions(self.model, self.pcm, hop=hop)
+            self.windows += 1
         except ValueError:
             return None
         labels = scores.argmax(axis=1)
         frames = np.flatnonzero((labels >= 5) & (labels != np.r_[-1, labels[:-1]]))
-        # Count distinct non-blank emissions over the most recent
-        # two blocks. Keep the fine stride through brief gaps in a verse.
+        self.activity(np.count_nonzero(frames >= len(labels)-round(len(pcm)/hop)) >= 3)
+        # A fine probe resolves more letters even at ordinary speeds. Keep
+        # it only if the typical spacing is at most 1.5 coarse frames, or
+        # we lose useful context for longer phrases. Once acquired, allow
+        # brief gaps in a dense verse.
         losing_track = self.recent is None or end - self.recent[1] >= .96
         if (self.adjustable and (rapid or losing_track) and
-                np.count_nonzero(frames >= len(labels) - round(.96*SR/hop)) >= 16):
+                np.count_nonzero(frames >= len(labels) - round(.96*SR/hop)) >= 16 and
+                (not probe or np.median(np.diff(frames)) * hop <= 1.5 * HOP)):
             self.dense_until = end + 3.36
         if len(frames) < 6:
             return None
