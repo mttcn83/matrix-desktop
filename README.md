@@ -2,7 +2,7 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME 51. The suite includes a matching GTK theme, Matrix Files and a koi for your terminal.
 
-[v0.1.4 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v0.1.4 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -17,6 +17,16 @@ curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install
 The [installer](install.sh) verifies the release bundle and installs the full suite, including the wallpaper and English lyric model. It makes Matrix Files your default file manager and selects Fish in Ptyxis. Approve any missing Fedora packages when prompted.
 
 **Matrix Tour opens automatically when setup finishes.** Use the arrow keys to explore, or choose **Skip to settings** to open Matrix Settings and GNOME Settings. Choose **Later** to keep working. Sign out and back in when ready to load the new Shell controls. Search for **Matrix Tour** to replay it offline.
+
+## Update Matrix
+
+For a full installation, rerun the installer to upgrade in place to the release pinned in [install.sh](install.sh). If you installed only some components, use [guided setup](#guided-setup) to select them again.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install.sh | bash
+```
+
+Setup backs up the files it replaces. Sign out and back in to load the updated GNOME extensions.
 
 ## Screenshots
 
