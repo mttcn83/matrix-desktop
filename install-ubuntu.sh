@@ -3,9 +3,9 @@
 set -euo pipefail
 
 install_matrix_ubuntu() {
-    local version=v0.1.4
+    local version=v0.1.5
     local bundle=Matrix-Setup-Experimental-x86_64.tar.gz
-    local sha256=f242a9101fc9a49f88f5cb7c6fce9ae49a6924a6218d9c5950c4a57f236ba895
+    local sha256=55f5c3fdf222895720f94843ac82a659ff14ce5516eab7cb0482375c5a03afaf
 
     if (( EUID == 0 )); then
         echo 'Run this command as your desktop user, without sudo.' >&2
