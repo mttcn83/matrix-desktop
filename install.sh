@@ -1,26 +1,52 @@
 #!/usr/bin/env bash
-# Quick install for Fedora Workstation. Keep the release and its digest together.
+# One GNOME entry point. Both archive names refer to the same verified payload.
 set -euo pipefail
 
 install_matrix() {
-    local version=v0.1.5
-    local sha256=55f5c3fdf222895720f94843ac82a659ff14ce5516eab7cb0482375c5a03afaf
+    local version=rolling-v1.0.0
+    local sha256=3cb1e8cf138f44b1fef390fe493c455a9ef188a9d1b74cfb25cb9764d4be69e5
     local bundle=Matrix-Setup-Fedora-x86_64.tar.gz
-    local packages=(python3-gobject python3-cairo gtk4 libadwaita fish ptyxis desktop-file-utils pipewire-utils wireplumber)
-    command -v uv >/dev/null || packages+=(uv)
-    command -v python3.12 >/dev/null || packages+=(python3.12)
-
     if (( EUID == 0 )); then
         echo 'Run this command as your desktop user, without sudo.' >&2
         return 1
     fi
-    if [[ ! -f /etc/fedora-release || $(uname -m) != x86_64 ]] ||
-       ! LC_ALL=C gnome-shell --version | grep -Eq ' 51([.]|$)'; then
-        echo 'Use Fedora Workstation on x86-64 with GNOME Shell 51.' >&2
+    if [[ -z ${WAYLAND_DISPLAY:-} && -z ${DISPLAY:-} ]]; then
+        echo 'Open a terminal in your GNOME desktop session.' >&2
         return 1
     fi
-    if [[ -z ${WAYLAND_DISPLAY:-} && -z ${DISPLAY:-} ]]; then
-        echo 'Run this command in a terminal inside your GNOME session.' >&2
+    if [[ $(uname -m) != x86_64 ]] || ! LC_ALL=C gnome-shell --version | grep -Eq '^GNOME Shell (50|51)([.]|$)'; then
+        echo 'Matrix requires x86-64 Linux with GNOME Shell 50 or 51.' >&2
+        return 1
+    fi
+    if ! /usr/bin/python3 -IB -c 'import sys; sys.exit(sys.version_info < (3,11))'; then
+        echo 'Install system Python 3.11 or later and run setup again.' >&2
+        return 1
+    fi
+    if ! grep -Eq '^ID="?fedora"?$' /etc/os-release; then
+        bundle=Matrix-Setup-Experimental-x86_64.tar.gz
+    fi
+
+    # The script itself can arrive on stdin via curl. Read only the terminal.
+    local profile=${MATRIX_PROFILE:-} answer
+    if [[ -z $profile ]]; then
+        printf '%s\n' 'Choose a Matrix installation' \
+            '  1  Full (default)   Shell, island, wallpaper, GTK theme, Notes, Clock, Matrix Files as default, Fish and PicoFetch in Ptyxis' \
+            '  2  Shell Only       Shell, island, dock, launcher, shortcuts and lyric support. Keep your file manager, terminal, wallpaper and GTK theme.'
+        while true; do
+            printf 'Choose 1 or 2 [1]  '
+            if ! IFS= read -r answer 2>/dev/null </dev/tty; then
+                echo 'No choice received. Run in a terminal or set MATRIX_PROFILE=full or MATRIX_PROFILE=shell.' >&2
+                return 1
+            fi
+            case "$answer" in
+                1|'') profile=full; break ;;
+                2) profile=shell; break ;;
+                *) echo 'Enter 1 or 2.' ;;
+            esac
+        done
+    fi
+    if [[ $profile != full && $profile != shell ]]; then
+        echo 'MATRIX_PROFILE must be full or shell.' >&2
         return 1
     fi
 
@@ -32,25 +58,11 @@ install_matrix() {
     printf '%s  %s\n' "$sha256" "$work/$bundle" | sha256sum --check
     tar -xzf "$work/$bundle" -C "$work"
 
-    if ! rpm -q "${packages[@]}" >/dev/null; then
-        echo 'Fedora needs additional packages. Review the transaction before continuing.'
-        sudo /usr/bin/dnf install "${packages[@]}" </dev/tty
+    /usr/bin/python3 -IB "$work/Matrix/setup/quick.py" "$profile" </dev/null
+
+    if [[ -x "$HOME/.local/bin/matrix-uninstall" ]]; then
+        echo 'To undo setup later, run ~/.local/bin/matrix-uninstall'
     fi
-
-    # Use the same component list, preflight, backups and rollback as the wizard.
-    /usr/bin/python3 -IB - "$work/Matrix/setup" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-from wizard import OPTIONS
-from install import install
-
-try:
-    backup = install({key for key, *_ in OPTIONS}, print)
-except Exception as error:
-    sys.exit(f"Matrix setup failed. {error}")
-print(f"Matrix is installed. Recovery folder: {backup}")
-PY
-
     local tour="${XDG_DATA_HOME:-$HOME/.local/share}/matrix-tour/tour.py"
     echo 'Opening Matrix Tour. Search for Matrix Tour in the launcher to replay it.'
     echo 'Save your work, then log out and back in when you are ready.'
