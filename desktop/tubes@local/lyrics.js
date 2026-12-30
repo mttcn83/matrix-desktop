@@ -349,13 +349,20 @@ export class Lyrics {
         this.drawer.fit();
     }
 
-    onVocal(index,start,anchor,peaks,voice) {
+    onVocal(index,start,anchor,peaks,voice,edge) {
         if (this.manual || !this.root.visible || !this.drawer.opened || !this.player.playing) return;
+        if (edge!==undefined) {
+            const next=this.phrases?.atBreak(edge,this.liveIndex);
+            if (next!=null && !this.synced) {
+                this.light(next);
+                this.tick();
+            }
+            return;
+        }
         if (voice!==undefined) {
             if (!this.phrases || this.synced) return;
             this.phrases.voice=voice;
-            const next=this.phrases.forecast(this.player.position*1000,this.liveIndex);
-            if (next!==null) this.light(next);
+            this.tick();
             return;
         }
         if (peaks && (!this.check || !this.synced)) return;
@@ -391,10 +398,12 @@ export class Lyrics {
             this.painted=null;
         }
         this.light(index);
+        if (this.phrases) this.tick();
     }
 
     light(index) {
         const position=this.player.position;
+        if (this.phrases && !this.phrases.accept(index,position*1000)) return;
         if (this.liveIndex!=null && index<this.liveIndex && position>=this.lastVocalAt &&
             position-this.lastVocalAt<1.2) return;
         this.lastVocalAt=position;
@@ -427,14 +436,31 @@ export class Lyrics {
         this.drawer.cancel('cue');
         if (!this.source.track || !this.drawer.opened) return;
         if (!this.synced) {
-            if (!this.phrases || !this.liveTimes.size || !this.player.playing ||
-                this.player.selected?.rate!==1) return;
+            const clock=this.phrases;
+            if (!clock || !this.player.playing || this.player.selected?.rate!==1) return;
             const ms=this.player.position*1000;
-            const {current,next}=this.phrases.known(ms);
-            if (current!==null && (this.liveIndex==null || current>this.liveIndex))
+            const {current,next}=clock.known(ms);
+            if (current!==null && (clock.cursor==null || current>clock.cursor))
                 this.light(current);
-            if (Number.isFinite(next))
-                this.drawer.after('cue',Math.max(1,Math.ceil(next-ms)),()=>this.tick());
+            // Expiry removes the marker, not our place. A fresh vocal
+            // after a brief gap can still catch the next bounded cue.
+            const cue=clock.forecast(ms,clock.cursor);
+            if (cue!==null) this.light(cue);
+            let deadline=next;
+            if (this.liveIndex!=null) {
+                const expiry=clock.expiry();
+                if (ms>=expiry) {
+                    this.liveIndex=null;
+                    this.index=-1;
+                    this.updateResume();
+                    this.display(this.cursor);
+                } else {
+                    const at=clock.boundary(this.liveIndex);
+                    deadline=Math.min(next,expiry,at>ms && at<=clock.voice+450 ? at : Infinity);
+                }
+            }
+            if (Number.isFinite(deadline))
+                this.drawer.after('cue',Math.max(1,Math.ceil(deadline-ms)),()=>this.tick());
             return;
         }
         // Switch the marker at the actual cue. Starting the fade early left

@@ -7,6 +7,6 @@
     "51"
   ],
   "settings-schema": "org.gnome.shell.extensions.tubes",
-  "version": 24,
-  "version-name": "v1.0.0"
+  "version": 25,
+  "version-name": "v1.0.1"
 }

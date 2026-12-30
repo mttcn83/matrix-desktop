@@ -102,6 +102,8 @@ export class TimingCheck {
         this.repeats=new Map();
         const groups=new Map();
         const keys=lines.map(({text})=>text.normalize('NFD').toLowerCase().replace(/[^a-z]/g,''));
+        const prefix=keys[0]?.slice(0,10);
+        this.distinctOpening=prefix?.length===10 && !keys.some((key,i)=>i && key.startsWith(prefix));
         keys.forEach((key,i)=>{
             if (!groups.has(key)) groups.set(key,[]);
             groups.get(key).push(i);
@@ -241,7 +243,8 @@ export class TimingCheck {
     // discard the stronger evidence just because both arrive in one read.
     // Keep this shortcut out of edition detection and later recalibration.
     corroborate() {
-        if (!this.peaks || this.timeline || !this.observed.size || this.observed.size>2) return;
+        if (!this.peaks || this.timeline || !this.observed.size || this.observed.size>2 ||
+            [...this.observed.values()].some(v=>v.disputed!==undefined)) return;
         const prefix=i=>this.lines[i].text.toLowerCase().replace(/[^a-z]/g,'').slice(0,12);
         for (const [cue,vote] of this.observed) {
             if (vote.partial) continue;
@@ -269,8 +272,12 @@ export class TimingCheck {
         // the rest of each line. Require two different phrases in order,
         // both with long matches, and one heard in overlapping blocks.
         const candidates=batch.filter(([i,t])=>Math.abs(t-this.cues.get(i))<=maxShift);
+        const changed=[];
         for (const [i,t,size] of candidates) {
-            if (candidates.some(([j,u])=>j!==i && Math.abs(t-u)<120)) {
+            // One window cannot count as independent repetition. Resolve
+            // collisions for the entire packet before attempting a lock.
+            if (candidates.filter(([j])=>j===i).length>1 ||
+                candidates.some(([j,u])=>j!==i && Math.abs(t-u)<120)) {
                 this.peaks.delete(i);
                 continue;
             }
@@ -279,16 +286,23 @@ export class TimingCheck {
             const stable=prior && Math.abs(prior.t-t)<=80;
             const best=stable ? Math.max(size,prior.size) : size;
             this.peaks.set(i,{t,size:best,stable});
-            if (best<8 || this.observed.size || Math.abs(t-cue)>2000) continue;
+            if (best>=8 && !this.observed.size && Math.abs(t-cue)<=2000) changed.push(i);
+        }
+        // Scores determine packet order. Compare measured starts in lyric
+        // order even if the earlier phrase is confirmed one packet later.
+        for (const i of changed) {
+            const {t,stable}=this.peaks.get(i);
+            const cue=this.cues.get(i);
             for (const [j,p] of this.peaks) {
-                if (i<=j || i-j>4 || p.size<8 || !(stable || p.stable)) continue;
+                if (i===j || Math.abs(i-j)>4 || p.size<8 || !(stable || p.stable)) continue;
                 if (Math.abs(p.t-this.cues.get(j))>2000) continue;
                 const gap=cue-this.cues.get(j);
-                if (gap<1200 || gap>8000 || Math.abs(t-p.t-gap)>100) continue;
+                if (Math.abs(gap)<1200 || Math.abs(gap)>8000 || Math.abs(t-p.t-gap)>100) continue;
                 const prefix=k=>this.lines[k].text.toLowerCase().replace(/[^a-z]/g,'').slice(0,12);
                 if (prefix(i)===prefix(j)) continue;
-                this.record(j,p.t,true);
-                return this.record(i,t,true);
+                const first=Math.min(i,j),last=Math.max(i,j);
+                this.record(first,this.peaks.get(first).t,true);
+                return this.record(last,this.peaks.get(last).t,true);
             }
         }
         return this.corroborate();
@@ -303,9 +317,15 @@ export class TimingCheck {
     // never an offset vote or a prediction of when the second line starts.
     heardOpening(index,ms) {
         const cue=this.cues.get(0);
-        return index===0 && this.started && !!this.peaks && !this.timeline &&
-            cue>ms && cue-ms<=2200 && this.lengths.get(cue)>=10 &&
-            ![...this.repeats.values()].some(indices=>indices.includes(0));
+        if (!this.started || !this.peaks || this.timeline || !(cue>ms && cue-ms<=2200) ||
+            this.lengths.get(cue)<10 || [...this.repeats.values()].some(indices=>indices.includes(0)))
+            return false;
+        if (index===0) return true;
+        // A repeated, unambiguous prefix may light its own row only. It
+        // does not shift the next cue, even provisionally.
+        const p=this.peaks.get(0);
+        return index===undefined && !this.observed.size && this.distinctOpening &&
+            !!p?.stable && p.size>=10 && ms>=p.t && ms-p.t<=1200 && cue-p.t<=2200;
     }
 
     // During the first check, a distinctive full phrase heard twice can
@@ -315,6 +335,7 @@ export class TimingCheck {
         if (!this.started || this.timeline || !this.peaks || this.observed.size>2) return null;
         let latest=null;
         for (const [cue,vote] of this.observed) {
+            if (vote.disputed!==undefined) return null;
             const {index,shift,partial,stable}=vote;
             const start=cue+shift;
             if (start>ms || ms-start>=6400 || partial) continue;
@@ -340,7 +361,16 @@ export class TimingCheck {
         for (const [t,vote] of this.observed)
             if (start-(t+vote.shift)>18000) this.observed.delete(t);
         const previous=this.observed.get(cue);
-        const stable=previous && !previous.partial && Math.abs(shift-previous.shift)<=60;
+        let stable=previous && !previous.partial && Math.abs(shift-previous.shift)<=60;
+        // One stray syllable in an overlapping window must not erase a
+        // repeated full onset. A second reading can still correct it.
+        if (previous?.stable && !partial && !stable) {
+            if (previous.disputed===undefined || Math.abs(shift-previous.disputed)>60) {
+                previous.disputed=shift;
+                return;
+            }
+            stable=true;
+        }
         this.observed.set(cue,{index,shift,stable,partial});
         if (this.observed.size===1) return;
         const pairs=[...this.observed].filter(([t,{shift:delta}])=>
@@ -361,6 +391,7 @@ export class TimingCheck {
         }
         const shifts=pairs.map(([,v])=>v.shift);
         const tight=Math.max(...shifts)-Math.min(...shifts)<=60;
+        if (!tight && pairs.some(([,v])=>v.disputed!==undefined)) return;
         if (last-first<1200 && !tight) return;
         let delta=Math.round(pairs.reduce((sum,[,v])=>sum+v.shift,0)/pairs.length);
         // Measure jitter relative to the calibration already in use. Avoid
@@ -439,6 +470,10 @@ export function vocalEvent(hit,count,delta,position) {
             ? corrected : undefined;
     };
     if (!(Math.abs(delta)<.4)) return null;
+    if (hit?.edge!==undefined) {
+        const edge=clock(hit.edge);
+        return edge===undefined || Math.abs(edge-position*1000)>200 ? null : {edge};
+    }
     if (hit?.voice!==undefined) {
         const voice=clock(hit.voice);
         return voice===undefined ? null : {voice};
@@ -520,7 +555,7 @@ export class PlaybackSync {
                 const position=player.position;
                 const event=vocalEvent(JSON.parse(line),this.lines.length,position-time()-this.base,position);
                 if (event && !this.moved(player) && (peaks || !event.peaks))
-                    this.receive(event.index,event.start,event.anchor,event.peaks,event.voice);
+                    this.receive(event.index,event.start,event.anchor,event.peaks,event.voice,event.edge);
                 if (cancel===this.cancel) read();
             } catch {fail()}
         });

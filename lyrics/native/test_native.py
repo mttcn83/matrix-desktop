@@ -7,7 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from playback import AudioBlocks, BLOCK, STEADY, QUICK, RAPID, BYTES_PER_SECOND, Graph, LINK, NODE, PLAYERS, emit
+from playback import AudioBlocks, VocalBreaks, BLOCK, STEADY, QUICK, RAPID, BYTES_PER_SECOND, Graph, LINK, NODE, PLAYERS, emit
 
 
 def packet(*objects):
@@ -33,6 +33,28 @@ def route():
 def recorder(graph, target=123):
     return {"id": 3, "type": NODE, "info": {"props": {
         "media.class": "Stream/Input/Audio", "node.name": graph.label, "target.object": target}}}
+
+
+class TestVocalBreaks(unittest.TestCase):
+    def test_short_attack_across_reads(self):
+        probe = VocalBreaks()
+        sound = (4000).to_bytes(2, 'little') * 80
+        # A quiet intro and the first sound have no preceding context.
+        self.assertIsNone(probe.push(bytes(160*12) + sound*4, 1.0))
+        self.assertIsNone(probe.push(bytes(160*12)+sound, 1.065))
+        self.assertEqual(probe.push(sound*4, 1.085), 1060)
+        self.assertIsNone(probe.push(bytes(160*12)+sound*4, 1.165))
+
+    def test_long_quiet_and_discontinuities(self):
+        probe = VocalBreaks()
+        loud = (5000).to_bytes(2, 'little') * 640
+        self.assertIsNone(probe.push(loud, 1.0))
+        for i in range(1, 10):
+            self.assertIsNone(probe.push(bytes(1280), 1+i*.04))
+        self.assertIsNone(probe.push(loud, 1.40))
+        self.assertIsNone(probe.push(bytes(1280), 1.44))
+        self.assertIsNone(probe.push(loud, 2.0))
+        self.assertIsNone(probe.push(loud*8, 2.32))
 
 
 class TestAudioBlocks(unittest.TestCase):

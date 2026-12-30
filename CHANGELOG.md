@@ -1,5 +1,18 @@
 # Matrix Desktop release notes
 
+## [v1.0.1](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.1) · Live lyrics
+
+**Live lyrics in Full and Shell Only** · GNOME Shell build 25
+
+- Fast phrases can light between audio packets. The reader follows the pace of measured starts, checks for fresh vocals and clears a stale marker during a break. Predicted lines never become seek points.
+- The decoder checks the end of one line against the beginning of the next. It can pick up short phrases after a pause and reject a later copy of words still in the audio window.
+- Two distinct phrases can correct the timing even when the model confirms them in reverse order. Duplicate fragments in a single packet cannot establish a correction.
+- A permitted streaming player takes priority over similarly named files in Music. No new playback permission is required. Audio stays local and playback continues without a delay.
+
+**Try it** · Reopen your session after updating. In Matrix Settings, enable **Match lyrics to the vocals**, allow the player, then press **Super + Shift + Y** during playback. Leave **Start with matching timestamps** on for an immediate reference when available. Turning it off uses audio alone.
+
+This update improves the live decoder and timing logic around the existing English model. First listens can still lag or miss lines, especially with short entrances, repeated words or a loud mix. A replay can use measured starts from the same player while the sheet remains cached.
+
 ## [v1.0.0](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.0) · Rolling
 
 **One installer, two ways to use Matrix.** Choose **1 · Full** for the desktop and native apps or **2 · Shell Only** for the island, launcher, dock, shortcuts and lyrics with your existing tools. Installing Shell Only over Full leaves your other apps in place.

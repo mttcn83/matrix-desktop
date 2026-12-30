@@ -38,6 +38,8 @@ With **Start with matching timestamps** on, the reader compares the measurements
 
 During an initial check against trusted cues, the helper can also report up to three partial openings from the same model output. Each report contains just a row number, a playback time and a match length. The reader checks for agreement across [two different phrases](../README.md#how-timing-works) before accepting a correction. The helper receives no reference timestamps. Partial matches alone never navigate the text.
 
+Without a usable timeline, the worker can report a recent vocal or a short change in the audio level. Each message contains only a playback time in milliseconds. The reader can use these signals near a predicted boundary. Neither can establish a phrase identity, a correction or a seek point on its own.
+
 While the reader has no usable timeline, live matching continues without these breaks. Pausing or leaving the reader stops the worker. A repeated phrase, silence or masked vocals can still delay or prevent a match. No audio file is saved or sent over the network.
 
 Run `python3 -IB lyrics/native/test_native.py -v` from the source tree to test the stream guard with simulated PipeWire events. This test opens no audio streams.

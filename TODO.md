@@ -9,6 +9,12 @@
 - [ ] Recheck peak and steady memory on longer sessions. Confirm the worker exits after pausing, closing Lyrics or revoking playback access.
 - [ ] Verify the native audio decoder's patch status for the pinned SoundFile wheel. Use trusted recordings for local matching.
 
+## Shipped in 1.0.1
+
+- [x] Schedule near-term audio-only highlights on the player clock and clear stale selections.
+- [x] Check short entrances, overlapping phrases, repeated text and out-of-order confirmations.
+- [x] Prioritize authorized streaming audio over same-name library matches.
+
 ## Shipped in 1.0.0
 
 - [x] Offer Full and Shell Only, a tailored tour and an offline undo command.

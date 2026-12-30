@@ -220,9 +220,9 @@ export class LyricSource {
         const display=lines.length ? lines : words;
         const check=(data.synced || (live && !!data.relative)) &&
             this.settings.get_boolean('lyrics-check-timing');
-        // With a usable streaming timeline, check the actual player. A
-        // similarly named file in Music could be a different recording.
-        const probe=local && (!check || !!track.audio) && !!lines.length &&
+        // A permitted stream already identifies the actual recording.
+        // Only a file URI can override it, never a same-named Music file.
+        const probe=local && ((!live && !check) || !!track.audio) && !!lines.length &&
             GLib.file_test(this.reader[2],GLib.FileTest.IS_REGULAR);
         const initial=check ? data :
             {...data,synced:false,relative:null,lines:display.map(text=>({text,time:null}))};

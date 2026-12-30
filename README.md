@@ -2,9 +2,9 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME. Full adds Notes, Clock, Files, a GTK theme and a koi for your terminal. Shell Only fits into your existing setup.
 
-**[v1.0.0 · Rolling](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.0)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
+**[v1.0.1 · Rolling](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.1)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
 
-[v1.0.0 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v1.0.1 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
@@ -146,7 +146,7 @@ In **Quick Settings**, the sliders beside the camera open **Matrix Settings**. T
 
 <img src="docs/screenshots/settings.png" width="440" alt="Matrix Settings with icon previews, island auto-hide and separate lyric controls">
 
-Press **Super + Shift + Y** during playback. [Pico Scribe Song](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. For automatic timing correction, select **Match lyrics to the vocals** and **Start with matching timestamps** in Matrix Settings, then allow your player under **Audio sources**. Loose timing, masked vocals and mixed browser tabs can affect recognition. No browser extension is required.
+Press **Super + Shift + Y** during playback. [Pico Scribe Song](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. For automatic timing correction, select **Match lyrics to the vocals** and **Start with matching timestamps** in Matrix Settings, then allow your player under **Audio sources**. Turn off **Start with matching timestamps** to follow vocals using audio alone. On a first listen, the reader needs to hear enough words to identify the line. Short or masked phrases can arrive late or go unmarked. No browser extension is required.
 
 If the timing is off, **Shift + click** a line when you hear it begin, or select it with the arrow keys and press **Shift + Enter**. This adjusts the timeline for the current playback. Choose **Undo timing** to go back to automatic matching.
 

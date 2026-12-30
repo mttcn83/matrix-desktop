@@ -176,6 +176,7 @@ class VocalRanker:
         self.ambiguous = set()
         self.short = set()
         self.repeated = set()
+        self.copies = {}
         if len(lines) > 256:
             return
         parts = [bytes(line[2]) for line in lines]
@@ -199,6 +200,12 @@ class VocalRanker:
                 self.ambiguous.add(number)
             elif song.find(part[:12]) == song.rfind(part[:12]):
                 self.rows.append((number, seq))
+        # For repeated text compare the expected copy with its nearby
+        # alternatives. A repeated opening by itself has no unique clock.
+        for row, (n, _, seq, _) in enumerate(lines):
+            if len(seq) >= 5 and parts.count(parts[row]) > 1:
+                rivals = [v for _, _, v, _ in lines[max(0, row-2):row+3] if v != seq]
+                self.copies[n] = encode([seq, *rivals])
         if self.rows:
             self.tokens = encode([seq for _, seq in self.rows])
             # An abrupt transition can have only a few letters on its right.
@@ -210,14 +217,17 @@ class VocalRanker:
         self.previous = {}
         self.pending = {}
         self.pickup = None
+        self.adjacent = None
 
-    def evaluate(self, scores, step, origin, end, previous=None):
+    def evaluate(self, scores, step, origin, end, previous=None, edges=()):
         """Return acoustic peak, supported letter count, log odds and agreement."""
         if not self.rows or len(scores) * step < .32 or not np.isfinite(scores.max(axis=1)).all():
             return {}
         x, frames, counts, paths = _openings(scores, self.tokens, step)
         odds = x @ WEIGHTS + BIAS
         current = {}
+        self.adjacent = previous + 1 if previous is not None else None
+        occupied_until = None
         pickup = self.pickup
         self.pickup = None
         for i, (n, _) in enumerate(self.rows):
@@ -251,15 +261,37 @@ class VocalRanker:
                         and 0 < end - pickup[2] <= .5 and count >= 4
                         and count > pickup[3] and x[i, 0] >= 3.6):
                     cursor = True
+            # A partial opening can independently locate a continued line.
+            # Reject stale runs, a tied row, or a peak embedded in the
+            # preceding word. These cues never vote on an onset.
+            expected = n == self.adjacent
+            if expected and .07 <= age < .8:
+                clear = any(abs(peak - at) <= 70 for at in edges)
+                # After a rest the new word can be clear in the posterior
+                # even when the best path only contains two letters. Require
+                # a clean onset, no rival and support for four initial sounds.
+                if (clear and x[i, 16] < .5 and x[i, 0] >= 3.3 and
+                        x[i, 1] >= 1.5 and x[i, 2] > 0 and x[i, 5] >= .45 and
+                        x[i, 8] >= 4 and x[i, 13] >= 2 and x[i, 11] >= age - .3):
+                    cursor = True
+                if (clear and x[i, 11] >= age - .28
+                        and x[i, 0] >= 2.2 and x[i, 1] >= .4
+                        and x[i, 2] >= .8 and x[i, 8] >= 3 and x[i, 13] >= 2
+                        and x[i, 10] <= .3 and x[i, 12] < 1.5):
+                    cursor = True
+            if n == previous and count >= 8 and score >= 2:
+                occupied_until = peak + 1000 * x[i, 11]
+            if expected and occupied_until is not None and peak < occupied_until - 60:
+                cursor = False
             current[n] = Reading(peak, count, score, bool(stable), cursor=bool(cursor))
         if len(self.rows) > 1 and np.count_nonzero(paths[1] > .5) >= 10:
-            self._transitions(current, step, origin, previous, *paths)
+            self._transitions(current, step, origin, previous, edges, *paths)
         self.previous = {n: (end, r.peak, r.score) for n, r in current.items()
                          if not r.transition and r.count >= 8 and r.score >= -1}
         return {n: r for n, r in current.items()
                 if n not in self.short or r.transition or r.cursor}
 
-    def _transitions(self, current, step, origin, previous, logp, letters, match, take, where):
+    def _transitions(self, current, step, origin, previous, edges, logp, letters, match, take, where):
         """Use evidence on both sides of a fast line break in the same packet."""
         frames = len(letters)
         idx = np.arange(len(self.rows))
@@ -305,6 +337,33 @@ class VocalRanker:
               (logp[onset, self.tokens[:, 0]] >= -2.) & tail_hits[:, 0] &
               (span <= .3))
 
+        # Some consonants never win their first CTC frame. A distinctive
+        # outgoing tail paired with an active, matching continuation can
+        # still identify a transition. Score existing paths only.
+        for i in np.flatnonzero(adjacent & ~ok):
+            n = self.rows[i][0]
+            age = (frames - onset[i])*step
+            if not (.04 <= age <= .62 and .04 <= span[i] <= .32):
+                continue
+            first = np.flatnonzero(head_hits[i])
+            last = np.flatnonzero(tail_hits[i])
+            if len(first) < 2 or len(last) < 3 or first[0] > 1 or last[0] > 1 or first[1] > 4:
+                continue
+            peak = (origin + onset[i] * step) * 1000
+            clear = any(abs(peak - at) <= 75 for at in edges)
+            # In a mix, a clear attack agreeing with the first phoneme
+            # can separate it from low-level letters in the backing.
+            sharp = clear and right_logp[i, 0] >= -.45 and margin[i] >= 1
+            if ((frames - right[i, first[-1]]) * step > .2 or
+                    letters[finish[i]+1:onset[i]].sum() > (2.1 if sharp else 1.1)):
+                continue
+            if not ((head[i] >= 1.35 and tail[i] >= 1.8 and margin[i] >= .55 and
+                     support[i] >= 8 and strength[i] >= 4.5) or
+                    (clear and head[i] >= .75 and tail[i] >= 1.0 and
+                     margin[i] >= .1 and support[i] >= 6 and strength[i] >= 2.5)):
+                continue
+            current[n] = current[n]._replace(cursor=True)
+
         # Score near misses only for the line immediately after a known
         # cursor. An unrelated word or a break cannot open a new search.
         nearby = (adjacent & ~ok & (head >= 2.4) & (tail >= 3.2) & (span <= .28) &
@@ -341,6 +400,36 @@ class VocalRanker:
                 current[n] = Reading(peak, int(head_hits[i].sum()), current[n].score,
                                      False, transition=True)
 
+    def refrain(self, previous, scores, origin, end, step, edges):
+        """Resolve an exact repeat by its place after a known phrase.
+
+        The global matcher deliberately excludes indistinguishable rows.
+        Use only the expected next copy and return a display hint, never
+        a timestamp. Skip a second identical line until a new attack.
+        """
+        if previous is None or end-previous[1] > 9:
+            return None
+        n = previous[0]+1
+        tokens = self.copies.get(n)
+        if tokens is None:
+            return None
+        x, starts, counts, _ = _openings(scores, tokens, step)
+        peak = origin + starts[0]*step
+        if not .08 <= end-peak <= .78 or peak < previous[1]-.18:
+            return None
+        clear = any(abs(peak*1000-at) <= 65 for at in edges)
+        if previous[0] in self.copies and np.array_equal(
+                self.copies[previous[0]][0], tokens[0]) and (not clear or peak<=previous[1]):
+            return None
+        strength, margin, rival = x[0, :3]
+        if margin < .8 or rival < .5 or x[0, 11] < end-peak-.30:
+            return None
+        if counts[0] >= 6 and strength >= 5 and x[0, 13] >= 3:
+            return n
+        if clear and counts[0] >= 5 and strength >= 3 and x[0, 13] >= 2:
+            return n
+        return None
+
     def refine(self, hit, ranked, end, floor):
         """Combine measured openings with a separate, forward-moving cursor."""
         if not ranked and not self.ambiguous:
@@ -374,7 +463,7 @@ class VocalRanker:
                 measurements[n] = t
         # A provisional reading is only a display hint. Keep it separate
         # from measurements so a swallowed first letter cannot retime a song.
-        if (floor or hit or self.pickup) and floor + 1 in ranked and ranked[floor + 1].cursor:
+        if (floor or hit or self.adjacent == floor + 1) and floor + 1 in ranked and ranked[floor + 1].cursor:
             hit = {"line": floor + 1}
         elif not hit and floor in ranked and ranked[floor].cursor:
             hit = {"line": floor}

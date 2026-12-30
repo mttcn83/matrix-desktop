@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import selectors
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -189,6 +190,53 @@ class Graph:
                 "-P", json.dumps(props), "-"]
 
 
+class VocalBreaks:
+    """Low-latency attack hints between model packets, never line matches.
+
+    Follow the recent signal floor in 5 ms frames. Only a short valley
+    between two strong sounds can qualify. Carry scalar envelope state
+    across reads, no second waveform buffer or model.
+    """
+    def __init__(self):
+        self.level = 0
+        self.rest = self.rise = 0
+        self.last = self.until = -math.inf
+        self.started = False
+
+    def push(self, raw, end):
+        # The raw PipeWire stream normally arrives in multiples of 40 ms.
+        # If a read was split, only use its complete trailing frames.
+        count = len(raw) // 160
+        if not count or len(raw) % 2:
+            return None
+        if count > 40 or end-self.until > count*.005 + .18:
+            self.level = self.rest = self.rise = 0
+            self.started = False
+        self.until = end
+        if count > 40:
+            return None
+        frames = struct.iter_unpack("<80h", memoryview(raw)[-count*160:])
+        attack = None
+        for i, frame in enumerate(frames):
+            power = sum(x*x for x in frame) / 80
+            self.level = max(power, self.level*.982)
+            if power < max(1500, self.level*.0016):
+                self.rest += 1
+                self.rise = 0
+            elif power > max(30000, self.level*.02):
+                self.rise += 1
+                if self.rise == 2:
+                    t = end - (count-i+1)*.005
+                    if 8 <= self.rest <= 42 and t-self.last >= .28 and self.started:
+                        self.last = t
+                        attack = round(t*1000)
+                    self.rest = 0
+                    self.started = True
+            else:
+                self.rise = 0
+        return attack
+
+
 class AudioBlocks:
     """Time the newest complete block by its samples, independent of inference."""
     def __init__(self, *, adaptive=False):
@@ -269,6 +317,7 @@ def follow(spec):
         raise ValueError("Invalid lyric lines")
     graph = Graph(spec["player"])
     blocks = AudioBlocks(adaptive=True)
+    breaks = VocalBreaks() if spec.get("activity") is True else None
     waiting = 0
     deadline = time.monotonic() + 6
     audio = follower = None
@@ -304,6 +353,8 @@ def follow(spec):
                 waiting = 0
                 if not trusted or gap > .18:
                     blocks = AudioBlocks(adaptive=True)
+                    if breaks:
+                        breaks = VocalBreaks()
                     if follower is not None:
                         follower.reset()
                 if not trusted:
@@ -315,6 +366,10 @@ def follow(spec):
                     import live
                     import numpy as np
                     follower = live.Follower(live.network(), lines, peaks=spec.get("peaks") is True)
+                if breaks and follower.windows:
+                    edge = breaks.push(block, origin + received)
+                    if edge is not None:
+                        print(json.dumps({"edge": edge}), flush=True)
                 if packet is None:
                     continue
                 raw, end = packet

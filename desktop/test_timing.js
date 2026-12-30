@@ -193,6 +193,34 @@ fragments.observePeaks([[0,18750,6]]);
 expect(fragments.observePeaks([[0,18730,8]]),undefined,'repeated partial still needs a second line');
 expect(fragments.observePeaks([[1,20700,9]]),715,'two overlapping fragments and another opening');
 expect(fragments.observePeaks([[2,21500,10]]),undefined,'never recalibrate using weaker evidence');
+// Fragments arrive ranked by confidence, not necessarily in lyric order.
+const delayedPrefix=new TimingCheck(lines);
+delayedPrefix.observePeaks([[0,18740,10]]);
+delayedPrefix.observePeaks([[1,20710,9]]);
+expect(delayedPrefix.observePeaks([[0,18730,10]]),720,'late confirmation of the earlier onset');
+const reversedPacket=new TimingCheck(lines);
+reversedPacket.observePeaks([[0,18740,10]]);
+expect(reversedPacket.observePeaks([[1,20710,9],[0,18730,10]]),720,'packet order is immaterial');
+const duplicatePeak=new TimingCheck(lines);
+expect(duplicatePeak.observePeaks([[0,18740,10],[0,18740,10],[1,20710,9]]),undefined,
+    'two readings in the same packet are not independent observations');
+const stalePrefix=new TimingCheck(lines);
+stalePrefix.observePeaks([[0,18740,10]]);
+stalePrefix.observePeaks([[0,18730,10]]);
+expect(stalePrefix.observePeaks([[1,20710,9],[0,18740,10],[2,18770,9]]),undefined,
+    'a contested onset in the same packet invalidates the stale fragment before locking');
+const stray=new TimingCheck(lines);
+stray.observe(0,18700);
+stray.observe(0,18710);
+expect(stray.observe(0,19500),undefined,'a stray reading cannot calibrate by itself');
+expect(stray.observePeaks([[1,20710,10]]),undefined,'a fragment cannot break an onset tie');
+expect(stray.observe(1,20710),710,'the next full phrase confirms the repeated start');
+const uncertainStray=new TimingCheck(lines);
+for (const t of [18700,18710,19500]) uncertainStray.observe(0,t);
+expect(uncertainStray.observe(1,20800),undefined,'a disputed onset needs tighter agreement');
+const corrected=new TimingCheck(lines);
+for (const t of [18700,18710,19500,19510]) corrected.observe(0,t);
+expect(corrected.observe(1,21510),1510,'a genuine repeated correction replaces the older start');
 // Full line and partial opening events can arrive in either order.
 const firstFull=new TimingCheck(lines);
 firstFull.observe(0,18700);
@@ -276,6 +304,20 @@ expect(guide.heardOpening(0,850),true,'show a recognized first phrase during the
 expect(guide.heardOpening(1,850),false,'no skipping to a later phrase on one reading');
 expect(guide.heardOpening(0,1810),false,'use the actual clock once the intro ends');
 expect(guide.observed.size,0,'recognition alone is never a vote');
+const pickupHint=new TimingCheck(shortVerse);
+pickupHint.started=true;
+pickupHint.observePeaks([[0,205,11]]);
+expect(pickupHint.heardOpening(undefined,810),false,'one fragment leaves the intro empty');
+pickupHint.observePeaks([[0,203,11]]);
+expect(pickupHint.heardOpening(undefined,820),true,'repeated distinct opening may light its own row');
+expect(pickupHint.heardOpening(undefined,1750),false,'discard a stale lead-in hint');
+expect(pickupHint.preview(820),null,'never project a second line from a partial opening');
+expect(pickupHint.observed.size,0,'a lead-in hint cannot vote on the recording clock');
+const refrainHint=new TimingCheck(shortVerse.concat({text:'A cupboard by the door',time:6300}));
+refrainHint.started=true;
+refrainHint.observePeaks([[0,205,11]]);
+refrainHint.observePeaks([[0,203,11]]);
+expect(refrainHint.heardOpening(undefined,820),false,'a shared refrain cannot start a preview');
 const farOpening=new TimingCheck(lines);
 farOpening.started=true;
 expect(farOpening.heardOpening(0,850),false,'ignore a distant opening');

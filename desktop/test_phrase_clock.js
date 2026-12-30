@@ -47,4 +47,42 @@ const bridge=new PhraseClock(lines,new Map([[1,1800],[2,2600],[4,4240]]));
 check(bridge.known(2930).next===3420 && bridge.known(3550).current===3 && !bridge.times.has(3),'bounded gap');
 bridge.times.set(4,9000);
 check(bridge.known(3550).current===2,'no invented intro');
+const run=new PhraseClock(lines);
+run.measure(0,1000);
+run.measure(1,1550);
+run.voice=1970;
+const deadline=run.boundary(1);
+check(deadline>=2100 && deadline<2180,'pace established by two short lines');
+check(run.forecast(deadline-1,1)===null && run.forecast(deadline,1)===2,'wake on time between reads');
+check(run.atBreak(2080,1)===2 && run.atBreak(1800,1)===null,'valley corroborates a plausible entrance');
+check(run.boundary(2)===Infinity && run.times.size===2,'no chained projection from just two starts');
+check(run.accept(2,deadline) && !run.accept(1,deadline+1350),'old cursor cannot undo a forecast');
+check(run.expiry()===deadline+1000 && !run.accept(2,deadline+1600),'no stale relight');
+run.voice=deadline+1800;
+check(run.expiry()<=deadline+2800,'activity cannot hold an old line indefinitely');
+run.reset();
+check(run.accept(0,1000) && run.atBreak(2080,1)===null,'seeks drop predictions and the old cursor');
+check(!run.accept(1,1090),'no premature replay');
+check(vocalEvent({edge:2060},7,.02,2.10)?.edge===2080 &&
+    vocalEvent({edge:1100},7,0,2.10)===null,'corrected attack, stale read');
+const offbeat=new PhraseClock(lines);
+for (const [i,ms] of [500,1200,1690,2390].entries()) offbeat.measure(i,ms);
+check(Math.abs(offbeat.boundary(3)-2880)<65,'alternating rhythm tracks two starts');
+const sparse=new PhraseClock(lines,new Map([[0,200],[2,1800],[4,3400]]));
+check(sparse.known(2800).current===3 && !sparse.times.has(3),'independently bracketed replay');
+// An approved stream must start immediately even with the local-file
+// worker enabled. The matcher receives plain text without reference cues.
+const browser={app:'brave', request:{duration:60,localName:'sample'}};
+const input={synced:true,lines:lines.map((l,i)=>({...l,time:i*780}))};
+let delivery,probes=0;
+const provider=Object.assign(Object.create(LyricSource.prototype),{
+    track:browser,reader:['python','-IB','/usr/bin/python3'],
+    settings:{get_boolean:key=>key!=='lyrics-check-timing'},
+    onChange:value=>{ delivery=value; },invoke:()=>{probes++;}});
+provider.deliver(browser,input);
+check(delivery.live && !delivery.synced && delivery.lines.every(l=>l.time===null) &&
+    input.lines[1].time===780 && !probes,'stream is independent of reference and library');
+browser.audio='file:///tmp/sample.flac';
+provider.deliver(browser,input);
+check(!delivery.live && probes===1,'actual local file still gets its own alignment');
 print('PASS: acoustic playback, silence, bounds, clock corrections and recording isolation');

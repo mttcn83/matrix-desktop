@@ -285,6 +285,19 @@ def check_acoustic_openings(live):
     repeated = VocalRanker([(0, "", ids + ids[:10] + [26], [])])
     assert repeated.refine({"line": 0, "start": 810}, {}, 1.92, 0) == {"line": 0}
 
+    # Repeated phrases can contribute a cursor only beside a known row.
+    copies = VocalRanker([*lines, (2, "", ids, [])])
+    clip = np.full((90, 32), -10., dtype=np.float32)
+    clip[:, 0] = 0
+    for k, token in enumerate(ids[:9]):
+        clip[40+4*k, token] = 10.
+    assert not copies.refrain(None, clip, 10, 10.9, .01, [10400])
+    assert not copies.refrain((1, .5), clip, 10, 10.9, .01, [10400])
+    assert copies.refrain((1, 9.), clip, 10, 10.9, .01, [10400]) == 2
+    assert copies.refrain((1, 10.8), clip, 10, 10.9, .01, [10400]) is None
+    assert copies.refrain((0, 9.), clip, 10, 10.9, .01, [10400]) is None
+    assert not copies.evaluate(clip, .01, 10., 10.9).get(2)
+
     # A contradictory opening may locate the cursor, but cannot retime it.
     ranker = VocalRanker(lines)
     weak = {0: Reading(1790, 10, -6, False)}
@@ -318,6 +331,25 @@ def check_transitions(live):
         ranked = read()
         assert ranked[1].confirmed and ranked[1].peak == 960, ranked
         assert ranked[1].count == 4  # Do not count letters from the previous line.
+
+        # The first consonant is masked by the mix. Three fresh letters
+        # plus a distinctive ending locate the cursor without inventing a
+        # timestamp, but neither the tail nor the opening can do it alone.
+        partial = np.full((round(1.18 / step), 32), -10., dtype=np.float32)
+        partial[:, 0] = 0
+        for k, token in enumerate(first[-8:]):
+            partial[round((.56 + k * .04) / step), token] = 10
+        for k, token in enumerate(second[:4]):
+            partial[round((.96 + k * .04) / step), token] = 10 if k else -5
+        ranker = VocalRanker(rows)
+        masked = ranker.evaluate(partial, step, 0, 1.18, 0)
+        assert masked[1].cursor and not masked[1].candidate, masked
+        assert ranker.refine({"line": 0}, masked, 1.18, 0) == {"line": 1}
+        ranker.reset()
+        assert not ranker.evaluate(partial, step, 0, 1.18)[1].cursor
+        partial[:round(.96 / step), 5:] = -10
+        assert not ranker.evaluate(partial, step, 0, 1.18, 0)[1].cursor
+
         assert not read(.45)[1].candidate
         assert not read(lines=[rows[0], (2, "", second, [])])[2].candidate
         rivals = rows + [(2, "", [31] + first[-9:], []),
@@ -394,6 +426,12 @@ def check_matches(target):
     assert live.attack_time(edge + .01, 4, 3477) == 3477
     edge[8001:] = 0
     assert live.attack_time(edge, 4, 3477) == 3477
+    # A single click in background noise should not look like speech.
+    mix = np.full(16000, .008, dtype=np.float32)
+    mix[8000] = .7
+    assert not live.attacks(mix, 4)
+    mix[8000:] = .1
+    assert any(abs(t - 3500) <= 8 for t in live.attacks(mix, 4))
     check_acoustic_openings(live)
     check_transitions(live)
     blocks = synthetic()
@@ -402,6 +440,16 @@ def check_matches(target):
     # A complete phrase must not tie with the following row just because
     # the two are adjacent in the decoder's flat token array.
     ends = live.Follower(network, [(s, None) for s in TEXT + [TEXT[1]]])
+    # A distinctive pickup needs acoustic evidence at the expected start.
+    ends.pcm = np.ones(16000, dtype=np.float32)
+    opening = ends.opening_tokens[2][:3]
+    frames = np.array([40, 42, 44])
+    assert ends.pickup(opening, frames, 320, 3., (1, 1.), [2800]) == 2
+    assert ends.pickup(opening, frames, 320, 3., (1, 1.), []) is None
+    assert ends.pickup(opening, frames, 320, 3., (0, 1.), [2800]) is None
+    assert ends.pickup(opening, frames, 320, 3., None, [2800]) is None
+    assert ends.pickup(ends.opening_tokens[1][:3], frames, 320, 3., (0, 1.), [2800]) is None
+    ends.reset()
     for i in (0, 2, 3):
         assert ends.recent_line(ends.lines[i][2]) == ends.lines[i]
     assert ends.recent_line(ends.lines[1][2]) is None
@@ -415,6 +463,18 @@ def check_matches(target):
         hit = ends.push(np.ones(16000, dtype=np.float32), 16000, 2.4)
         assert hit == {'line': 2, 'start': 2150, 'anchor': [1, 1200]}, hit
         assert ends.recent == (2, 2.4)
+
+    # The first copy of a repeated phrase is still in the analysis
+    # window. Its later copy must wait for the intervening row.
+    with patch.object(live, 'emissions', return_value=scores), \
+            patch.object(ends, '_cursor', side_effect=lambda *_: {'line': 4, 'start': 1710}), \
+            patch.object(ends.ranker, 'evaluate', return_value={}):
+        ends.reset()
+        ends.recent = (2, 1.4)
+        assert ends.push(np.ones(16000, dtype=np.float32), 16000, 2.4) is None
+        ends.reset()
+        ends.recent = (3, 1.4)
+        assert ends.push(np.ones(16000, dtype=np.float32), 16000, 2.4)['line'] == 4
 
     def align(lines, *, peaks=False):
         follower = live.Follower(network, lines, peaks=peaks)

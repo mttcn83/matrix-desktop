@@ -11,7 +11,7 @@ run.prepare()
 import numpy as np
 import soxr
 from acoustic import VocalRanker, WIDTH
-from singing.features import ASSETS, PACKED, SR, HOP, session
+from singing.features import ASSETS, PACKED, SR, HOP
 from singing.audio import emissions
 from singing.sync import _check_model, _prepare
 from singing.align import _characters, align, NoPathError
@@ -20,17 +20,29 @@ from singing.align import _characters, align, NoPathError
 def network():
     path = ASSETS / PACKED
     digest = _check_model(path, None)
-    if path.suffix != ".json":
-        return session(path, threads=4, digest=digest)
-    # Keep the low-memory export's one-stage-at-a-time lifetime. Shorter
-    # packets otherwise spend much of the extra CPU budget spinning between
-    # operations. Staged verifies each graph and its weights before loading.
     import onnxruntime as ort
-    from singing.stages import Staged
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 4
     opts.inter_op_num_threads = 1
     opts.enable_mem_pattern = False
+    if path.suffix != ".json":
+        # A live session reuses its projection weights on every packet.
+        # Prepare them once while the verified model is still in memory,
+        # then drop the unpacked graph and temporary activation storage.
+        from singing.features import _packed_session, release_scratch
+        opts.enable_cpu_mem_arena = False
+        opts.add_session_config_entry("session.force_spinning_stop", "1")
+        opts.add_session_config_entry("session.intra_op.spin_duration_us", "1000")
+        opts.add_session_config_entry("session.intra_op.spin_backoff_max", "8")
+
+        def load(source):
+            return ort.InferenceSession(source, opts, providers=["CPUExecutionProvider"])
+
+        model = _packed_session(path, load, digest=digest)
+        release_scratch()
+        return model
+    # Retain the low-memory export's one-stage-at-a-time lifetime.
+    from singing.stages import Staged
     opts.add_session_config_entry("session.disable_prepacking", "1")
     opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
     return Staged(path, opts)
@@ -60,6 +72,30 @@ def attack_time(pcm, end, onset):
     return max(0, round(origin + (lo + edge) / ms))
 
 
+def attacks(pcm, end):
+    """Find strong relative rises, including against a continuous floor."""
+    # Prefer an unambiguous onset after actual quiet. In a continuous
+    # signal the preceding silence can be masked by background sound.
+    recent = pcm[-SR:]
+    active = np.flatnonzero(np.abs(recent) > .001)
+    clean = active[np.diff(active, prepend=-1) >= round(.036 * SR)]
+    if clean.size:
+        return [round(1000 * (end + (i - len(recent)) / SR)) for i in clean
+                if np.count_nonzero(np.abs(recent[i:i + 320]) > .006) >= 16]
+    # Compare two 8 ms blocks of new energy with a 40 ms local floor.
+    # A sustained rise can reinforce a weak phoneme even in a noisy mix.
+    size = 128
+    count = min(SR, len(pcm)) // size
+    if count < 7:
+        return []
+    windows = pcm[-size * count:].reshape(-1, size)
+    power = np.einsum("ij,ij->i", windows, windows) / size
+    floor = np.lib.stride_tricks.sliding_window_view(power[:-2], 5).max(axis=1)
+    rise = np.minimum(power[5:-1], power[6:])
+    indices = np.flatnonzero(rise > np.maximum(.002**2, 9 * floor)) + 5
+    return [round(end * 1000) - (count - int(i)) * 8 for i in indices]
+
+
 class Follower:
     """Use distinctive CTC runs to select a line, then refine its first phoneme."""
     def __init__(self, model, lines, *, peaks=False):
@@ -86,6 +122,8 @@ class Follower:
         self.openings = {}
         self.peak_index = {}
         self.ranker = VocalRanker(self.lines)
+        self.trigrams = Counter(tuple(seq[:3]) for _, _, seq, _ in self.lines)
+        self.opening_tokens = {n: seq for n, _, seq, _ in self.lines}
         self.prefix_counts = Counter(tuple(s[:5]) for _, _, s, _ in self.lines)
         for line in self.lines:
             seq = line[2]
@@ -162,6 +200,37 @@ class Follower:
             if self.quiet_samples >= span:
                 self.attack_samples = span
 
+    def pickup(self, heard, frames, hop, end, previous, edges):
+        """Reacquire the next short phrase on its first distinct consonants.
+
+        A rest removes the previous ending from the joint decoder. Compare
+        only the expected next opening, never search the whole lyric sheet
+        on three or four phonemes. This can move the cursor, never the clock.
+        """
+        if not previous or end - previous[1] < .9 or end - previous[1] > 5:
+            return None
+        n = previous[0] + 1
+        seq = self.opening_tokens.get(n)
+        if not seq or not edges:
+            return None
+        origin = end - len(self.pcm) / SR
+        for j in range(max(0, len(heard)-10), len(heard)-2):
+            age = end - (origin + frames[j] * hop / SR)
+            if not .06 <= age <= .6:
+                continue
+            if not any(abs((end-age)*1000-t) <= 70 for t in edges):
+                continue
+            # No trailing fragment from the preceding line and no unrelated
+            # letters between the consonants. Common starts need more context.
+            if j and (frames[j]-frames[j-1])*hop < .34*SR:
+                continue
+            span = min(6, len(heard)-j, len(seq))
+            prefix = tuple(seq[:span])
+            unique = self.trigrams[tuple(seq[:3])] == 1
+            if span >= (3 if unique else 5) and tuple(heard[j:j+span]) == prefix:
+                return n
+        return None
+
     def push(self, pcm, rate, end, *, compact=False):
         self.peaks = []
         if (pcm.ndim != 1 or not pcm.size or rate <= 0 or not np.isfinite(end)
@@ -220,12 +289,20 @@ class Follower:
                 (len(tail) >= 14 and np.median(np.diff(tail)) * hop <= 1.5 * HOP) or
                 (len(tail) >= 16 and (rapid or losing_track) and not probe)):
             self.dense_until = end + 3.36
-        if len(frames) < 3:
+        # The best path may collapse a consonant. After a rest, let the
+        # ranker inspect competing probabilities for the next row only.
+        if len(frames) < 3 and not (len(frames) == 2 and self.attack_samples and
+                                    self.recent and end-self.recent[1] < 3.84):
             return None
         heard = labels[frames].tolist()
+        context = self.recent
         previous = self.recent if self.recent and end - self.recent[1] < 3.84 else None
+        # Keep only recent, clean waveform onsets as corroboration of a
+        # weak phonetic boundary. An amplitude change alone never advances
+        # the cursor and cannot influence the clock.
+        edges = attacks(self.pcm, end)
         ranked = self.ranker.evaluate(scores, hop / SR, end - len(self.pcm) / SR, end,
-                                      previous[0] if previous else None)
+                                      previous[0] if previous else None, edges)
         if self.peak_index:
             if ranked:
                 peaks = [(r.score, n, r.peak, r.count) for n, r in ranked.items()
@@ -240,14 +317,35 @@ class Follower:
             # A weak, isolated word cannot establish a new cursor. With
             # context, disallow jumping to a repeated phrase further ahead.
             reading = ranked.get(n)
-            weak = (not previous and n != self.interior and reading
-                    and reading.count < 4 and reading.score < -3
-                    and not reading.confirmed and "start" not in hit and "anchor" not in hit)
-            if weak or (previous and n > previous[0] + 1 and n in self.ranker.ambiguous):
+            # A strong ending can win the joint token search with just
+            # one stray letter in the next line. Keep the earlier onset,
+            # but require evidence for the new line itself.
+            weak = ((not previous or n != previous[0]) and n != self.interior and reading
+                    and reading.count < 4 and reading.score < -3 and not reading.cursor
+                    and not reading.confirmed and "start" not in hit)
+            # A chorus can match a second copy of words still in the
+            # acoustic window. Do not leap over the intervening lines.
+            repeated = previous and n > previous[0] + 1 and any(
+                self.opening_tokens.get(k) == self.opening_tokens.get(n)
+                for k in range(max(0, previous[0]-3), previous[0]+1))
+            if weak or repeated or (previous and n > previous[0] + 1 and n in self.ranker.ambiguous):
                 self.recent = previous
-                hit = None
+                if weak and "anchor" in hit and (not previous or hit["anchor"][0] == previous[0]):
+                    n, onset = hit["anchor"]
+                    self.recent = (n, end)
+                    hit = {"line": n, "start": onset}
+                else:
+                    hit = None
         floor = self.recent[0] if self.recent and end - self.recent[1] < 3.84 else 0
         result = self.ranker.refine(hit, ranked, end, floor)
+        if result is None:
+            pickup = self.pickup(heard, frames, hop, end, self.recent, edges)
+            if pickup is not None:
+                result = {"line": pickup}
+        if context and (result is None or result["line"] == context[0]):
+            copy = self.ranker.refrain(context, scores, end-len(self.pcm)/SR, end, hop/SR, edges)
+            if copy is not None:
+                result = {"line": copy}
         if result and "start" in result:
             result["start"] = attack_time(self.pcm, end, result["start"])
         if result and "anchor" in result:
