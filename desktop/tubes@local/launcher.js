@@ -360,6 +360,9 @@ export class Launcher {
         let term = norm(raw);
         const visitors = term.startsWith(':');
         if (visitors) term = term.slice(1).trim();
+        // App and pin notifications may arrive between pointer down and up.
+        // Keep a matching scene alive so it keeps its grab and animation.
+        if (visitors && this.friend && this.secret?.symbol === term) return;
         // In Windows and Pinned, prefer literal titles unless '=' was typed.
         this.answer = this.mode === 0 || this.mode === toolsMode || raw.startsWith('=')
             ? calculate(raw) : null;
