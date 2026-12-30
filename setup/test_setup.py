@@ -80,7 +80,44 @@ def suite():
         assert not (Path(os.environ['XDG_DATA_HOME'])/'gnome-shell/extensions/tubes@local').exists()
     cursor_defaults = cursor.defaults(Path.home(), Path(os.environ['XDG_DATA_HOME']))
     yield from wait_for(lambda: w.tour_pages[0].get_paintable() is not None)
-    assert len(tour.TOUR)==7
+    assert len(tour.TOUR)==8
+    assert w.profile_buttons['full'].get_active()
+    assert w.selected() == wizard.install.profile_defaults('full')
+    # Exercise both keyboard and row selection, and make sure the shell-only
+    # preview skips standalone apps even after a full Select all operation.
+    assert w.page_key(None,tour.Gdk.KEY_2,0,0)
+    assert w.profile_buttons['shell'].get_active()
+    assert w.selected() == {'shell', 'timing', 'shortcuts'}
+    assert not w.toggles['shell'].get_sensitive()
+    assert w.steps == (0,1,2,3,7)
+    assert w.foot.get_first_child().get_label() == '1  /  5'
+    for n in w.steps[1:]:
+        w.foot.get_last_child().emit('clicked')
+        assert w.index == n
+    assert w.foot.get_first_child().get_label() == '5  /  5'
+    assert w.page_key(None,tour.Gdk.KEY_Left,0,0) and w.index == 3
+    assert w.page_key(None,tour.Gdk.KEY_Right,0,0) and w.index == 7
+    w.foot.get_last_child().emit('clicked')
+    assert w.pages.get_visible_child_name() == 'choices'
+    yield from wait_for(lambda: not w.pages.get_transition_running())
+    yield from capture(w,'shell-choices')
+    w.select_all()
+    assert w.selected() == wizard.install.SHELL_COMPONENTS
+    for key in ('files', 'defaults', 'terminal', 'profile', 'notes', 'clock'):
+        assert not w.component_rows[key].get_visible()
+        assert not w.toggles[key].get_active()
+    with patch.object(wizard.distro, 'missing_packages', return_value=[]), \
+            patch.object(wizard.install, 'install', return_value=None) as backend:
+        w.apply.emit('clicked')
+        yield from wait_for(lambda: not w.busy)
+        backend.assert_called_once()
+        assert backend.call_args.args[0] == wizard.install.SHELL_COMPONENTS
+        assert backend.call_args.kwargs == {'profile': 'shell'}
+    w.tour(0)
+    w.profile_buttons['full'].get_ancestor(Adw.ActionRow).activate()
+    assert w.selected() == wizard.install.profile_defaults('full')
+    assert w.toggles['shell'].get_sensitive()
+    assert w.steps == tuple(range(len(tour.TOUR)))
     assert w.prefs.changes()==[]
     live=extension_settings(tour.ROOT/'desktop/tubes@local', SHELL)
     hotkeys=extension_settings(tour.ROOT/'desktop/shortcuts@matrix.local', SHORTCUTS)
@@ -101,16 +138,22 @@ def suite():
     w.prefs.rows['Super + Q'].set_active(False)
     w.prefs.rows['Super + F'].set_active(True)
     w.prefs.rows['Super + Ctrl'].set_active(True)
-    w.prefs.rows['lyrics-check-timing'].set_active(True)
+    correction=w.prefs.rows['lyrics-check-timing']
+    assert correction.get_active() and live.get_boolean('lyrics-check-timing')
+    correction.set_active(False)
+    assert (SHELL,'lyrics-check-timing',None,'false') in w.prefs.changes()
     assert hotkeys.get_strv('matrix-close-under-pointer')==['<Super>q']
     assert '<Super>f' not in native.get_strv('toggle-fullscreen')
-    assert not live.get_boolean('lyrics-check-timing')
+    assert live.get_boolean('lyrics-check-timing')
     w.prefs.rows['lyrics-enabled'].set_active(False)
     assert not w.toggles['timing'].get_active()
     w.prefs.rows['lyrics-enabled'].set_active(True)
     assert w.toggles['timing'].get_active()
     w.prefs.rows['lyrics-model'].set_active(False)
     assert not w.toggles['timing'].get_active()
+    for n in (tour.Gdk.KEY_2, tour.Gdk.KEY_1):
+        assert w.page_key(None,n,0,0)
+        assert 'timing' not in w.selected()
     w.prefs.rows['lyrics-model'].set_active(True)
     assert w.toggles['timing'].get_active()
     for n in range(len(tour.TOUR)):
@@ -147,14 +190,16 @@ def suite():
                  'icons/hicolor/scalable/apps/io.github.mttcn83.MatrixSettings.svg',
                  'icons/hicolor/scalable/apps/io.github.mttcn83.MatrixTour.svg',
                  'matrix-tour/controls.py','matrix-tour/tour.py','matrix-tour/preview.py','matrix-tour/koi.py',
-                 'matrix-tour/distribution.py',
+                 'matrix-tour/distribution.py', 'matrix-apps/notes.py', 'matrix-apps/clock.py',
+                 'matrix-apps/common.py', 'matrix-apps/style.css',
                  'gnome-shell/extensions/tubes@local/prefs.js',
                  'gnome-shell/extensions/tubes@local/settings.js',
                  'tubes-matrix/pico/Pico-Scribe-Song/dist/song/song-v1.zst',
                  'tubes-matrix/pico/.venv/bin/python', 'tubes-matrix/pico/reader.py',
-                 'tubes-matrix/pico/live/live.py', 'tubes-matrix/pico/native/playback.py'):
+                 'tubes-matrix/pico/live/live.py', 'tubes-matrix/pico/live/acoustic.py',
+                 'tubes-matrix/pico/native/playback.py'):
         assert (data/path).is_file(),path
-    for app_name in ['MatrixSettings','MatrixTour']:
+    for app_name in ['MatrixSettings','MatrixTour','MatrixClock','MatrixNotes']:
         path=data/f'applications/io.github.mttcn83.{app_name}.desktop'
         subprocess.run(['desktop-file-validate',path],check=True)
         assert str(data) in path.read_text()
@@ -194,7 +239,7 @@ def suite():
     assert read(WINDOWS,'toggle-fullscreen')=="['<Super>f']"
     assert read(SHELL,'overview-modifier-chord')=='true'
     assert read(SHELL,'super-opens-overview')=='true'
-    assert read(SHELL,'lyrics-check-timing')=='true'
+    assert read(SHELL,'lyrics-check-timing')=='false'
     dry=tour.Preferences(data, False, w.problem, preview=True)
     dry.super_key()
     dry.rows['super-opens-overview'].set_active_name('launcher')
@@ -251,7 +296,9 @@ def suite():
             rows['Super + Q'].set_active(True)
             rows['Super + F'].set_active(False)
             rows['Super + Ctrl'].set_active(False)
-            rows['lyrics-check-timing'].set_active(False)
+            assert not rows['lyrics-check-timing'].get_active()
+            rows['lyrics-check-timing'].set_active(True)
+            assert read(SHELL,'lyrics-check-timing')=='true'
             rows['icon-style'].set_selected(2)
             rows['island-hide-maximized'].set_active(False)
             assert rows['island-full-redraw'].get_active()
@@ -291,6 +338,32 @@ def suite():
         assert not ask.called
         w.foot.get_last_child().emit('clicked')
         ask.assert_called_once_with()
+    # Test the installed command after the standalone tour has changed preferences.
+    # No external account paths may be used by this harness.
+    command = Path.home()/'.local/bin/matrix-uninstall'
+    assert os.access(command, os.X_OK)
+    preview = subprocess.check_output([command, '--dry-run'], text=True)
+    assert 'picture-uri' in preview and str(data/'matrix-files') in preview
+    assert (data/'matrix-files/matrix-engine').is_file()
+    config = Path(os.environ['XDG_CONFIG_HOME'])
+    mime = config/'mimeapps.list'
+    mime.write_text(mime.read_text().replace('[Default Applications]',
+                    '[Default Applications]\ntext/plain=org.gnome.TextEditor.desktop;'))
+    subprocess.run([command, '--yes'], check=True)
+    assert not command.exists()
+    for path in ('matrix-files','tubes-matrix/pico','gnome-shell/extensions/tubes@local',
+                 'gnome-shell/extensions/shortcuts@matrix.local','backgrounds/Matrix/tubes-d.jxl',
+                 'matrix-tour/tour.py','org.gnome.Ptyxis/palettes/matrix.palette'):
+        assert not (data/path).exists(), path
+    assert not (Path.home()/'.local/bin/matrix-files').is_symlink()
+    assert 'io.local.MatrixFiles.desktop' not in mime.read_text()
+    assert 'text/plain=org.gnome.TextEditor.desktop;' in mime.read_text()
+    assert 'picture-uri=' not in (config/'glib-2.0/settings/keyfile').read_text()
+    if cursor_defaults:
+        assert not (data/'icons'/cursor.THEME).exists()
+        assert not (Path.home()/'.icons'/cursor.THEME).is_symlink()
+    if distro.dock_present():
+        check_original_extensions()
     success=True
     print('SETUP PASS',flush=True)
 

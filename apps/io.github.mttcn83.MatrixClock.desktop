@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Matrix Clock
+Comment=Compare time zones and time laps with a stopwatch
+Icon=io.github.mttcn83.MatrixClock
+Exec=/usr/bin/python3 -IB "@SCRIPT@"
+Categories=GNOME;GTK;Utility;Clock;
+Keywords=Matrix;Time;Clock;Time zone;World;Stopwatch;Lap;
+StartupNotify=true

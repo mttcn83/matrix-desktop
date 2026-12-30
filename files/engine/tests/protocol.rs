@@ -178,3 +178,107 @@ fn search_treats_hidden_in_the_query_slot_as_text() {
     assert_eq!(visible[0]["name"], "my--hidden.txt");
     assert_eq!(s.run("search", &["--hidden", "--hidden"]).0.len(), 2);
 }
+
+#[test]
+fn usage_session_reuses_a_byte_exact_snapshot_without_rewalking() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let s = Scratch::new();
+    let name = OsStr::from_bytes(b"odd #\n\xff");
+    let folder = s.0.join(name);
+    let nested = folder.join("nested");
+    let empty = folder.join("empty");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir(&empty).unwrap();
+    fs::write(nested.join(".hidden"), vec![3; 16384]).unwrap();
+    symlink("nested", folder.join("link")).unwrap();
+    fs::write(folder.join("other"), "test").unwrap();
+    fs::hard_link(folder.join("other"), folder.join("alias")).unwrap();
+    let (_, mut expected) = s.run("analyze", &[]);
+    expected["indexed"] = true.into();
+    let mut proc = Command::new(env!("CARGO_BIN_EXE_matrix-engine"))
+        .arg("usage-session").arg(&s.0)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = proc.stdin.take().unwrap();
+    let mut lines = BufReader::new(proc.stdout.take().unwrap()).lines();
+    let mut next = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+    let mut initial = next();
+    while initial["type"] == "progress" {
+        initial = next();
+    }
+    assert_eq!(initial, expected);
+    let uri = initial["children"][0]["uri"].as_str().unwrap();
+    assert!(uri.ends_with("/odd%20%23%0A%FF"));
+    // Removing the entire tree makes any attempt to scan again observable.
+    fs::remove_dir_all(&folder).unwrap();
+    writeln!(input, "{uri}").unwrap();
+    let child = next();
+    assert_eq!(child["type"], "usage");
+    assert_eq!(child["bytes"], initial["children"][0]["size"]);
+    assert_eq!(child["count"], 3);
+    assert_eq!(child["child_count"], 5);
+    assert_eq!(child["largest"], initial["largest"]);
+    assert_eq!(child["largest"].as_array().unwrap().len(), 2);
+    assert!(child["children"].as_array().unwrap().iter().any(|v| v["link"] == true));
+    writeln!(input, "{uri}/nested\n{uri}/empty\nfile://{}", s.0.display()).unwrap();
+    let nested = next();
+    assert_eq!(nested["count"], 1);
+    assert_eq!(nested["children"][0]["uri"], format!("{uri}/nested/.hidden"));
+    assert_eq!(next()["child_count"], 0);
+    assert_eq!(next(), initial);
+    for p in [format!("{uri}/link"), format!("{uri}/other"), format!("{uri}/absent"),
+              "file:///".into()] {
+        writeln!(input, "{p}").unwrap();
+        assert_eq!(next()["type"], "miss");
+    }
+    for p in ["", "relative", "https://example", "file://remote/d", "file:///a/..",
+              "file:///%00", "file:///%xy", "file:///a%2fb", "file:///%"] {
+        writeln!(input, "{p}").unwrap();
+        assert_eq!(next()["type"], "error");
+    }
+    writeln!(input, "file:///{}\n{uri}", "x".repeat(70000)).unwrap();
+    assert_eq!(next()["type"], "error");
+    assert_eq!(next(), child);
+    drop(input);
+    assert!(proc.wait().unwrap().success());
+}
+
+#[test]
+fn usage_session_scopes_skips_and_hardlinks_to_each_branch() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let s = Scratch::new();
+    let a = s.0.join("a");
+    let b = s.0.join("b");
+    let locked = a.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::create_dir(&b).unwrap();
+    fs::write(a.join("original"), vec![42; 8192]).unwrap();
+    fs::hard_link(a.join("original"), b.join("copy")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+    let inaccessible = fs::read_dir(&locked).is_err() as u64;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_matrix-engine"))
+        .arg("usage-session").arg(&s.0)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    for path in [&a, &locked, &b] {
+        writeln!(child.stdin.as_mut().unwrap(), "file://{}", path.display()).unwrap();
+    }
+    let result = child.wait_with_output().unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(result.status.success());
+    let rows: Vec<Value> = String::from_utf8(result.stdout).unwrap().lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|v| v["type"] == "usage").collect();
+    assert_eq!(rows.len(), 4);
+    let [root, first, blocked, last] = rows.as_slice() else { unreachable!() };
+    assert_eq!(root["skipped"], inaccessible);
+    assert_eq!(first["skipped"], inaccessible);
+    assert_eq!(blocked["skipped"], inaccessible);
+    assert_eq!(last["skipped"], 0);
+    assert_eq!(root["count"], 1);
+    assert_eq!(first["count"].as_u64().unwrap() + last["count"].as_u64().unwrap(), 1);
+    assert_eq!(first["largest"].as_array().unwrap().len() +
+               last["largest"].as_array().unwrap().len(), 1);
+    assert_eq!(first["bytes"].as_u64().unwrap() + last["bytes"].as_u64().unwrap()
+        + s.0.metadata().unwrap().blocks() * 512, root["bytes"].as_u64().unwrap());
+}

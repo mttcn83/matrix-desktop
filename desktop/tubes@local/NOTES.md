@@ -11,6 +11,12 @@ The top edge reveals the panel over an app. Hover the centre to expand. Scroll o
 * The stable target is Fedora with GNOME Shell 51. Ubuntu GNOME support is experimental on 26.04 LTS (Shell 50) and 26.10 (Shell 51). It uses the desktop's installed Python 3, PyGObject, GTK 4 and GdkPixbuf in an on-demand subprocess. It keeps local LED grids in the XDG cache directory under tubes-matrix. Icons update when apps change and when their source files change. Unreadable icons fall back to the app initial. This affects the custom launcher and dock only.
 * This folder contains the extension. The separate font files belong in the user's local fonts folder as well.
 
+## Tools and passage repeat
+
+Press **Ctrl + K** in the launcher. Enter a calculation or unit conversion and press Enter to copy the result. Type `:` to browse visitors. The Tools tab also opens the timer, monitor, settings and inbox.
+
+To repeat part of a seekable track, choose **Loop** to mark A, then **Set B** at least a second later. Press **A–B ×** to stop. A track change or seek outside the passage clears the markers.
+
 ## Dock
 
 The dock starts with your default browser and file manager. Up to eight spots are shared by pins and your most-used apps. Other running apps follow when space permits. Suggestions use GNOME’s local app ranking and respect **Remember App Usage**. They wait until your pointer leaves the dock before changing places.
@@ -41,7 +47,7 @@ The reader checks local UTF-8 files first. Put `Artist - Title.lrc` or `Artist -
 
 Open **Matrix Settings** from the launcher, Quick Settings or the extension preferences. **Show lyrics** controls the reader and shortcut. **Find missing lyrics online** sends title, artist, album and duration to [LRCLIB](https://lrclib.net/docs) and may send artist and title to [lyrics.ovh](https://github.com/NTag/lyrics.ovh). Both online lookup and live player access start off. Lookup runs only in the reader and caches up to 12 results in memory.
 
-With **Match lyrics to the vocals** off, LRC timestamps mark line starts and positive offsets advance the lyrics. Text without timestamps scrolls manually. With matching enabled, choose **Start with matching timestamps** to see timed lines immediately. The [English model](../../lyrics/README.md) checks an authorized stream for changes in the intro and later verses. A different-length reference needs two agreeing vocal starts before its timeline takes effect. Corrections apply to line clicks too. Close and reopen the reader during the same playback to pick up the confirmed timing. Changing the song, timing permissions or source cues resets the check. Leave that switch off for timing from audio alone. Choose Spotify desktop, Brave or other supported players under **Audio sources**. Browser access covers an app stream that may include several tabs. Closing the reader stops live analysis.
+With **Match lyrics to the vocals** off, LRC timestamps mark line starts and positive offsets advance the lyrics. Text without timestamps scrolls manually. With matching enabled, choose **Start with matching timestamps** to see timed lines immediately. The [English model](../../lyrics/README.md) checks an authorized stream for changes in the intro and later verses. A different-length reference needs two agreeing vocal starts before its timeline takes effect. Corrections apply to line clicks too. Close and reopen the reader during the same playback to pick up the confirmed timing. When you return to the same recording in the same player within 30 minutes, Matrix can start with a confirmed correction and check it again. Changing timing permissions or source cues clears remembered timing. Leave that switch off for timing from audio alone. Choose Spotify desktop, Brave or other supported players under **Audio sources**. Browser access covers an app stream that may include several tabs. Closing the reader stops live analysis.
 
 If the recording starts early or late, **Shift + click** a timed line as you hear it start. You can also scroll to the line and press **Shift + Enter**. This moves the timeline without seeking and pauses automatic matching for this playback. **Undo timing** returns to the automatic check. Ordinary clicks still seek to the selected line.
 

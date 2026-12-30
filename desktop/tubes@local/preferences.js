@@ -1,3 +1,4 @@
+import {describeBuild, latestTag, localBuild, newerVersion, releases, runningBuild} from './updates.js';
 import Adw from 'gi://Adw?version=1';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -122,6 +123,7 @@ export function fillWindow(window,settings) {
     toggle(sources,'lyrics-spotify-output','Spotify desktop');
     toggle(sources,'lyrics-brave-output','Brave','Includes all audible tabs sharing the same stream.');
     toggle(sources,'lyrics-other-outputs','Other supported players','Includes Firefox, Chromium, VLC and Rhythmbox.');
+    buildRows(group('About Matrix'), window);
     const refresh=()=>{
         lookup.sensitive=enabled.active;
         model.sensitive=present && enabled.active;
@@ -135,4 +137,56 @@ export function fillWindow(window,settings) {
         return false;
     });
     return page;
+}
+
+function buildRows(group, window) {
+    const local = localBuild();
+    const cancel = new Gio.Cancellable();
+    window.connect('close-request', () => {
+        cancel.cancel();
+        return false;
+    });
+    const status = new Adw.ActionRow({title: 'Matrix Desktop ' + local['version-name'],
+        subtitle: 'Checking GNOME Shell…', use_markup: false});
+    group.add(status);
+    runningBuild(local.uuid, cancel).catch(() => null).then(info => {
+        if (!cancel.is_cancelled()) status.subtitle = describeBuild(local, info);
+    });
+
+    const updates = new Adw.ActionRow({title: 'Check for updates', use_markup: false,
+        subtitle: 'Contact GitHub only when you choose Check.'});
+    const check = new Gtk.Button({label: 'Check', valign: Gtk.Align.CENTER});
+    updates.add_suffix(check);
+    updates.activatable_widget = check;
+    group.add(updates);
+    let available = null;
+    check.connect('clicked', async () => {
+        if (available) {
+            const launcher = new Gtk.UriLauncher({uri: releases});
+            launcher.launch(window, cancel, (source, response) => {
+                try { source.launch_finish(response); }
+                catch {
+                    if (!cancel.is_cancelled()) updates.subtitle = 'Could not open the release page. Try again.';
+                }
+            });
+            return;
+        }
+        check.sensitive = false;
+        updates.subtitle = 'Checking GitHub…';
+        try {
+            const tag = await latestTag(cancel);
+            if (cancel.is_cancelled()) return;
+            available = newerVersion(local['version-name'], tag);
+            updates.subtitle = available ? available + ' is available. Review changes and downloads.' :
+                'No newer release available.';
+            check.label = available ? 'View release' : 'Check again';
+        } catch {
+            if (!cancel.is_cancelled()) {
+                updates.subtitle = 'Could not reach the release feed. Try again later.';
+                check.label = 'Retry';
+            }
+        } finally {
+            if (!cancel.is_cancelled()) check.sensitive = true;
+        }
+    });
 }

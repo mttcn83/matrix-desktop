@@ -1,5 +1,7 @@
 import {allowLauncherKeys} from './capture.js';
-import {visitor} from './cat.js';
+import {calculate} from './calculator.js';
+import {getTools, runTool, toolIcon} from './launcherTools.js';
+import {scene} from './visitors.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -10,7 +12,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 const center = Clutter.ActorAlign.CENTER;
 const vertical = Clutter.Orientation.VERTICAL;
 const norm = s => (s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-const modes = ['APPS', 'PINNED', 'WINDOWS'];
+const modes = ['APPS', 'PINNED', 'WINDOWS', 'TOOLS'];
+const toolsMode = 3;
 const tileWidth = 116;
 const tileHeight = 108;
 const glide = Clutter.AnimationMode.EASE_OUT_CUBIC;
@@ -78,6 +81,7 @@ function rank(item, term, words) {
 
 export class Launcher {
     constructor(extension) {
+        this.owner = extension;
         this.logos = extension.logos;
         this.showDesktop = visible => extension.showDesktop(visible);
         this.overview = () => {
@@ -148,6 +152,11 @@ export class Launcher {
             });
             watch(this.system, 'installed-changed', () => this.refresh());
             watch(this.dockApps.settings, 'changed::dock-pins', () => this.refresh());
+            const toolsChanged = () => {
+                if (this.mode === toolsMode) this.search(0, this.items[this.selected]);
+            };
+            watch(this.owner.feedback.settings, 'changed::show-banners', toolsChanged);
+            watch(this.owner.config, 'changed::lyrics-enabled', toolsChanged);
             watch(global.display, 'window-created', () => this.deferRefresh());
             watch(global.window_manager, 'destroy', () => this.deferRefresh());
         } catch (e) {
@@ -158,27 +167,31 @@ export class Launcher {
 
     build(m) {
         this.card = new St.BoxLayout({orientation: vertical, reactive: true,
-            style_class: 'tube-launch'});
+            style_class: 'tube-launch', style: 'width: ' + this.cols * tileWidth + 'px;'});
         this.root.add_child(this.card);
-        const head = new St.BoxLayout({style_class: 'tl-head'});
+        const head = new St.BoxLayout({style_class: this.cols > 2 ? 'tl-head' : 'tl-head tl-compact'});
         this.card.add_child(head);
         head.add_child(dottedRing(true));
         this.entry = new St.Entry({style_class: 'tl-search', x_expand: true,
             y_align: center, can_focus: true, accessible_name: 'Search'});
         this.entry.set_hint_actor(new St.Label({text: 'SEARCH', style_class: 'tl-hint', y_align: center}));
         head.add_child(this.entry);
-        const overview = button(head, this.cols > 3 ? 'Overview   F3' : 'F3', 'tl-overview', this.overview);
-        overview.accessible_name = 'Show workspaces and windows, F3';
-        if (this.cols > 2) button(head, 'Esc', 'tl-escape', () => this.close());
-        const bar = new St.BoxLayout({style_class: this.cols > 3 ? 'tl-tabs' : 'tl-tabs tl-narrow'});
+        if (this.cols > 2) {
+            const overview = button(head, this.cols > 3 ? 'Overview   F3' : 'F3', 'tl-overview', this.overview);
+            overview.accessible_name = 'Show workspaces and windows, F3';
+            button(head, 'Esc', 'tl-escape', () => this.close());
+        }
+        const bar = new St.BoxLayout({style_class: this.cols > 4 ? 'tl-tabs' : 'tl-tabs tl-narrow'});
         this.card.add_child(bar);
         this.tabs = modes.map((name, i) =>
             button(bar, name, 'tl-tab', () => this.changeMode(i)));
+        this.tabs[toolsMode].accessible_name = 'Tools, Control + K';
         bar.add_child(new St.Widget({x_expand: true}));
-        this.back = button(bar, 'Previous page', 'tl-page', () => this.turn(-1), 'go-previous-symbolic');
+        const paging = this.cols > 2 ? bar : head;
+        this.back = button(paging, 'Previous page', 'tl-page', () => this.turn(-1), 'go-previous-symbolic');
         this.pageLabel = new St.BoxLayout({style_class: 'tl-count', y_align: center});
         bar.add_child(this.pageLabel);
-        this.next = button(bar, 'Next page', 'tl-page', () => this.turn(1), 'go-next-symbolic');
+        this.next = button(paging, 'Next page', 'tl-page', () => this.turn(1), 'go-next-symbolic');
         this.grid = new St.Widget({layout_manager: new Clutter.BinLayout(), clip_to_allocation: true,
             style_class: 'tl-grid', style: `width: ${this.cols * tileWidth}px; height: ${this.rows * tileHeight}px;`});
         this.card.add_child(this.grid);
@@ -204,7 +217,7 @@ export class Launcher {
             if (e.type() === Clutter.EventType.ENTER || e.type() === Clutter.EventType.LEAVE)
                 return Clutter.EVENT_PROPAGATE;
             if (!this.isOpen) return Clutter.EVENT_STOP;
-            if (this.cat && e.type() === Clutter.EventType.MOTION) this.cat.look(...e.get_coords());
+            if (this.friend && e.type() === Clutter.EventType.MOTION) this.friend.look?.(...e.get_coords());
             if (e.type() === Clutter.EventType.KEY_PRESS) return this.key(e);
             if ([Clutter.EventType.BUTTON_PRESS, Clutter.EventType.TOUCH_BEGIN].includes(e.type())) {
                 const [x, y] = e.get_coords();
@@ -312,17 +325,19 @@ export class Launcher {
             this.apps.push({app, title, name: norm(title), key: norm(key)});
         }
         this.apps.sort((a, b) => a.title.localeCompare(b.title));
-        this.changeMode(this.mode, current);
+        this.changeMode(this.mode, current, false);
     }
 
-    changeMode(mode, current = null) {
+    changeMode(mode, current = null, resetSpecial = true) {
         const direction = Math.sign(mode - this.mode);
         this.mode = mode;
         this.tabs.forEach((b, i) => b.set_style_class_name(i === mode ? 'tl-tab tl-current' : 'tl-tab'));
         this.entry.get_hint_actor().text = this.cols <= 3 ? 'SEARCH' :
-            ['SEARCH APPS', 'SEARCH PINNED', 'FIND WINDOW'][mode];
-        this.search(direction, current);
-        this.entry.clutter_text.grab_key_focus();
+            ['SEARCH APPS', 'SEARCH PINNED', 'FIND WINDOW', 'SEARCH TOOLS'][mode];
+        if (resetSpecial && (this.answer || this.entry.get_text().trim().startsWith(':')))
+            this.query('');
+        else this.search(direction, current);
+        if (this.grab) this.entry.clutter_text.grab_key_focus();
     }
 
     windows() {
@@ -334,14 +349,34 @@ export class Launcher {
         });
     }
 
+    query(text) {
+        this.entry.set_text(text);
+        this.entry.clutter_text.set_cursor_position(-1);
+        this.entry.clutter_text.grab_key_focus();
+    }
+
     search(direction = 0, current = null) {
-        const term = norm(this.entry.get_text()).trim();
+        const raw = this.entry.get_text().trim();
+        let term = norm(raw);
+        const visitors = term.startsWith(':');
+        if (visitors) term = term.slice(1).trim();
+        // In Windows and Pinned, prefer literal titles unless '=' was typed.
+        this.answer = this.mode === 0 || this.mode === toolsMode || raw.startsWith('=')
+            ? calculate(raw) : null;
+        // An app title can look like unit conversion text. Keep the literal
+        // title searchable and reserve '=' for an explicit calculation.
+        if (this.answer && !raw.startsWith('=') && this.mode === 0 &&
+            this.apps.some(app => app.name === term)) this.answer = null;
         const words = term.split(/\s+/);
-        const all = this.mode === 2 ? this.windows() : this.mode === 1 ?
+        const all = this.answer ? [] : visitors || this.mode === toolsMode ?
+            getTools(this.owner, visitors) : this.mode === 2 ? this.windows() : this.mode === 1 ?
             this.pins.map(app => this.apps.find(item => item.app === app)).filter(Boolean) : this.apps;
         this.items = all.map(item => ({...item, score: rank(item, term, words)}))
             .filter(item => item.score < 3).sort((a, b) => a.score - b.score);
+        this.secret = visitors && this.items.find(item => item.symbol === term);
+        if (this.secret) this.items = [];
         const same = current ? this.items.findIndex(item =>
+            current.symbol ? item.symbol === current.symbol :
             current.win ? item.win === current.win : item.app === current.app) : -1;
         this.selected = same >= 0 ? same : current ? Math.max(0, Math.min(this.selected, this.items.length - 1)) : 0;
         this.paint(direction);
@@ -349,7 +384,7 @@ export class Launcher {
 
     icon(item) {
         return new St.Bin({style_class:'tl-glyph',x_align:center,y_align:center,
-            child:this.logos.actor(item.app,38,item.title)});
+            child:item.symbol ? toolIcon(item) : this.logos.actor(item.app,38,item.title)});
     }
 
     paint(direction = 0) {
@@ -393,11 +428,14 @@ export class Launcher {
             this.pageLabel.add_child(b);
         }
         this.active = layer.tiles.active;
-        if (this.cat) this.cat.reactive=false;
-        this.cat=null;
-        if (!this.items.length && this.entry.get_text().trim().toLowerCase()===':cat') {
-            this.cat=visitor(Math.min(230,this.rows*tileHeight-8));
-            layer.add_child(this.cat);
+        if (this.friend) this.friend.reactive = false;
+        this.friend = null;
+        if (this.secret) {
+            const height = Math.min(230, this.rows * tileHeight - 8, this.cols * tileWidth / 1.6);
+            this.friend = scene(this.secret.symbol, height, this.secret.detail);
+            layer.add_child(this.friend);
+        } else if (this.answer) {
+            this.paintAnswer(layer);
         } else if (!this.items.length) {
             const message = this.entry.get_text().trim() ? 'No matches' :
                 this.mode === 1 ? 'Select an app in Apps and choose Pin' : 'No open windows';
@@ -405,9 +443,10 @@ export class Launcher {
                 x_align: center, y_align: center, y_expand: true}));
         }
         let row;
+        const guests = this.items[0]?.visitor && this.items.length <= this.cols;
         if (!reuse) this.items.slice(start, start + this.capacity).forEach((item, offset) => {
             if (offset % this.cols === 0) {
-                row = new St.BoxLayout();
+                row = new St.BoxLayout(guests ? {x_align: center, y_align: center, y_expand: true} : {});
                 layer.add_child(row);
             }
             const body = new St.BoxLayout({orientation: vertical, style_class: 'tl-body'});
@@ -418,7 +457,7 @@ export class Launcher {
             const short = item.win ? item.title :
                 (compactTitles.get(item.title) ?? item.title.replace(/^LibreOffice /, ''));
             body.add_child(new St.Label({text: short, x_align: center, style_class: 'tl-label'}));
-            const cell = new St.Button({accessible_name: item.title, style_class: 'tl-cell',
+            const cell = new St.Button({accessible_name: item.detail ?? item.title, style_class: 'tl-cell',
                 track_hover: true, child: body});
             row.add_child(cell);
             const delay = 0.1 + (offset % this.cols) * 0.038 + Math.floor(offset / this.cols) * 0.095;
@@ -434,6 +473,16 @@ export class Launcher {
                 return Clutter.EVENT_PROPAGATE;
             });
         });
+        if (!reuse && this.mode === toolsMode && !this.entry.get_text().trim() &&
+            this.cols === 6 && this.rows === 3) {
+            const hints = new St.BoxLayout({style_class: 'tl-tips', x_align: center, y_align: center,
+                y_expand: true});
+            for (const [key, hint] of [['Ctrl + K', 'Toggle tools'], ['=', 'Calculate'], [':', 'Find visitors']]) {
+                hints.add_child(new St.Label({text: key, style_class: 'tl-key'}));
+                hints.add_child(new St.Label({text: hint, style_class: 'tl-tip'}));
+            }
+            layer.add_child(hints);
+        }
         this.update();
         if (this.progress < 1) this.pose(this.progress);
         if (!previous) return;
@@ -460,19 +509,54 @@ export class Launcher {
         layer.ease({opacity: 255, translation_x: 0, duration, mode: glide});
     }
 
+    paintAnswer(layer) {
+        const {answer, guide, problem, kind} = this.answer;
+        const panel = new St.BoxLayout({orientation: vertical, x_align: center, y_align: center,
+            y_expand: true, style_class: this.rows > 1 ? 'tl-result' : 'tl-result tl-small'});
+        layer.add_child(panel);
+        const width = this.cols * tileWidth - 12;
+        const label = (text, css, size = '') => {
+            const node = new St.Label({text, x_align: center, style_class: css,
+                style: 'max-width: ' + width + 'px;' + size});
+            panel.add_child(node);
+        };
+        if (this.rows > 1)
+            label(kind?.toUpperCase() ?? 'CALCULATOR', 'tl-kind');
+        if (answer) {
+            const px = Math.max(14, Math.min(this.rows > 1 ? 54 : 30,
+                Math.floor(width / (answer.length * .65))));
+            label(answer, 'tl-value', 'font-size: ' + px + 'px;');
+            label(this.cols > 2 ? 'Press Enter to copy the result' : 'Enter to copy', 'tl-help');
+        } else if (guide) {
+            label('64 × 1.25', 'tl-guide');
+            label('2 GiB to MB', 'tl-guide');
+            if (this.rows > 1) label('Type an expression or convert units', 'tl-help');
+        } else label(problem, 'tl-help');
+        if (St.Settings.get().enable_animations) {
+            panel.translation_y = 7 * this.scale;
+            panel.ease({translation_y: 0, duration: 165, mode: glide});
+        }
+    }
+
     highlight(tile, on) {
         if (on) {
             tile.cell.add_style_class_name('tl-selected');
             if (!tile.orbit) {
                 tile.orbit = dottedRing();
                 tile.orbit.opacity = 0;
+                tile.orbit.set_pivot_point(.5, .5);
+                tile.orbit.scale_x = tile.orbit.scale_y = .8;
+                tile.orbit.rotation_angle_z = -24;
                 tile.disc.add_child(tile.orbit);
             }
         } else {
             tile.cell.remove_style_class_name('tl-selected');
         }
-        const duration = on ? 175 : 140;
-        tile.orbit.ease({opacity: on ? 255 : 0, duration, mode: glide});
+        const duration = St.Settings.get().enable_animations ? (on ? 215 : 140) : 0;
+        // Shrink only the dotted halo. A fast reversal picks up its current
+        // transform without shifting the input target or blurring the icon.
+        tile.orbit.ease({opacity: on ? 255 : 0, rotation_angle_z: on ? 0 : -24,
+            scale_x: on ? 1 : .8, scale_y: on ? 1 : .8, duration, mode: glide});
         tile.disc.ease({translation_y: on ? -3 * this.scale : 0, duration, mode: glide});
     }
 
@@ -486,15 +570,16 @@ export class Launcher {
         const item = this.items[this.selected];
         const app = item?.app;
         const pinned = this.pins.includes(app);
-        const action = this.cat ? 'Pet' : item?.win ? 'Switch' : 'Open';
+        const action = this.secret?.action ?? (this.answer?.answer ? 'Copy' :
+            item?.visitor ? 'Visit' : item?.action ?? (item?.win ? 'Switch' : 'Open'));
         this.run.accessible_name = action;
         this.pin.visible = !!app && !app.is_window_backed() && this.cols > 2;
         this.pin.label = pinned ? 'Unpin' : 'Pin';
         this.pin.accessible_name = this.pin.label;
         this.run.label = action;
-        this.run.visible = !!item || !!this.cat;
+        this.run.visible = !!item || !!this.friend || !!this.answer?.answer;
         this.newWindow.visible = !!app?.can_open_new_window() && this.cols > 3;
-        const name = item?.title ?? '';
+        const name = this.secret?.detail ?? (this.answer ? 'Calculator' : item?.detail ?? item?.title ?? '');
         if (name !== this.detail.text) {
             this.detail.text = name;
             if (this.progress === 1 && name && St.Settings.get().enable_animations) {
@@ -503,7 +588,8 @@ export class Launcher {
                 this.detail.ease({opacity: 255, translation_y: 0, duration: 165, mode: glide});
             }
         }
-        this.entry.accessible_name = this.cat ? 'Press Enter to pet the cat' : item ? 'Search, ' + item.title : 'Search';
+        const result = this.answer?.answer ?? this.answer?.problem ?? name;
+        this.entry.accessible_name = result ? 'Search, ' + result : 'Search';
     }
 
     focus(index, direction = 0) {
@@ -526,12 +612,36 @@ export class Launcher {
     }
 
     launch(fresh) {
-        if (this.cat) {
-            this.cat.pet();
+        if (this.friend) {
+            this.friend.pet();
+            return;
+        }
+        if (this.answer?.answer) {
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this.answer.answer);
+            this.run.label = this.run.accessible_name = 'Copied';
+            if (St.Settings.get().enable_animations) {
+                this.run.set_pivot_point(.5, .5);
+                this.run.scale_x = this.run.scale_y = .88;
+                this.run.ease({scale_x: 1, scale_y: 1, mode: glide, duration: 220});
+            }
             return;
         }
         const item = this.items[this.selected];
         if (!item) return;
+        if (item.visitor) return this.query(':' + item.symbol);
+        if (item.symbol === 'visitors') return this.query(':');
+        if (item.symbol === 'calculator') return this.query('= ');
+        if (item.symbol === 'units') {
+            this.query('= 1 GiB to MB');
+            this.entry.clutter_text.set_selection(2, -1);
+            return;
+        }
+        if (item.symbol) {
+            // Release our modal grab before GNOME opens another one.
+            if (item.symbol !== 'quiet') this.close();
+            runTool(this.owner, item.symbol);
+            return;
+        }
         this.close();
         if (fresh && item.app?.can_open_new_window()) item.app.open_new_window(-1);
         else if (item.win) Main.activateWindow(item.win);
@@ -543,9 +653,15 @@ export class Launcher {
         const ctrl = event.get_state() & Clutter.ModifierType.CONTROL_MASK;
         if (k === Clutter.KEY_Escape) this.close();
         else if (k === Clutter.KEY_F3) this.overview();
+        else if (ctrl && k === Clutter.KEY_k) {
+            this.query('');
+            this.changeMode(this.mode === toolsMode ? 0 : toolsMode);
+        } else if (ctrl && k === Clutter.KEY_c && this.answer?.answer &&
+            !this.entry.clutter_text.get_selection()) this.launch(false);
         else if (k === Clutter.KEY_Return || k === Clutter.KEY_KP_Enter) this.launch(ctrl);
         else if (k === Clutter.KEY_Tab || k === Clutter.KEY_ISO_Left_Tab)
-            this.changeMode((this.mode + (event.get_state() & Clutter.ModifierType.SHIFT_MASK ? 2 : 1)) % 3);
+            this.changeMode((this.mode + (event.get_state() & Clutter.ModifierType.SHIFT_MASK
+                ? modes.length - 1 : 1)) % modes.length);
         else if (k === Clutter.KEY_Up) this.focus(this.selected - this.cols);
         else if (k === Clutter.KEY_Down) this.focus(this.selected + this.cols);
         else if (k === Clutter.KEY_Left && (!this.entry.get_text() || ctrl)) this.focus(this.selected - 1);
@@ -581,7 +697,7 @@ export class Launcher {
         this.motion = null;
         this.root.remove_all_transitions();
         this.root.destroy();
-        this.cat=null;
+        this.answer = this.friend = this.secret = null;
         this.active = this.retiring = this.pageView = this.bands = this.monitor = null;
         this.root = this.card = this.entry = this.grid = this.cells = this.items = this.apps = null;
         this.tabs = this.back = this.next = this.pageLabel = this.run = this.newWindow = null;

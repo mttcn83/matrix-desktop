@@ -1,12 +1,14 @@
 import St from 'gi://St';
+import {PhraseClock} from './phraseClock.js';
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
-import {alignCue,PlaybackSync} from './playbackSync.js';
+import {alignCue,handoff,PlaybackSync} from './playbackSync.js';
 import {led} from './display.js';
 import {LyricSource,recording} from './lyricSource.js';
 
 const center=Clutter.ActorAlign.CENTER;
 const verseHeight=184;
+const cueFadeMs=42;
 const scale=()=>St.ThemeContext.get_for_stage(global.stage).scale_factor;
 const label=(style_class,text='')=>new St.Label({style_class,text,y_align:center});
 const add=(p,...items)=>items.forEach(item=>p.add_child(item));
@@ -46,7 +48,7 @@ export class Lyrics {
         this.drawer=drawer;
         this.player=drawer.player;
         this.source=new LyricSource(drawer.owner,data=>this.receive(data));
-        this.live=new PlaybackSync((index,start)=>this.onVocal(index,start),()=>this.disconnected());
+        this.live=new PlaybackSync((...args)=>this.onVocal(...args),()=>this.disconnected());
         this.settings=drawer.owner.config;
         this.liveTimes=new Map();
         this.lines=[];
@@ -160,9 +162,19 @@ export class Lyrics {
         if (this.manual) return;
         const pausedSeek=this.pausedAt!=null && Math.abs(this.player.position-this.pausedAt)>=.4;
         this.pausedAt=this.player.playing ? null : this.player.position;
-        const moved=this.live.moved(this.player);
+        const revision=this.player.selected?.seekRevision ?? 0;
+        const sought=this.lastSeek!==undefined && revision!==this.lastSeek;
+        this.lastSeek=revision;
+        const moved=sought || this.live.moved(this.player);
         if (moved || pausedSeek) {
-            this.check?.observed.clear();
+            this.phrases?.reset();
+            this.previewing=false;
+            if (this.check) {
+                this.check.observed.clear();
+                this.check.peaks?.clear();
+                // A seek can land in a new verse during a rest period.
+                this.check.ended=undefined;
+            }
             // An untimed line belongs to the audio heard before the seek.
             // Clear its marker even when the next section is silent or paused.
             if (!this.synced && this.liveIndex!=null) {
@@ -196,6 +208,7 @@ export class Lyrics {
             }
             this.useLive=true;
             this.check.started=true;
+            this.check.peaks?.clear();
             if (this.synced) {
                 this.drawer.after('checkEnd',this.check.windowMs(position),()=>{
                     const extra=this.check.confirmationMs(this.player.position*1000);
@@ -204,7 +217,12 @@ export class Lyrics {
                 });
             }
         }
-        if (this.useLive) this.live.sync(this.player,this.lines,this.settings);
+        if (this.useLive) {
+            const lines=this.synced && this.check
+                ? this.check.probeLines(this.player.position*1000) : this.lines;
+            const peaks=!!this.check?.peaks && !this.check.timeline;
+            this.live.sync(this.player,lines,this.settings,peaks,!!this.phrases && !this.synced);
+        }
         else this.live.stop();
     }
 
@@ -248,6 +266,8 @@ export class Lyrics {
         this.drawer.cancel('checkEnd');
         this.live.stop();
         this.check=null;
+        this.lastSeek=undefined;
+        this.previewing=false;
         this.pausedAt=null;
         this.held=null;
         this.useLive=false;
@@ -277,7 +297,9 @@ export class Lyrics {
         const cursor=browsing ? Math.min(this.cursor,data.lines.length-1) : null;
         this.browsing=!!browsing;
         this.liveIndex=null;
-        this.liveTimes.clear();
+        this.phrases=data.live && !data.synced && !data.relative ?
+            new PhraseClock(data.lines,this.source.acousticStarts()) : null;
+        this.liveTimes=this.phrases?.times ?? new Map();
         this.lines=data.lines;
         this.synced=!!(data.synced || this.check?.timeline || this.manual) && this.lines.length>0;
         this.syncPlayback();
@@ -313,7 +335,10 @@ export class Lyrics {
         if (this.status.visible && data.status!=='loading')
             this.setHeight(Math.max(68,this.status.get_preferred_height(-1)[1]/scale()+16));
         if (this.synced) this.tick();
-        else if (this.lines.length) this.display(Math.min(2,Math.floor(this.lines.length/2)));
+        else if (this.lines.length) {
+            this.display(Math.min(2,Math.floor(this.lines.length/2)));
+            this.tick();
+        }
     }
 
     setHeight(height) {
@@ -324,12 +349,22 @@ export class Lyrics {
         this.drawer.fit();
     }
 
-    onVocal(index,start) {
+    onVocal(index,start,anchor,peaks,voice) {
         if (this.manual || !this.root.visible || !this.drawer.opened || !this.player.playing) return;
+        if (voice!==undefined) {
+            if (!this.phrases || this.synced) return;
+            this.phrases.voice=voice;
+            const next=this.phrases.forecast(this.player.position*1000,this.liveIndex);
+            if (next!==null) this.light(next);
+            return;
+        }
+        if (peaks && (!this.check || !this.synced)) return;
         if (this.check) {
-            const shift=this.check.observe(index,start);
+            const earlier=anchor ? this.check.observe(...anchor) : undefined;
+            const shift=peaks ? this.check.observePeaks(peaks) : earlier ?? this.check.observe(index,start);
             if (shift!==undefined) {
-                const previous=this.synced ? this.index : -1;
+                const previous=this.synced ? this.index : null;
+                this.source.rememberTiming(this.check);
                 this.shift=shift;
                 this.synced=true;
                 this.following=!this.browsing;
@@ -337,15 +372,28 @@ export class Lyrics {
                 this.finishCheck(true);
                 this.updateResume();
                 this.tick(previous);
+            } else if (this.synced && !this.check.timeline) {
+                if (this.index===-1 && this.check.heardOpening(index,this.player.position*1000)) {
+                    this.index=0;
+                    this.previewing=true;
+                }
+                if (this.previewing || this.check.observed.size) this.tick();
             }
         }
         if (this.synced) return;
         // Identify a phrase even before its onset is known. Only offer seeking
         // to lines with a measured start during this session.
-        if (start!==undefined && this.liveTimes.get(index)!==start) {
+        if (this.phrases) {
+            if (anchor && this.phrases.measure(...anchor)) this.painted=null;
+            if (this.phrases.measure(index,start)) this.painted=null;
+        } else if (start!==undefined && this.liveTimes.get(index)!==start) {
             this.liveTimes.set(index,start);
             this.painted=null;
         }
+        this.light(index);
+    }
+
+    light(index) {
         const position=this.player.position;
         if (this.liveIndex!=null && index<this.liveIndex && position>=this.lastVocalAt &&
             position-this.lastVocalAt<1.2) return;
@@ -375,27 +423,63 @@ export class Lyrics {
         else this.display(this.liveIndex);
     }
 
-    tick(previous=-1) {
+    tick(previous=null) {
         this.drawer.cancel('cue');
-        if (!this.synced || !this.source.track || !this.drawer.opened) return;
+        if (!this.source.track || !this.drawer.opened) return;
+        if (!this.synced) {
+            if (!this.phrases || !this.liveTimes.size || !this.player.playing ||
+                this.player.selected?.rate!==1) return;
+            const ms=this.player.position*1000;
+            const {current,next}=this.phrases.known(ms);
+            if (current!==null && (this.liveIndex==null || current>this.liveIndex))
+                this.light(current);
+            if (Number.isFinite(next))
+                this.drawer.after('cue',Math.max(1,Math.ceil(next-ms)),()=>this.tick());
+            return;
+        }
+        // Switch the marker at the actual cue. Starting the fade early left
+        // a gap with neither phrase lit, especially visible on short lines.
+        const rate=this.player.selected?.rate;
+        const playing=this.player.playing && rate>0;
         const ms=this.player.position*1000;
         const timeline=this.timeline;
-        const active=cueAt(timeline,ms);
-        // A small correction can put an already visible line just ahead
-        // of the clock. Avoid flashing the previous line. A seek wins.
-        if (previous===active+1 && timeline[previous]?.time-ms<=300)
-            this.held={index:previous,revision:this.player.selected?.revision};
-        if (this.held && (active!==this.held.index-1 ||
-            this.held.revision!==this.player.selected?.revision)) this.held=null;
-        this.index=this.held?.index ?? active;
+        const preview=playing ? this.check?.preview(ms) : null;
+        const revision=this.player.selected?.seekRevision ?? 0;
+        if (previous!==null) {
+            const fade=playing && this.root.mapped && St.Settings.get().enable_animations
+                ? cueFadeMs*rate : 0;
+            this.held=handoff(timeline,previous,ms,fade);
+            if (this.held) this.held.revision=revision;
+        }
+        if (this.held && (ms>=this.held.until || revision!==this.held.revision))
+            this.held=null;
+        let deadline;
+        if (this.held) {
+            this.previewing=false;
+            const {index,deadlines=[]}=this.held;
+            const pending=deadlines.findIndex(t=>t>ms);
+            // A pause can report a position just before the last deadline.
+            // Only a seek may replay a row we have already advanced past.
+            this.index=Math.max(this.index,index+(pending<0 ? deadlines.length : pending));
+            deadline=deadlines[this.index-index];
+        } else {
+            const row=cueAt(timeline,ms-(preview?.shift ?? 0));
+            // Two provisional starts can differ slightly. A new estimate
+            // must not replay a syllable already highlighted while listening.
+            const crossing=this.previewing && playing && this.check?.started &&
+                !this.check.timeline && row<this.index;
+            this.index=crossing ? this.index : row;
+            this.previewing=!!preview || crossing;
+        }
         this.display(this.following ? this.index : this.cursor);
-        const rate=this.player.selected?.rate;
-        const next=timeline[active+1];
-        if (this.player.playing && rate>0 && next) {
+        let next=deadline ?? timeline[this.index+1]?.time;
+        if (preview) next=Math.min(preview.until,(next ?? Infinity)+preview.shift);
+        if (playing && next!==undefined) {
             // One wake-up at the next cue, never a frame loop. Player signals
-            // replace the deadline after pauses, rate changes and seeks.
-            const wait=Math.ceil((next.time-ms)/rate);
-            if (!this.player.length || next.time<=this.player.length*1000)
+            // replace the deadline after pauses, rate changes and seeks. Read
+            // position again so measuring wrapped rows doesn't add latency.
+            const wait=Math.ceil((next-this.player.position*1000)/rate);
+            if (!this.player.length || next<=this.player.length*1000)
                 this.drawer.after('cue',Math.clamp(wait,1,2147483647),()=>this.tick());
         }
     }
@@ -436,6 +520,10 @@ export class Lyrics {
         const timeline=alignCue(this.lines,times,index,this.player.position);
         if (!timeline) return;
         this.stopPlayback();
+        // An explicit correction is a reason not to trust the previous
+        // automatic estimate on the next play. Manual edits stay local.
+        const item=this.source.cache.get(this.source.track.key);
+        if (item) delete item.timing;
         this.manual=timeline;
         this.source.manual={session,lines:this.lines,timeline};
         this.synced=true;
@@ -487,8 +575,7 @@ export class Lyrics {
             b.visible=!!line || before;
             if (!b.visible) { heights.push(0); return b; }
             const active=(this.synced || this.liveIndex!=null) && n===this.index;
-            b.mark.ease({opacity:active ? 255 : 0,duration:anim && existing ? 42 : 0,
-                mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
+            b.mark.opacity=active ? 255 : 0;
             b.copy.text=line?.text || '•  •  •';
             b.copy.set_style('width: '+width+'px;');
             b.can_focus=canSeek && !!line && this.seekTime(n)!==null;
@@ -533,7 +620,7 @@ export class Lyrics {
             b.ease({translation_y:target,
                 duration:anim ? (this.following ? travel : 190) : 0,
                 mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
-            b.ease({opacity,duration:anim ? (active ? 42 : 100) : 0,
+            b.ease({opacity,duration:anim && !active ? cueFadeMs : 0,
                 mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
         });
     }

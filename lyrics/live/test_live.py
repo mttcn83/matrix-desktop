@@ -62,17 +62,23 @@ def check_shifted_phrases(live, network):
 
     # A backward seek clears the forward-only guard and the old onset votes.
     assert follower.push(blocks[0], 16000, .48) is None
-    assert not follower.history and follower.recent is None
+    assert not follower.history and not follower.probes and follower.recent is None
     assert follower.push(blocks[1], 16000, .96) == {"line": 0}
 
 
 def check_fast_phrases(live, network):
     blocks, starts = phrase_blocks(FAST, 240)
     follower = live.Follower(network, [(line, None) for line in FAST])
-    first = {}
+    first, recovered = {}, set()
     for i, block in enumerate(blocks):
         end = (i+1) * .48
         hit = follower.push(block, 16000, end)
+        if hit and "anchor" in hit:
+            previous, onset = hit["anchor"]
+            assert previous < hit["line"], hit
+            assert abs(onset - starts[previous]) < 150, hit
+            assert onset <= end * 1000, hit
+            recovered.add(previous)
         if hit and "start" in hit:
             line = hit["line"]
             assert abs(hit["start"] - starts[line]) < 150, hit
@@ -80,12 +86,37 @@ def check_fast_phrases(live, network):
     # A second 480 ms window can land well into the next phrase. Allow
     # strong openings through early, while requiring independent evidence.
     assert len(first) >= 3, first
+    assert len(recovered) >= 2, recovered
     assert sum(lag < 850 for lag in first.values()) >= 2, first
     # A partial word in an unrelated passage must not provide a timing vote.
     unrelated = live.Follower(network, [(line, None) for line in SHORT])
     for i, block in enumerate(blocks):
         hit = unrelated.push(block, 16000, (i + 1) * .48)
-        assert not hit or "start" not in hit, hit
+        assert not hit or ("start" not in hit and "anchor" not in hit), hit
+
+
+def check_cold_join(live, network):
+    # A live reader can open after the first several words. The part heard
+    # is enough to locate the line, but cannot supply its missing onset.
+    rows = [
+        "The river turns around the corner and winds between the hills along the way",
+        "Did you see the little flowers that started growing near the castle last spring",
+        "Can you find the missing number in the picture when the second light starts blinking",
+    ]
+    for n in (1, 2):
+        blocks, _ = phrase_blocks([" ".join(rows[n].split()[7:])], 188)
+        follower = live.Follower(network, [(line, None) for line in rows])
+        for i, block in enumerate(blocks.reshape(-1, 3840)[:6]):
+            hit = follower.push(block, 16000, 23 + (i + 1) * .24)
+            if hit:
+                break
+        assert hit == {"line": n}, (n, hit)
+
+    # The same interior in two separate lines cannot identify either row.
+    twin = rows[1].replace("Did you see the little flowers", "Listen to the tale of plants")
+    tied = live.Follower(network, [(s, None) for s in (rows[1], twin)])
+    assert tied.recent_line(tied.lines[0][2][-15:]) is None
+    assert tied.interior is None
 
 
 def check_dense_recovery(live, network):
@@ -126,9 +157,19 @@ def check_dense_recovery(live, network):
     assert len(measured) >= 2, hits
     assert all(abs(start - starts[i]) < 120 for i, start in measured.items()), measured
 
+    # Two silent packets at stream startup must not consume the first
+    # high-resolution window. The acoustic clock still includes the silence.
+    import numpy as np
+    follower.reset()
+    for end in (.48, .96):
+        assert follower.push(np.zeros(7680, dtype="float32"), 16000, end) is None
+    assert follower.push(blocks[0], 16000, 1.44) is None
+    assert follower.windows == 0 and len(follower.pcm) == len(blocks[0])
+    match = follower.push(blocks[1], 16000, 1.92)
+    assert match and match['line'] == 1, match
+
     # Opening Lyrics during an intro must still catch the fast first verse.
     # The model receives no timestamps. Known starts are only the test oracle.
-    import numpy as np
     noise = np.stack([np.random.default_rng(i).uniform(-.04, .04, 7680)
                       for i in range(10)]).astype("float32")
     for intro in (np.zeros((8, 7680), dtype="float32"), noise):
@@ -149,6 +190,189 @@ def check_dense_recovery(live, network):
                    for a in offsets for b in offsets), offsets
 
 
+def check_short_openings(live, network):
+    import numpy as np
+
+    def detect(*, extra=(), recent=2., jitter=0, gap=3):
+        lines = [(word, None) for word in ("planetary", *extra)]
+        follower = live.Follower(network, lines)
+        follower.pcm = np.full(32000, .3, dtype=np.float32)
+        if recent is not None:
+            follower.recent = (0, recent)
+        heard = follower.lines[0][2][:5]
+
+        def block(end, first):
+            follower.pcm[:first * 320] = 0
+            follower.pcm[first * 320:] = .3
+            frames = np.array([0, 3, 6, 9, 9 + gap]) + first
+            scores = np.full((99, 32), -12., dtype=np.float32)
+            scores[:, 0] = 0
+            scores[frames, heard] = 12
+            return follower.opening(heard, frames, scores, 320, end)
+
+        assert block(2., 40) is None
+        return block(2.48, 16 + jitter)
+
+    row, onset = detect()
+    assert row == 0 and abs(onset - 800) < 50, onset
+    assert detect(extra=("planetarium",)) is None  # shared opening
+    assert detect(recent=None) is None
+    assert detect(recent=1.) is None
+    assert detect(jitter=3) is None  # overlapping starts differ by 60 ms
+    assert detect(gap=16) is None  # don't bridge an unsupported gap
+
+
+def check_prefix_peaks(live, network):
+    import numpy as np
+
+    # Two rows share the same opening. A third has a split match, while
+    # a missing first token, few matches or short runs must not vote.
+    lines = [(s, None) for s in ("abcdefgh", "abcdefgh", "abcdxfg", "zabcdefgh",
+                                "abcdxy", "abcxdef")]
+    follower = live.Follower(network, lines, peaks=True)
+    follower.pcm = np.ones(16000, dtype=np.float32)
+    heard = follower.lines[0][2]
+    frames = np.arange(5, 5 + len(heard))
+    assert follower.prefix_peaks(heard, frames, 320, 11) == [
+        (1, 10100, 8), (0, 10100, 8), (2, 10100, 6)]
+    # One row can contribute only once even if the first pair occurs twice.
+    repeated = heard[:2] + heard
+    assert follower.prefix_peaks(repeated, np.arange(len(repeated)), 160, 11) == [
+        (1, 10020, 8), (0, 10020, 8), (2, 10020, 6)]
+    crowded = live.Follower(network, lines[:1] * 33, peaks=True)
+    assert not crowded.prefix_peaks(heard, frames, 320, 11)
+    follower.peaks = [(0, 10020, 8)]
+    follower.push(np.zeros(7680, dtype=np.float32), 16000, 11.48)
+    assert not follower.peaks
+    follower.peaks = [(0, 10020, 8)]
+    follower.reset()
+    assert not follower.peaks
+
+
+def check_acoustic_openings(live):
+    """A masked consonant can be a strong second choice on the right path."""
+    import numpy as np
+    from acoustic import Reading, VocalRanker
+
+    ids = list(range(5, 21))
+    lines = [(0, "", ids, []), (1, "", ids[::-1], [])]
+    for step in (.01, .02):
+        ranker = VocalRanker(lines)
+        scores = np.full((round(1.92 / step), 32), -8, dtype=np.float32)
+        scores[:, 0] = 0
+        first = round(.4 / step)
+        scores[first - 2, 4] = 6
+        for i, token in enumerate(ids):
+            frame = first + i * round(.08 / step)
+            scores[frame, token] = 6
+            if i in (0, 1, 4, 9):
+                scores[frame, 21] = 6.5
+        assert scores[first].argmax() != ids[0]
+        readings = ranker.evaluate(scores, step, 10, 11.92)
+        assert readings[0].confirmed and readings[0].peak == 10400, readings
+        assert not readings[1].candidate
+        assert ranker.refine(None, readings, 11.92, 0) == {"line": 0, "start": 10400}
+        assert ranker.refine(None, readings, 11.92, 1) is None
+        ranker.reset()
+        assert not ranker.evaluate(scores, step, 10, 11.92)[0].stable
+        scores[:, 5:] = -np.inf
+        assert not any(r.candidate for r in ranker.evaluate(scores, step, 11, 12.92).values())
+
+    # Exclude identical openings, including one repeated inside the same row.
+    assert not VocalRanker([lines[0], (1, "", ids[:12] + [30], [])]).rows
+    assert not VocalRanker([(0, "", ids + ids, [])]).rows
+    assert not VocalRanker(lines * 129).rows
+    repeated = VocalRanker([(0, "", ids + ids[:10] + [26], [])])
+    assert repeated.refine({"line": 0, "start": 810}, {}, 1.92, 0) == {"line": 0}
+
+    # A contradictory opening may locate the cursor, but cannot retime it.
+    ranker = VocalRanker(lines)
+    weak = {0: Reading(1790, 10, -6, False)}
+    assert ranker.refine({"line": 0, "start": 1230}, weak, 2, 0) == {"line": 0}
+    ranker.reset()
+    assert ranker.refine(None, {0: Reading(1230, 10, 1, False)}, 2.48, 0) is None
+    assert not ranker.pending
+
+
+def check_transitions(live):
+    """Confirm an abrupt change without waiting for a whole second line."""
+    import numpy as np
+    from acoustic import Reading, VocalRanker
+
+    first = list(range(5, 21))
+    second = list(range(21, 31))
+    rows = [(0, "", first, []), (1, "", second, [])]
+    for step in (.01, .02):
+        def read(gap=.04, lines=rows):
+            scores = np.full((round(1.44/step), 32), -10., dtype=np.float32)
+            scores[:, 0] = 0
+            onset = round(.96/step)
+            stride = round(.04/step)
+            # Only the tail of the previous phrase and four new letters.
+            for i, token in enumerate(reversed(first[-9:])):
+                scores[onset - round(gap/step) - i*stride, token] = 10
+            for i, token in enumerate(second[:4]):
+                scores[onset + i*stride, token] = 10
+            return VocalRanker(lines).evaluate(scores, step, 0, 1.44)
+
+        ranked = read()
+        assert ranked[1].confirmed and ranked[1].peak == 960, ranked
+        assert ranked[1].count == 4  # Do not count letters from the previous line.
+        assert not read(.45)[1].candidate
+        assert not read(lines=[rows[0], (2, "", second, [])])[2].candidate
+        rivals = rows + [(2, "", [31] + first[-9:], []),
+                         (3, "", second[:4] + first[:8], [])]
+        assert not any(r.transition for r in read(lines=rivals).values())
+
+        # A unique six-letter phrase, only two letters of which have
+        # arrived. The learned boundary can advance the cursor if the
+        # previous line is known, but cannot make a seek target.
+        short = [(0, "", first, []), (1, "", second[:6], [])]
+        at, stride = round(.9 / step), round(.04 / step)
+        cropped = np.full((at + 3 * stride, 32), -10., dtype=np.float32)
+        cropped[:, 0] = 0
+        for k, token in enumerate(first[-8:][::-1]):
+            cropped[at - (k + 3) * stride, token] = 10
+        for k, token in enumerate(second[:2]):
+            cropped[at + k * stride, token] = 10
+        end = len(cropped) * step
+        ranker = VocalRanker(short)
+        assert 1 not in ranker.evaluate(cropped, step, 0, end)
+        hint = ranker.evaluate(cropped, step, 0, end, 0)
+        assert hint[1].cursor and not hint[1].candidate, hint
+        assert ranker.refine({"line": 0}, hint, end, 0) == {"line": 1}
+        duplicate = VocalRanker(short + [(2, "", second[:6], [])])
+        assert 1 not in duplicate.evaluate(cropped, step, 0, end, 0)
+        cropped[at:, :] = -10
+        cropped[at:, 0] = 0
+        assert 1 not in ranker.evaluate(cropped, step, 0, end, 0)
+
+        # A sparse entrance with no preceding tail in view. The second
+        # window must contain a *new* letter at the same phrase position.
+        sparse = np.full((round(1.56 / step), 32), -10., dtype=np.float32)
+        sparse[:, 0] = 0
+        for k, token in enumerate(second[:4]):
+            sparse[round((.92 + k * .16) / step), token] = 10
+        ranker = VocalRanker(rows)
+        partial = sparse[:round(1.4 / step)]
+        assert not ranker.evaluate(partial, step, 0, 1.4, 0)[1].cursor
+        advanced = ranker.evaluate(sparse, step, 0, 1.56, 0)
+        assert ranker.refine(None, advanced, 1.56, 0) == {"line": 1}
+        ranker.reset()
+        assert not ranker.evaluate(sparse, step, 0, 1.56, 0)[1].cursor
+        assert not ranker.evaluate(sparse, step, .04, 1.60, 0)[1].cursor
+
+    embedded = VocalRanker([(0, "", first, []), (1, "", first[3:12] + second, [])])
+    assert 1 in embedded.ambiguous
+    assert embedded.refine({"line": 1, "start": 960}, {}, 1.44, 0) == {"line": 1}
+    ranker = VocalRanker(rows)
+    votes = {0: Reading(140, 11, 4, False), 1: Reading(960, 4, -1, False, transition=True)}
+    assert ranker.refine({"line": 0}, votes, 1.44, 0) == {
+        "line": 1, "start": 960, "anchor": [0, 140]}
+    hint = {1: Reading(980, 8, -.5, False, cursor=True)}
+    assert ranker.refine({"line": 0}, hint, 1.44, 0) == {"line": 1}
+
+
 class TestLive(unittest.TestCase):
     def test_matches(self):
         subprocess.run([PICO / ".venv/bin/python", "-IB", __file__, str(PICO / "live")],
@@ -159,15 +383,55 @@ def check_matches(target):
     sys.path.insert(0, target)
     import live
     import numpy as np
+    from unittest.mock import patch
+    # Resolve a clean edge more precisely than one model frame. Keep the
+    # original estimate for a continuous mix, sparse click or distant attack.
+    edge = np.zeros(16000, dtype=np.float32)
+    edge[8000:] = .1
+    assert live.attack_time(edge, 4, 3477) == 3500
+    assert live.attack_time(edge, 4, 3513) == 3500
+    assert live.attack_time(edge, 4, 3420) == 3420
+    assert live.attack_time(edge + .01, 4, 3477) == 3477
+    edge[8001:] = 0
+    assert live.attack_time(edge, 4, 3477) == 3477
+    check_acoustic_openings(live)
+    check_transitions(live)
     blocks = synthetic()
     network = live.network()
 
-    def align(lines):
-        follower = live.Follower(network, lines)
-        return [r for i, b in enumerate(blocks) if
-                (r := follower.push(b, 48000, (i + 1) * .48))]
+    # A complete phrase must not tie with the following row just because
+    # the two are adjacent in the decoder's flat token array.
+    ends = live.Follower(network, [(s, None) for s in TEXT + [TEXT[1]]])
+    for i in (0, 2, 3):
+        assert ends.recent_line(ends.lines[i][2]) == ends.lines[i]
+    assert ends.recent_line(ends.lines[1][2]) is None
 
+    # The longer preceding line may win identification while the opening
+    # decoder has already confirmed the next phrase in overlapping windows.
+    scores = np.eye(12, 32, dtype=np.float32)
+    with patch.object(live, 'emissions', return_value=scores), \
+            patch.object(ends, 'identify', return_value={'line': 1, 'start': 1200}), \
+            patch.object(ends, 'opening', return_value=(2, 2150)):
+        hit = ends.push(np.ones(16000, dtype=np.float32), 16000, 2.4)
+        assert hit == {'line': 2, 'start': 2150, 'anchor': [1, 1200]}, hit
+        assert ends.recent == (2, 2.4)
+
+    def align(lines, *, peaks=False):
+        follower = live.Follower(network, lines, peaks=peaks)
+        events, evidence = [], []
+        for i, block in enumerate(blocks):
+            event = follower.push(block, 48000, (i + 1) * .48)
+            if event:
+                events.append(event)
+            assert len(follower.peaks) <= 3
+            evidence.extend(follower.peaks)
+        assert bool(evidence) == peaks
+        return events
+
+    check_prefix_peaks(live, network)
+    check_short_openings(live, network)
     found = align([(s, None) for s in TEXT])
+    assert found == align([(s, None) for s in TEXT], peaks=True)
     assert {r["line"] for r in found} == set(range(4)), found
     assert found == align([(s, 60000 + i * 1000) for i, s in enumerate(TEXT)])
     assert any(r["line"] == 1 and 1800 < r.get("start", 0) < 2500 for r in found)
@@ -176,10 +440,22 @@ def check_matches(target):
     assert 1 in hits and 4 not in hits, hits
     assert not align([("Flowers bloom in early spring", None), ("Fresh vegetables are wonderful", None)])
     follower = live.Follower(network, [(s, None) for s in TEXT])
+    # The sensitivity to gaps stays the same across capture cadences.
+    for ms in ((480, 480, 480), (240,) * 6, (240, 480, 240, 480)):
+        follower.reset()
+        for duration in ms:
+            assert follower.attack_samples == 0
+            follower.activity(False, duration * 16)
+        for duration in reversed(ms):
+            assert follower.attack_samples > 0
+            follower.activity(True, duration * 16)
+        assert follower.attack_samples == 0
+    follower.reset()
     for i in range(8):
         assert follower.push(np.zeros_like(blocks[0]), 48000, (i+1)*.48) is None
     check_shifted_phrases(live, network)
     check_fast_phrases(live, network)
+    check_cold_join(live, network)
     check_dense_recovery(live, network)
 
 

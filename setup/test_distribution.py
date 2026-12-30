@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import distribution as distro
+import quick
 
 
 class PlatformTests(unittest.TestCase):
@@ -65,6 +66,7 @@ class PlatformTests(unittest.TestCase):
 
     def test_fedora(self):
         distro.UBUNTU = False
+        distro.OS = {'ID': 'fedora', 'VERSION_ID': '45'}
         distro.shutil.which.side_effect = lambda tool: None if tool == 'pw-record' else tool
         self.assertEqual(distro.missing_packages({'timing'}), ['pipewire-utils'])
         self.assertEqual(distro.install_command(['pipewire-utils']),
@@ -72,6 +74,147 @@ class PlatformTests(unittest.TestCase):
         self.assertFalse(distro.dock_present())
         self.version.assert_not_called()
         self.query.assert_not_called()
+
+
+class PortableTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(distro, 'UBUNTU', False))
+        self.enterContext(patch.object(distro, 'OS', {'ID': 'arch'}))
+
+    def test_family_aliases_and_commands(self):
+        for system, like, manager, flags in [
+            ('debian', '', 'apt-get', ['--no-remove', 'install']),
+            ('pop', 'ubuntu debian', 'apt-get', ['--no-remove', 'install']),
+            ('nobara', 'fedora', 'dnf', ['install']),
+            ('arch', '', 'pacman', ['-S', '--needed']),
+            ('cachyos', 'arch', 'pacman', ['-S', '--needed']),
+            ('endeavouros', '', 'pacman', ['-S', '--needed']),
+            ('opensuse-tumbleweed', 'suse', 'zypper', ['install']),
+        ]:
+            with self.subTest(system=system):
+                distro.OS.update(ID=system, ID_LIKE=like)
+                self.assertFalse(distro.tested())
+                self.assertEqual(distro.install_command(['fish'], interactive=True),
+                                 ['/usr/bin/' + manager, *flags, 'fish'])
+                for bad in ([], ['--force'], ['fish', '--help'], ['bash -c whoami']):
+                    with self.assertRaises(ValueError):
+                        distro.install_command(bad)
+
+    def test_host_gate(self):
+        with patch.object(distro.platform, 'machine', return_value='x86_64'), \
+                patch.dict(os.environ, XDG_CURRENT_DESKTOP='GNOME'), \
+                patch.object(distro.shutil, 'which', return_value='/usr/bin/gnome-shell'), \
+                patch.object(distro.subprocess, 'check_output') as version:
+            for major in ('50', '51'):
+                version.return_value = f'GNOME Shell {major}.2'
+                distro.check_host()
+            for other in ('GNOME Shell 49.51', 'GNOME Shell 52', 'GNOME Shell 510.0'):
+                version.return_value = other
+                with self.assertRaises(ValueError):
+                    distro.check_host()
+
+    def test_arch_tools_and_profile_boundaries(self):
+        with patch.object(distro.shutil, 'which', return_value=None):
+            self.assertEqual(distro.missing_packages({'timing'}), ['pipewire', 'pipewire-audio', 'wireplumber'])
+            with patch('builtins.print'):
+                self.assertEqual(quick.components('shell'), {'shell', 'shortcuts'})
+                self.assertEqual(quick.components('full'), {
+                    'files', 'defaults', 'terminal', 'profile', 'gtk', 'wallpaper', 'shell', 'shortcuts', 'notes', 'clock'})
+        with patch.object(distro.shutil, 'which', return_value='/usr/bin/present'), \
+                patch.object(distro, 'has_venv', return_value=True):
+            self.assertEqual(distro.timing_tools(), ('python3.14',))
+            self.assertIn('timing', quick.components('shell'))
+
+    def test_minimal_gnome_tour_dependencies(self):
+        absent = {'gnome-control-center', 'gnome-session-quit'}
+        with patch.object(distro.shutil, 'which', side_effect=lambda cmd: None if cmd in absent else cmd):
+            for name, package in [('arch', 'gnome-session'), ('debian', 'gnome-session-bin'),
+                                  ('opensuse-tumbleweed', 'gnome-session'), ('fedora', 'gnome-session')]:
+                with self.subTest(name=name):
+                    distro.OS['ID'] = name
+                    missing = distro.missing_packages({'shell'})
+                    self.assertEqual(missing, ['gnome-control-center', package])
+                    self.assertEqual(distro.install_command(missing)[-2:], missing)
+                    self.assertEqual(distro.missing_packages({'terminal'}), [])
+                    with self.assertRaisesRegex(ValueError, package):
+                        distro.verify_dependencies({'shell'})
+
+    def test_working_venv_preferred_to_missing_ensurepip(self):
+        with patch.object(distro.shutil, 'which', side_effect=lambda cmd: '/usr/bin/' + cmd), \
+                patch.object(distro, 'has_venv', side_effect=lambda cmd: cmd == 'python3.12'):
+            self.assertEqual(distro.venv_python(), 'python3.12')
+            self.assertTrue(distro.timing_available())
+            self.assertIn('timing', quick.components('full'))
+
+    def test_parallel_interpreter_on_tumbleweed_only(self):
+        distro.OS['ID'] = 'opensuse-tumbleweed'
+        with patch.object(distro.shutil, 'which', side_effect=lambda name: None if name.startswith('python') else name), \
+                patch.object(distro, 'automatic', return_value=True) as automatic:
+            self.assertTrue(distro.timing_available())
+            self.assertEqual(distro.missing_packages({'timing'}), ['python314'])
+            self.assertEqual(distro.install_command(['python314'], interactive=True),
+                             ['/usr/bin/zypper', 'install', 'python314'])
+            self.assertEqual(distro.missing_packages({'shell'}), [])
+            automatic.return_value = False
+            self.assertFalse(distro.timing_available())
+            distro.OS['ID'] = 'opensuse-leap'
+            self.assertIsNone(distro.venv_python())
+            with self.assertRaises(ValueError):
+                distro.install_command(['python314'])
+
+    def test_no_previous_folder_handler_and_upgrades(self):
+        from gi.repository import Gio
+        from unittest.mock import Mock
+        record = Mock()
+        record.is_file.return_value = False
+        with patch.object(Gio.AppInfo, 'get_default_for_type') as lookup:
+            lookup.return_value = None
+            self.assertFalse(quick.install.folder_default_available(record))
+            lookup.return_value = Mock()
+            lookup.return_value.get_id.return_value = 'org.gnome.Nautilus.desktop'
+            self.assertTrue(quick.install.folder_default_available(record))
+            lookup.return_value.get_id.return_value = quick.install.APP + '.desktop'
+            self.assertFalse(quick.install.folder_default_available(record))
+            record.is_file.return_value = True
+            record.read_text.return_value = '{"default": "org.gnome.Nautilus.desktop"}'
+            self.assertTrue(quick.install.folder_default_available(record))
+            record.read_text.return_value = '{"default": "org.gnome.Nautilus.desktop", "restored": true}'
+            self.assertFalse(quick.install.folder_default_available(record))
+
+    def test_unrecognized_and_read_only_hosts(self):
+        distro.OS['ID'] = 'unknown'
+        self.assertIsNone(distro.manager())
+        with self.assertRaises(ValueError):
+            distro.install_command(['fish'])
+        with patch.object(distro, 'missing_packages', return_value=[]) as missing, \
+                patch.object(subprocess, 'run') as command:
+            quick.dependencies({'shell'})
+            missing.assert_called_once_with({'setup', 'shell'})
+            missing.return_value = ['gjs']
+            with self.assertRaisesRegex(ValueError, 'gjs'):
+                quick.dependencies({'shell'})
+            command.assert_not_called()
+        distro.OS['ID'] = 'arch'
+        with patch.object(Path, 'is_file', return_value=True), \
+                patch.object(os, 'statvfs') as fs:
+            fs.return_value.f_flag = os.ST_RDONLY
+            self.assertFalse(distro.automatic())
+
+    def test_no_install_if_dependency_transaction_failed(self):
+        with patch.object(distro, 'check_host'), patch.object(os, 'geteuid', return_value=1000), \
+                patch.object(distro, 'automatic', return_value=True), \
+                patch.object(distro, 'timing_available', return_value=True), \
+                patch.object(distro, 'missing_packages', return_value=['gjs']), \
+                patch.object(distro.shutil, 'which', return_value='/usr/bin/sudo'), \
+                patch('builtins.open'), patch('builtins.print'), \
+                patch.object(subprocess, 'run') as command, patch.object(quick.install, 'install') as install:
+            with self.assertRaisesRegex(ValueError, 'gjs'):
+                quick.main('shell')
+            self.assertEqual(command.call_args.args[0], ['sudo', '/usr/bin/pacman', '-S', '--needed', 'gjs'])
+            command.side_effect = subprocess.CalledProcessError(1, 'pacman')
+            with self.assertRaises(subprocess.CalledProcessError):
+                quick.main('shell')
+            install.assert_not_called()
 
 
 if __name__ == '__main__':

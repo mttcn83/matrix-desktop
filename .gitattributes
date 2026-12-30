@@ -5,3 +5,4 @@ docs/screenshots export-ignore
 # The pipe test needs the pinned installer in the checkout.
 /setup/qa-quick.sh export-ignore
 /setup/test_quick.py export-ignore
+/setup/test_profile_prompt.py export-ignore

@@ -1,11 +1,13 @@
 """Exercise the stream guard with synthetic messages, without opening PipeWire."""
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from playback import AudioBlocks, BLOCK, BYTES_PER_SECOND, Graph, LINK, NODE, PLAYERS
+from playback import AudioBlocks, BLOCK, STEADY, QUICK, RAPID, BYTES_PER_SECOND, Graph, LINK, NODE, PLAYERS, emit
 
 
 def packet(*objects):
@@ -34,6 +36,84 @@ def recorder(graph, target=123):
 
 
 class TestAudioBlocks(unittest.TestCase):
+    def test_adaptive_backoff_preserves_order_and_requires_sustained_headroom(self):
+        blocks = AudioBlocks(adaptive=True)
+        a, b, c, d = (bytes([n]) * (BLOCK // 2) for n in range(4))
+        self.assertEqual(blocks.push(a, .24), (a, .24))
+        blocks.measured(.20)
+        self.assertIsNone(blocks.push(b, .48))
+        data, end = blocks.push(c, .72)
+        self.assertEqual(data, b + c)
+        self.assertAlmostEqual(end, .72)
+        for n in range(2):
+            blocks.measured(.10)
+            self.assertIsNone(blocks.push(d, .96 + n * .48))
+            data, end = blocks.push(a, 1.20 + n * .48)
+            self.assertEqual(data, d + a)
+            self.assertAlmostEqual(end, 1.20 + n * .48)
+        blocks.measured(.10)
+        data, end = blocks.push(b, 1.92)
+        self.assertEqual(data, b)
+        self.assertAlmostEqual(end, 1.92)
+
+    def test_rapid_tracking_keeps_sample_order_and_backs_off(self):
+        blocks = AudioBlocks(adaptive=True)
+        for _ in range(5):
+            blocks.measured(.0001)
+        self.assertEqual(blocks.size, QUICK)  # quiet packets are not inference
+        for _ in range(3):
+            blocks.measured(.065)
+        self.assertEqual(blocks.size, RAPID)
+        stream = bytes(range(256)) * (BLOCK // 256)
+        self.assertEqual(blocks.push(stream[:RAPID+320], .17), (stream[:RAPID], .16))
+        blocks.measured(.145)
+        self.assertEqual(blocks.size, QUICK)
+        self.assertTrue(blocks.compact)
+        stop = RAPID + QUICK
+        rest, end = blocks.push(stream[RAPID+320:stop], .40)
+        self.assertEqual(rest, stream[RAPID:stop])
+        self.assertAlmostEqual(end, .40)
+        blocks.measured(.195)
+        self.assertEqual(blocks.size, BLOCK)
+        for _ in range(3):
+            blocks.measured(.065)
+        self.assertFalse(blocks.compact)
+        self.assertEqual(blocks.size, QUICK)
+        blocks.measured(.065)
+        self.assertEqual(blocks.size, RAPID)
+
+    def test_sustained_load_uses_middle_cadence(self):
+        blocks = AudioBlocks(adaptive=True)
+        blocks.measured(.19)
+        self.assertEqual(blocks.size, BLOCK)
+        for cost in (.22, .20, .18):
+            blocks.measured(cost)
+            self.assertEqual(blocks.size, STEADY)
+            self.assertTrue(blocks.compact)
+        blocks.measured(.27)
+        self.assertEqual(blocks.size, BLOCK)
+        for _ in range(3):
+            blocks.measured(.0)
+        self.assertEqual(blocks.size, BLOCK)  # no inference during silence
+        blocks.measured(.20)
+        for _ in range(3):
+            blocks.measured(.12)
+        self.assertEqual(blocks.size, QUICK)
+
+    def test_adaptive_late_reads_merge_contiguous_audio_with_a_limit(self):
+        blocks = AudioBlocks(adaptive=True)
+        a, b, c, d, e = (bytes([n]) * (BLOCK // 2) for n in range(5))
+        blocks.push(a, .24)
+        data, end = blocks.push(b + c + d[:320], .91)
+        self.assertEqual(data, b + c)
+        self.assertAlmostEqual(end, .72)
+        data, end = blocks.push(d[320:], .96)
+        self.assertEqual(data, d)
+        self.assertAlmostEqual(end, .96)
+        data, end = blocks.push(a + b + c + d + e, 2.16)
+        self.assertEqual(data, b + c + d + e)
+        self.assertAlmostEqual(end, 2.16)
+
     def test_delayed_reads_do_not_change_the_playback_clock(self):
         blocks = AudioBlocks()
         raw = bytes(range(256)) * (BLOCK // 256)
@@ -73,6 +153,25 @@ class TestAudioBlocks(unittest.TestCase):
 
 
 class TestNative(unittest.TestCase):
+    def test_activity_is_separate_from_line_matches(self):
+        out = StringIO()
+        with redirect_stdout(out):
+            emit(None, [], 940)
+        self.assertEqual(json.loads(out.getvalue()), {"voice": 940})
+
+    def test_peaks_are_separate_and_optional(self):
+        match = {"line": 7, "start": 2100}
+        peaks = [(9, 2220, 8), (8, 2220, 8)]
+        out = StringIO()
+        with redirect_stdout(out):
+            emit(None, [])
+            emit(match, [])
+            emit(match, peaks)
+            emit(None, peaks)
+        evidence = {"peaks": [[9, 2220, 8], [8, 2220, 8]]}
+        self.assertEqual([json.loads(line) for line in out.getvalue().splitlines()],
+                         [match, match, evidence, evidence])
+
     def test_supported_players(self):
         examples = {
             "spotify": ("Spotify", "spotify"), "brave": ("Brave Browser", "chrome"),

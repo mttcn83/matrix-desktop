@@ -43,3 +43,13 @@
 .tl-run:hover { background-color: #fff; }
 .tl-tab:hover { color: #fff; }
 .tl-command:hover, .tl-escape:hover, .tl-overview:hover, .tl-page:hover { color: #ffffff; background-color: #343434; }
+.tl-result { spacing: 12px; }
+.tl-result.tl-small { spacing: 4px; }
+.tl-kind { font-family: Doto; font-weight: 900; font-size: 18px; color: #ff5346; }
+.tl-value { font-weight: 600; color: #f5f4ef; }
+.tl-help { color: #bab9b5; font-size: 14px; }
+.tl-guide { font-size: 22px; }
+.tl-head.tl-compact { spacing: 6px; padding: 0 3px; }
+.tl-tips { spacing: 8px; font-size: 13px; }
+.tl-key { font-weight: 600; color: #e0dfdb; margin-left: 20px; }
+.tl-tip { color: #aaa9a6; margin-right: 20px; }

@@ -43,7 +43,13 @@ def export(tree, revision):
     if not os.access(tree / "Matrix-Setup", os.X_OK):
         raise SystemExit("Missing executable Matrix-Setup in HEAD")
     required = (
-        "setup/install.py", "setup/wizard.py", "setup/preview.py", "setup/tour.py", "setup/controls.py",
+        "apps/common.py", "apps/style.css", "apps/notes.py", "apps/clock.py",
+        "apps/io.github.mttcn83.MatrixNotes.desktop", "apps/io.github.mttcn83.MatrixClock.desktop",
+        "apps/io.github.mttcn83.MatrixNotes.svg", "apps/io.github.mttcn83.MatrixClock.svg",
+        "setup/install.py", "setup/quick.py", "setup/uninstall.py", "setup/wizard.py", "setup/preview.py", "setup/tour.py", "setup/controls.py",
+        "desktop/tubes@local/calculator.js", "desktop/tubes@local/launcherTools.js",
+        "desktop/tubes@local/visitors.js", "desktop/tubes@local/passage.js",
+        "desktop/tubes@local/updates.js", "desktop/tubes@local/phraseClock.js", "lyrics/live/acoustic.py",
         "desktop/tubes@local/overviewChord.js", "desktop/tubes@local/dock.js", "terminal/koi.py",
         "setup/io.github.mttcn83.MatrixTour.desktop", "setup/io.github.mttcn83.MatrixSettings.desktop",
         "desktop/icons/io.github.mttcn83.MatrixTour.svg", "desktop/icons/io.github.mttcn83.MatrixSettings.svg",
@@ -145,7 +151,7 @@ def main():
     parser.add_argument("output", type=Path, help="New or empty directory outside the checkout")
     parser.add_argument("--model", type=Path, required=True, help="Verified song-v1.zst from the setup bundle")
     parser.add_argument("--experimental", action="store_true",
-                        help="Build the separate experimental Ubuntu GNOME installer archive")
+                        help="Build the experimental GNOME archive for the shared installer")
     args = parser.parse_args()
     dest = args.output.expanduser().resolve()
     model = args.model.expanduser().resolve(strict=True)

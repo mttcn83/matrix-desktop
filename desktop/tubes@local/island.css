@@ -13,6 +13,11 @@
 .tube-content .peak-play { width: 46px; height: 46px; border-radius: 23px; background-color: #e62d23; }
 .tube-content .peak-play:hover, .tube-content .peak-play:focus { background-color: #ff4f3f; }
 .tube-progress { spacing: 8px; }
+.tube-loop { width: 50px; height: 26px; border-radius: 13px; background-color: #191919; color: #deddd9; }
+.tube-loop-label { font-size: 12px; font-weight: 600; }
+.tube-loop:checked { background-color: #421512; color: #ff9188; }
+.tube-loop:hover, .tube-loop:focus { background-color: #343434; color: #ffffff; }
+.tube-loop:checked:hover, .tube-loop:checked:focus { background-color: #9f261a; color: white; }
 .tube-stamp { font-size: 12px; color: #d2d2d2; font-weight: 500; min-width: 28px; }
 .slider.tube-slider { -slider-handle-radius: 5px; height: 34px; }
 .tube-inline { spacing: 9px; }

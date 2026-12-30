@@ -4,7 +4,7 @@ from datetime import datetime
 import os
 import threading
 
-from core import (Adw, Gdk, Gio, GLib, Gtk, HOME, Item, Job, Location, Pango,
+from core import (Adw, Gdk, Gio, GLib, Gtk, HOME, Item, Job, Location, Pango, UsageSession,
                   ROOT, display, file_uri, local, mounts, size, title)
 from widgets import CENTER, END, box, button, clear, icon, label, popup, right_click, scroll
 
@@ -47,7 +47,7 @@ class Browser(Gtk.Box):
         self.window = window
         self.loc = Location('folder', HOME)
         self.back, self.forward = [], []
-        self.worker = self.watch = self.scan = None
+        self.worker = self.watch = self.scan = self.usage = None
         self.pending_refresh = self.serial = 0
         self.disposed = self.largest = self.loading = self.dirty = False
         self.selection = Gtk.MultiSelection.new(Gio.ListStore.new(Item))
@@ -111,6 +111,7 @@ class Browser(Gtk.Box):
             self.navigate(Location(self.loc.kind, self.loc.path.parent), file_uri(self.loc.path))
 
     def reload(self, uris=None):
+        self.drop_usage()
         step = self.snapshot()
         if uris:
             step.selected = {file_uri(local(uri)) for uri in uris}
@@ -119,8 +120,18 @@ class Browser(Gtk.Box):
     def analyze(self, path=None):
         self.navigate(Location('usage', path or self.loc.path))
 
+    def drop_usage(self):
+        if self.usage:
+            self.usage.cancel()
+            self.usage = None
+
     def cancel(self):
         self.serial += 1
+        if self.usage:
+            if self.usage.ready:
+                self.usage.detach()
+            else:
+                self.drop_usage()
         if self.worker:
             self.worker.cancel()
             self.worker = None
@@ -134,6 +145,7 @@ class Browser(Gtk.Box):
         self.busy(False)
 
     def stop(self):
+        self.drop_usage()
         self.cancel()
         self.extras = 'Stopped'
         if self.loc.kind == 'usage':
@@ -144,6 +156,7 @@ class Browser(Gtk.Box):
 
     def close(self):
         self.disposed = True
+        self.drop_usage()
         self.cancel()
         self.view = None
         self.scroller.set_child(None)
@@ -168,6 +181,11 @@ class Browser(Gtk.Box):
         self.cancel()
         self.restore, self.reveal = step, reveal
         self.loc, self.largest, self.scan = step.location, step.largest, None
+        # Keep Back fast after revealing a large file. Ordinary browsing
+        # releases the index, as does going outside the scanned subtree.
+        if self.usage and ((self.loc.kind != 'usage' and not reveal)
+                           or not self.loc.path.is_relative_to(self.usage.root)):
+            self.drop_usage()
         self.extras = ''
         self.page.set_title(self.loc.label)
         self.view = None
@@ -191,8 +209,14 @@ class Browser(Gtk.Box):
             return
         if self.loc.kind == 'usage':
             self.analyzer_header()
-            self.hint.set_text('Measuring allocated space…')
-            args = ['analyze', self.loc.path]
+            if self.usage:
+                self.total.set_text('Opening…')
+                self.hint.set_text('Reading scan…')
+                self.usage.query(self.loc.path)
+            else:
+                self.hint.set_text('Measuring allocated space…')
+                self.usage = UsageSession(self.loc.path, self.receive)
+            return
         else:
             if self.loc.kind == 'search':
                 args = ['search', self.loc.path, self.loc.query]
@@ -230,8 +254,14 @@ class Browser(Gtk.Box):
 
     def receive(self, obj):
         kind = obj['type']
+        if kind == 'miss':
+            # A new folder, another mount or a lost worker needs its own scan.
+            self.drop_usage()
+            self.load(self.restore, self.reveal)
+            return
         if kind == 'progress':
-            self.hint.set_text(f"Scanning   ·   {obj['count']:,} entries   ·   {size(obj['bytes'])}")
+            self.total.set_text(size(obj['bytes']))
+            self.hint.set_text(f"Scanning   ·   {obj['count']:,} entries")
             return
         if kind == 'batch':
             self.store.splice(self.store.get_n_items(), 0, [Item(data) for data in obj['items']])
@@ -241,10 +271,18 @@ class Browser(Gtk.Box):
         self.busy(False)
         self.extras = skip_note(obj)
         if kind == 'error':
+            self.drop_usage()
             clear(self.header)
             self.extras = 'Could not open location'
             self.message('Unable to read this location', obj['message'], 'dialog-warning')
         elif kind == 'usage':
+            if not self.usage.ready:
+                self.drop_usage()
+            else:
+                # Never accumulate a large idle index for every open tab.
+                for tab in self.window.pages():
+                    if tab is not self and not tab.loading:
+                        tab.drop_usage()
             self.scan = obj
             self.show_usage(self.largest, initial=True)
         elif not self.store.get_n_items():
@@ -481,11 +519,14 @@ class Browser(Gtk.Box):
             self.switch.append(btn)
             self.modes.append(btn)
         summary = box(self.total, label('Allocated space', 'caption'), vertical=True, spacing=2)
-        self.header.append(box(summary, self.switch, spacing=12, css='scanhead'))
+        self.rescan = button('Rescan this folder  ·  F5', self.reload, 'view-refresh')
+        self.rescan.set_sensitive(False)
+        self.header.append(box(summary, self.switch, self.rescan, spacing=12, css='scanhead'))
 
     def show_usage(self, largest, initial=False):
         if not self.scan:
             return
+        self.rescan.set_sensitive(True)
         self.largest = largest
         for i, btn in enumerate(self.modes):
             btn.set_sensitive(True)

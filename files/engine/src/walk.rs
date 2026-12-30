@@ -27,11 +27,19 @@ pub enum Operation<'a> {
 }
 
 pub struct Entry<'a> {
-    pub path: &'a Path,
+    pub parent: &'a Path,
+    pub name: &'a OsStr,
     pub stat: &'a Statx,
     pub link: bool,
     pub dir: bool,
     pub top: bool,
+}
+
+pub enum Event<'a> {
+    Entry(Entry<'a>, &'a Stats),
+    // Each analyzed subdirectory has exactly one matching exit, even
+    // when concurrent replacement or a permissions error prevents entry.
+    Leave(&'a Stats),
 }
 
 #[derive(Default)]
@@ -57,7 +65,7 @@ pub fn visit(
     root: &Path,
     operation: Operation<'_>,
     hidden: bool,
-    mut consume: impl FnMut(Entry<'_>) -> io::Result<bool>,
+    mut consume: impl FnMut(Event<'_>) -> io::Result<bool>,
 ) -> io::Result<Stats> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     // Follow a user-selected directory shortcut at the root only.
@@ -76,14 +84,16 @@ pub fn visit(
         let (dir, parent_mount) = stack.last_mut().unwrap();
         let item = match dir.read() {
             Some(Ok(item)) => item,
-            Some(Err(e)) if top => return Err(e.into()),
-            Some(Err(_)) => {
-                stats.skipped += 1;
-                stack.pop();
-                path.pop();
-                continue;
-            }
-            None => {
+            end => {
+                if let Some(Err(e)) = end {
+                    if top {
+                        return Err(e.into());
+                    }
+                    stats.skipped += 1;
+                }
+                if analyzing && !top {
+                    consume(Event::Leave(&stats))?;
+                }
                 stack.pop();
                 path.pop();
                 continue;
@@ -118,11 +128,14 @@ pub fn visit(
         let kind = FileType::from_raw_mode(stat.stx_mode.into());
         let directory = kind == FileType::Directory;
         let link = kind == FileType::Symlink;
-        path.push(OsStr::from_bytes(raw));
+        let component = OsStr::from_bytes(raw);
         if matched {
             let link_dir = link && !analyzing && fs::statat(fd, name, AtFlags::empty())
                 .is_ok_and(|s| FileType::from_raw_mode(s.st_mode) == FileType::Directory);
-            if !consume(Entry { path: &path, stat: &stat, dir: directory || link_dir, link, top })? {
+            let entry = Entry {
+                parent: &path, name: component, stat: &stat, dir: directory || link_dir, link, top,
+            };
+            if !consume(Event::Entry(entry, &stats))? {
                 break;
             }
         }
@@ -137,12 +150,17 @@ pub fn visit(
                 && identity(&actual) == identity(&stat)
                 && seen.insert(identity(&actual))
             {
+                // Only directories change the traversal path. Most files never
+                // need a full pathname when calculating disk usage.
+                path.push(component);
                 stack.push((child, mount));
                 continue;
             }
             stats.skipped += 1;
+            if analyzing {
+                consume(Event::Leave(&stats))?;
+            }
         }
-        path.pop();
     }
     Ok(stats)
 }

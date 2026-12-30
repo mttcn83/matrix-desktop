@@ -43,7 +43,7 @@
       <summary>Use the installed model to generate new line timings</summary>
     </key>
     <key name="lyrics-check-timing" type="b">
-      <default>false</default>
+      <default>true</default>
       <summary>Start with matching timestamps and check their offset against playback</summary>
     </key>
     <key name="lyrics-online" type="b">

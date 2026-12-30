@@ -1,1 +1,12 @@
-{"uuid":"tubes@local","name":"Matrix · Tubes","description":"Floating panel, live system monitor, media, local lyric timing, screenshot feedback, notifications, focus timer, launcher and movable dot clock","shell-version":["50","51"],"settings-schema":"org.gnome.shell.extensions.tubes","version":23,"version-name":"v0.1.5"}
+{
+  "uuid": "tubes@local",
+  "name": "Matrix · Tubes",
+  "description": "Floating island, A–B repeat, lyrics, system monitor, focus timer, notifications, adaptive dock, launcher tools and dot clock",
+  "shell-version": [
+    "50",
+    "51"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.tubes",
+  "version": 24,
+  "version-name": "v1.0.0"
+}

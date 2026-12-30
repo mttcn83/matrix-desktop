@@ -1,5 +1,40 @@
 # Matrix Desktop release notes
 
+## [v1.0.0](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.0) · Rolling
+
+**One installer, two ways to use Matrix.** Choose **1 · Full** for the desktop and native apps or **2 · Shell Only** for the island, launcher, dock, shortcuts and lyrics with your existing tools. Installing Shell Only over Full leaves your other apps in place.
+
+### Try these first
+
+- Open the launcher and press **Ctrl + K**. Jump to the player, focus timer, system monitor, inbox or settings. Type `2 GiB to MB` or `18 * 7`, then press Enter to copy the result. Try a lone `:` if you're curious.
+- In the island, choose **Loop**, play at least a second, then choose **Set B**. The ribbon marks the passage. Choose **A–B ×** to stop. A new track or an outside seek clears the loop. The player must support seeking.
+- Check **About Matrix** in Matrix Settings to see which build GNOME is running. The update button contacts GitHub only when you click it.
+- Watch the launcher selection, the loop marker and the new visitors move. Matrix respects GNOME’s reduced motion preference.
+
+### Included with Full
+
+- **Matrix Notes** saves locally as you type. Pin notes, search text, turn lines into checklists with **Ctrl + Enter**, archive and restore notes or export a text copy.
+- **Matrix Clock** compares cities on a shared time slider. Its stopwatch remembers laps and can copy a split table. Try double-clicking the big clock digits.
+- **Matrix Files** reuses a Disk Usage scan while you drill down. Mounted ISO images no longer appear as storage drives.
+
+### Lyrics
+
+Live matching can pick up distinctive words midway through a line. A small trained classifier checks transitions between quick phrases. The worker adapts its processing cadence to the voice and CPU load. When a recording has no usable cues, Matrix can reuse measured line starts in memory on replay and bridge short, regular runs while it hears vocals.
+
+New installations start with matching timestamps where available and check them against authorized playback. Online lookup and live audio sources still require separate opt-in. On the first play, audio alone can still lag or miss fast or masked vocals. **Shift + click** a timed line to adjust the current playback.
+
+### Install or update
+
+Run inside x86-64 GNOME Shell 50 or 51 as your desktop user.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mttcn83/matrix-desktop/main/install.sh | bash
+```
+
+Sign out and back in to load the updated extensions. Fedora and Experimental setup archives contain the same verified payload. Use Experimental for Ubuntu and other supported GNOME distributions. Standalone extension ZIPs omit the apps and lyric runtime. For a recovery preview, run `~/.local/bin/matrix-uninstall --dry-run`.
+
+This rolling series uses the tag `rolling-v1.0.0` to preserve earlier releases with overlapping version numbers.
+
 ## [v0.1.5](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.5) · Island, dock and lyric timing
 
 The island now stays visible when you rest the pointer against the top edge over a maximized app. This patch also changes how the dock picks apps and how Lyrics recovers after an intro, pause or seek.

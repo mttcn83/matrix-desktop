@@ -1,6 +1,6 @@
 # Matrix Desktop checklist
 
-[Version 0.1.5](https://github.com/mttcn83/matrix-desktop/releases/tag/v0.1.5) is available for Fedora Workstation 45 with GNOME Shell 51.
+[Version 1.0.0](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.0) starts the rolling release series.
 
 ## Next up
 
@@ -8,6 +8,12 @@
 - [ ] Measure live highlighting under CPU load on authorized singing. Compare audio-only timing with **Start with matching timestamps**.
 - [ ] Recheck peak and steady memory on longer sessions. Confirm the worker exits after pausing, closing Lyrics or revoking playback access.
 - [ ] Verify the native audio decoder's patch status for the pinned SoundFile wheel. Use trusted recordings for local matching.
+
+## Shipped in 1.0.0
+
+- [x] Offer Full and Shell Only, a tailored tour and an offline undo command.
+- [x] Add Notes, Clock, launcher tools, visitors, passage repeat and a manual update check.
+- [x] Reuse Disk Usage scans, filter disc images and check lyric timing during fast passages.
 
 ## Shipped in 0.1.5
 

@@ -193,6 +193,38 @@ class LyricsTest(unittest.TestCase):
         self.reply([RECORD, RECORD])
         self.assertTrue(lyrics.lookup(dict(TRACK, album=''))['synced'])
 
+    def test_bad_album_cue_requires_full_same_album_corroboration(self):
+        def sheet(early=False):
+            rows = [f'[00:{i * 4 + 2:02d}]Window {i}' for i in range(12)]
+            if early:
+                rows[7] = '[00:27]Window 7'
+            else:
+                rows.insert(7, '[00:27]')
+            return '\n'.join(rows)
+
+        best = dict(RECORD, syncedLyrics=sheet(True))
+        other = dict(RECORD, syncedLyrics=sheet(), duration=154)
+        a = dict(RECORD, albumName='North', syncedLyrics=sheet())
+        b = dict(a, albumName='South', syncedLyrics='[offset:+60]\n' + sheet())
+        request = dict(TRACK, relative=True)
+        for records in ([best, a, b], [a, b, best]):
+            self.reply(other, records)
+            result = lyrics.lookup(request)
+            self.assertEqual(result['lines'], lyrics.parse(sheet(), 'test')['lines'])
+            self.assertEqual(result['lines'][7], {'time': 27000, 'text': ''})
+        for records in ([best, a, a, other], [best, a, b], [best, a, b, dict(other, duration=159)],
+                        [best, a, b, dict(other, albumName='Another release')],
+                        [best, a, b, dict(other, syncedLyrics=sheet().replace('Window 2', 'Lamp'))],
+                        [best, a, dict(b, artistName='Another band'), other]):
+            self.reply(404, records)
+            self.assertEqual(lyrics.lookup(request)['lines'], lyrics.parse(sheet(True), 'test')['lines'])
+        self.reply(other, [a, b, best])
+        self.assertEqual(lyrics.lookup(TRACK)['lines'], lyrics.parse(sheet(True), 'test')['lines'])
+        # A consistent shift across the entire timeline could be an intro edit.
+        consistent = dict(best, syncedLyrics='[offset:+500]\n' + sheet())
+        self.reply(other, [a, b, consistent])
+        self.assertEqual(lyrics.lookup(request)['lines'][0]['time'], 1500)
+
     def test_browser_without_album_can_keep_consistent_rapid_cues(self):
         # Compilations often differ in punctuation, silence markers and
         # hundredths of a second. Preserve one real, ordered set of cues.
@@ -285,6 +317,17 @@ class LyricsTest(unittest.TestCase):
             result = lyrics.lookup(dict(TRACK, relative=flag))
             self.assertEqual(result['source'], 'lyrics.ovh')
             self.assertNotIn('relative', result)
+
+    def test_relative_outro_clears_without_inventing_an_end(self):
+        for tail, expected in [('', []), ('[01:08]\n[01:09]', [68000]), ('[10:00]', [])]:
+            with self.subTest(tail=tail):
+                record = dict(REFERENCE, syncedLyrics='[00:03]Window\n[01:06.2]Desk\n' + tail)
+                self.reply(404, [record])
+                result = lyrics.lookup(dict(TRACK, relative=True))
+                self.assertEqual(result['relative'], [3000, 66200] + expected)
+                self.assertEqual([row['text'] for row in result['lines']],
+                                 ['Window', 'Desk'] + [''] * len(expected))
+                self.assertFalse(result['synced'])
 
     def test_relative_cue_bounds(self):
         for duration, gap, allowed in [(151.7, 1.3, True), (151.7, 30, True),

@@ -1,4 +1,5 @@
 """Rolling acoustic alignment. No audio/text files, no transcription or network."""
+from collections import Counter
 from difflib import SequenceMatcher
 from statistics import median
 from pathlib import Path
@@ -9,6 +10,7 @@ import run
 run.prepare()
 import numpy as np
 import soxr
+from acoustic import VocalRanker, WIDTH
 from singing.features import ASSETS, PACKED, SR, HOP, session
 from singing.audio import emissions
 from singing.sync import _check_model, _prepare
@@ -17,12 +19,50 @@ from singing.align import _characters, align, NoPathError
 
 def network():
     path = ASSETS / PACKED
-    return session(path, threads=4, digest=_check_model(path, None))
+    digest = _check_model(path, None)
+    if path.suffix != ".json":
+        return session(path, threads=4, digest=digest)
+    # Keep the low-memory export's one-stage-at-a-time lifetime. Shorter
+    # packets otherwise spend much of the extra CPU budget spinning between
+    # operations. Staged verifies each graph and its weights before loading.
+    import onnxruntime as ort
+    from singing.stages import Staged
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 4
+    opts.inter_op_num_threads = 1
+    opts.enable_mem_pattern = False
+    opts.add_session_config_entry("session.disable_prepacking", "1")
+    opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return Staged(path, opts)
+
+
+def attack_time(pcm, end, onset):
+    """Refine a known phoneme only when a clean acoustic edge is visible."""
+    # A frame can straddle silence and the first consonant. In a continuous
+    # mix there is no unique edge, so keep the model estimate unchanged.
+    ms = SR // 1000
+    origin = end * 1000 - len(pcm) / ms
+    center = round((onset - origin) * ms)
+    lo, hi = max(0, center - 76 * ms), min(len(pcm), center + 60 * ms)
+    if hi <= lo:
+        return onset
+    window = np.abs(pcm[lo:hi])
+    sound = np.flatnonzero(window > .001)
+    if not sound.size:
+        return onset
+    edges = sound[np.diff(sound, prepend=-1) >= 36 * ms]
+    if len(edges) != 1:
+        return onset
+    edge = int(edges[0])
+    tail = window[edge:edge + 20 * ms]
+    if abs(lo + edge - center) > 40 * ms or np.count_nonzero(tail > .006) < ms:
+        return onset
+    return max(0, round(origin + (lo + edge) / ms))
 
 
 class Follower:
     """Use distinctive CTC runs to select a line, then refine its first phoneme."""
-    def __init__(self, model, lines):
+    def __init__(self, model, lines, *, peaks=False):
         self.model = model
         self.adjustable = any(i.name == "frame_stride" for i in model.get_inputs())
         self.lines = []
@@ -41,6 +81,25 @@ class Follower:
             self.tokens = np.concatenate([seq for _, _, seq, _ in self.lines], dtype=np.int32)
             self.begins = np.r_[0, np.cumsum(lengths[:-1], dtype=np.intp)]
             self.steps = np.arange(len(self.tokens), dtype=np.int32)
+        # Index distinctive openings separately from the live cursor. A fast
+        # second line can win the cursor before the first onset is confirmed.
+        self.openings = {}
+        self.peak_index = {}
+        self.ranker = VocalRanker(self.lines)
+        self.prefix_counts = Counter(tuple(s[:5]) for _, _, s, _ in self.lines)
+        for line in self.lines:
+            seq = line[2]
+            if len(seq) < 6:
+                continue
+            pair = tuple(seq[:2])
+            if peaks and line[0] not in self.ranker.repeated:
+                # A shared prefix is ambiguous on its own. Keep the row
+                # numbers separate so the caller can reject competing offsets.
+                self.peak_index.setdefault(pair, []).append((line[0], seq[:18]))
+            bucket = self.openings.setdefault(pair, {})
+            prefix = tuple(seq[:12])
+            # A repeated opening cannot independently identify a line.
+            bucket[prefix] = None if prefix in bucket else line
         self.reset()
 
     def recent_line(self, heard):
@@ -54,36 +113,57 @@ class Follower:
             diagonal = row[:-1] + 2 * (self.tokens == label).astype(np.int32) - 1
             advance = np.maximum(diagonal, row[1:] - 1)
             row[1:] = np.maximum(0, np.maximum.accumulate(advance + self.steps) - self.steps)
-        scores = np.maximum.reduceat(row[1:], self.begins)
+        # Deletions can connect two phrases inside the search, but cannot
+        # identify the last phrase heard. Otherwise a perfect line ending
+        # gives the next (unheard) line its score minus one, failing the
+        # two-point ambiguity check even for unique text.
+        scores = np.maximum.reduceat(advance, self.begins)
         best = int(scores.argmax())
         if scores[best] < 8:
             return None
-        if len(scores) > 1 and scores[best] - np.partition(scores, -2)[-2] < 2:
+        margin = scores[best] - np.partition(scores, -2)[-2] if len(scores) > 1 else scores[best]
+        if margin < 2:
             return None  # Ambiguous ending, often a repeated chorus.
+        # A listener can join halfway through a long line. The ranker's
+        # opening only sees WIDTH letters and may have no evidence at all
+        # in that case. Remember a distinctive interior *for this packet*
+        # as cursor evidence only. Never infer when the phrase began.
+        if scores[best] >= 9 and margin >= 3:
+            first = self.begins[best]
+            last = first + len(self.lines[best][2])
+            if advance[first:last].argmax() >= WIDTH:
+                self.interior = self.lines[best][0]
         return self.lines[best]
 
     def reset(self):
+        self.ranker.reset()
         self.pcm = np.empty(0, dtype=np.float32)
+        self.peaks = []
         self.last = None
         self.history = []
+        self.probes = {}
         self.recent = None
+        self.interior = None
         self.dense_until = None
+        self.compact_until = None
         self.windows = 0
-        self.quiet = 0
-        self.attack = 0
+        self.quiet_samples = 0
+        self.attack_samples = 0
 
-    def activity(self, voiced):
-        # Background sound or silence before the voice can exhaust the
-        # initial fine pass. Re-arm on a gap and count only voiced blocks.
+    def activity(self, voiced, samples):
+        # A fine pass trades context for resolution. Re-arm after 1.44 s
+        # of quiet audio, independent of how the capture pipe split it.
+        span = round(1.44 * SR)
         if voiced:
-            self.quiet = 0
-            self.attack = max(0, self.attack-1)
+            self.quiet_samples = 0
+            self.attack_samples = max(0, self.attack_samples - samples)
         else:
-            self.quiet += 1
-            if self.quiet >= 3:
-                self.attack = 3
+            self.quiet_samples = min(span, self.quiet_samples + samples)
+            if self.quiet_samples >= span:
+                self.attack_samples = span
 
-    def push(self, pcm, rate, end):
+    def push(self, pcm, rate, end, *, compact=False):
+        self.peaks = []
         if (pcm.ndim != 1 or not pcm.size or rate <= 0 or not np.isfinite(end)
                 or not np.isfinite(pcm).all()):
             raise ValueError("Expected finite mono audio and a playback position")
@@ -92,19 +172,34 @@ class Follower:
         self.last = end
         if rate != SR:
             pcm = soxr.resample(pcm, rate, SR)
-        # The first two windows are short enough to sample at 10 ms without
+        # Lead-in silence has no phonetic context. Let the first probe see
+        # a full phrase and retain the real end time for every measurement.
+        silent = np.max(np.abs(pcm)) < .0001
+        if silent and not self.pcm.size:
+            self.activity(False, len(pcm))
+            return None
+        # The first three windows are short enough to sample at 10 ms without
         # sacrificing context. At 20 ms rapid consonants can disappear,
         # delaying the first match and hiding the very density we need to
         # measure. Keep to one inference per block, including after seeks.
-        probe = self.adjustable and (self.attack > 0 or (self.windows < 2 and self.recent is None))
+        probe = self.adjustable and (self.attack_samples > 0 or (self.windows < 3 and self.recent is None))
         rapid = probe or (self.dense_until is not None and end < self.dense_until)
         hop = 160 if rapid else HOP
         window = 1.92 if rapid else 2.88
+        # A fast transition can fit in a short window. Keep the surrounding
+        # words for drawn-out vowels and sparse singing even after a match.
+        # Under CPU pressure bound the next pass regardless of density.
+        tracking = self.recent and end - self.recent[1] <= .72
+        dense = self.compact_until is not None and end < self.compact_until
+        if compact or (dense and tracking and len(pcm) < .4 * SR):
+            window = 1.12 if rapid else 1.68
         self.pcm = np.concatenate((self.pcm, pcm))[-round(SR*window):]
-        if np.max(np.abs(pcm)) < .0001:
-            self.activity(False)
+        if silent:
+            self.activity(False, len(pcm))
             return None
-        if len(self.pcm) < SR*.9:
+        # With small blocks, hear a second 240 ms packet immediately.
+        # Keep the first coarse packet for context after a seek.
+        if len(self.pcm) < SR * (.44 if len(pcm) < .4 * SR else .6):
             return None
         try:
             scores = emissions(self.model, self.pcm, hop=hop)
@@ -113,20 +208,179 @@ class Follower:
             return None
         labels = scores.argmax(axis=1)
         frames = np.flatnonzero((labels >= 5) & (labels != np.r_[-1, labels[:-1]]))
-        self.activity(np.count_nonzero(frames >= len(labels)-round(len(pcm)/hop)) >= 3)
-        # A fine probe resolves more letters even at ordinary speeds. Keep
-        # it only if the typical spacing is at most 1.5 coarse frames, or
-        # we lose useful context for longer phrases. Once acquired, allow
-        # brief gaps in a dense verse.
+        # Activity depends on the recent audio, independent of packet size.
+        self.activity(np.count_nonzero(frames >= len(labels)-round(.48*SR/hop)) >= 3, len(pcm))
+        # A very dense passage can arrive while the last slow line is
+        # still recognized. Re-evaluate cadence on the newest audio only.
+        tail = frames[frames >= len(labels) - round(.96*SR/hop)]
+        if len(tail) >= 14:
+            self.compact_until = end + .96
         losing_track = self.recent is None or end - self.recent[1] >= .96
-        if (self.adjustable and (rapid or losing_track) and
-                np.count_nonzero(frames >= len(labels) - round(.96*SR/hop)) >= 16 and
-                (not probe or np.median(np.diff(frames)) * hop <= 1.5 * HOP)):
+        if self.adjustable and (
+                (len(tail) >= 14 and np.median(np.diff(tail)) * hop <= 1.5 * HOP) or
+                (len(tail) >= 16 and (rapid or losing_track) and not probe)):
             self.dense_until = end + 3.36
-        if len(frames) < 6:
+        if len(frames) < 3:
             return None
-        # Match integer IDs, never decode or save an open-ended transcript.
         heard = labels[frames].tolist()
+        previous = self.recent if self.recent and end - self.recent[1] < 3.84 else None
+        ranked = self.ranker.evaluate(scores, hop / SR, end - len(self.pcm) / SR, end,
+                                      previous[0] if previous else None)
+        if self.peak_index:
+            if ranked:
+                peaks = [(r.score, n, r.peak, r.count) for n, r in ranked.items()
+                         if r.candidate and r.count >= 8]
+                self.peaks = [(n, t, size) for _, n, t, size in sorted(peaks, reverse=True)[:3]]
+            else:
+                self.peaks = self.prefix_peaks(heard, frames, hop, end)
+        self.interior = None
+        hit = self._cursor(heard, frames, scores, hop, end) if len(frames) >= 6 else None
+        if hit:
+            n = hit["line"]
+            # A weak, isolated word cannot establish a new cursor. With
+            # context, disallow jumping to a repeated phrase further ahead.
+            reading = ranked.get(n)
+            weak = (not previous and n != self.interior and reading
+                    and reading.count < 4 and reading.score < -3
+                    and not reading.confirmed and "start" not in hit and "anchor" not in hit)
+            if weak or (previous and n > previous[0] + 1 and n in self.ranker.ambiguous):
+                self.recent = previous
+                hit = None
+        floor = self.recent[0] if self.recent and end - self.recent[1] < 3.84 else 0
+        result = self.ranker.refine(hit, ranked, end, floor)
+        if result and "start" in result:
+            result["start"] = attack_time(self.pcm, end, result["start"])
+        if result and "anchor" in result:
+            n, onset = result["anchor"]
+            result["anchor"] = [n, attack_time(self.pcm, end, onset)]
+        if result and (not hit or result["line"] > floor):
+            self.recent = (result["line"], end)
+        return result
+
+    def _cursor(self, heard, frames, scores, hop, end):
+        hit = self.identify(heard, frames, scores, hop, end)
+        anchor = self.opening(heard, frames, scores, hop, end)
+        if anchor is None:
+            return hit
+        n, onset = anchor
+        if hit:
+            if hit["line"] == n:
+                hit.setdefault("start", onset)
+            elif hit["line"] > n:
+                hit["anchor"] = [n, onset]
+            elif n == hit["line"] + 1 and hit.get("start", -1) < onset:
+                # The end of a long line can still win the token search
+                # after two windows have confirmed the next opening. Pass
+                # both starts in order instead of throwing the newer one away.
+                self.recent = (n, end)
+                newer = {"line": n, "start": onset}
+                if "start" in hit:
+                    newer["anchor"] = [hit["line"], hit["start"]]
+                return newer
+            return hit
+        if self.recent and self.recent[0] > n and end - self.recent[1] < 3.84:
+            return {"line": self.recent[0], "anchor": [n, onset]}
+        self.recent = (n, end)
+        return {"line": n, "start": onset}
+
+    def prefix_peaks(self, heard, frames, hop, end):
+        """Return partial opening evidence, never a cursor or a confirmed onset."""
+        start = end - len(self.pcm) / SR
+        matcher = SequenceMatcher(None, [], heard, autojunk=False)
+        candidates = []
+        for pair in set(zip(heard, heard[1:])):
+            bucket = self.peak_index.get(pair)
+            if not bucket or len(bucket) > 32:
+                continue  # Bound work on very common opening syllables.
+            for n, prefix in bucket:
+                matcher.set_seq1(prefix)
+                runs = [b for b in matcher.get_matching_blocks() if b.size >= 2]
+                if not runs or runs[0].a or max(b.size for b in runs) < 4:
+                    continue
+                size = sum(b.size for b in runs)
+                if size < 6:
+                    continue
+                peak = round(1000 * (start + frames[runs[0].b] * hop / SR))
+                if peak >= 0:
+                    candidates.append((size, n, peak))
+        return [(n, peak, size) for size, n, peak in sorted(candidates, reverse=True)[:3]]
+
+    def opening(self, heard, frames, scores, hop, end):
+        """Recover split prefixes using two windows of the same inference stream."""
+        # Keep at most two preceding blocks. Gaps and seeks reset the votes.
+        self.probes = {n: p for n, p in self.probes.items() if end - p[0] < 1.2}
+        current = self.recent[0] if self.recent and end - self.recent[1] < 3.84 else None
+        choices = {}
+        for j in range(len(heard) - 4):
+            bucket = self.openings.get((heard[j], heard[j+1]))
+            if not bucket or len(bucket) > 16:
+                continue  # Too common. Keep the work per window bounded.
+            for entry in bucket.values():
+                if entry is None:
+                    continue
+                n, text, seq, indices = entry
+                if current is not None and abs(n - current) > 2:
+                    continue
+                nearby = current is not None and abs(n - current) <= 1
+                match = SequenceMatcher(None, seq[:16], heard[j:j+17], autojunk=False)
+                runs = [b for b in match.get_matching_blocks() if b.size >= 2]
+                if not runs or runs[0].a or runs[0].b:
+                    continue
+                total = sum(b.size for b in runs)
+                last = runs[-1]
+                quality = total / (max(last.a, last.b) + last.size)
+                # A short prefix on its own is ambiguous. Recover it only
+                # when the joint phrase decoder also places the cursor here
+                # and another window independently heard the same onset.
+                short = (total == 5 and current == n and end - self.recent[1] <= 1.2 and
+                         self.prefix_counts[tuple(seq[:5])] == 1 and
+                         max(last.a, last.b) + last.size <= 7)
+                if ((total < 6 and not short) or max(b.size for b in runs) < 3
+                        or quality < (.50 if nearby else .60)):
+                    continue
+                if not nearby and (total < 7 or runs[0].size < 3):
+                    continue
+                i, k = last.a + last.size - 1, j + last.b + last.size - 1
+                candidate = (total * quality, j, k, text[:indices[i]+1], short)
+                if n not in choices or candidate[0] > choices[n][0]:
+                    choices[n] = candidate
+
+        # Match the onset in the overlapping windows before doing a small
+        # forced alignment. No additional network call or longer PCM history.
+        start = end - len(self.pcm) / SR
+        ready = []
+        for n in sorted(choices, key=lambda n: choices[n][0], reverse=True)[:3]:
+            _, j, k, text, short = choices[n]
+            peak = start + frames[j] * hop / SR
+            prior = self.probes.get(n)
+            self.probes[n] = (end, peak, short)
+            if prior and abs(peak - prior[1]) <= (.05 if short or prior[2] else .08):
+                ready.append((n, j, k, text, peak, short))
+        for n, j, k, text, peak, short in sorted(ready, reverse=True):
+            low = max(0, frames[j] - 5)
+            high = min(len(scores), frames[k] + 6)
+            try:
+                chars = align(scores[low:high], text, self.pcm[low*hop:(high-1)*hop+400],
+                              offset_s=low*hop/SR, hop=hop)
+            except (NoPathError, ValueError):
+                continue
+            if (len(chars) < 5 or chars[0]["confidence"] < .35 or
+                    sum(c["confidence"] > .3 for c in chars) < 5 or
+                    chars[1]["start"] - chars[0]["start"] > .22):
+                continue
+            if short and (chars[0]["confidence"] < .5 or
+                          any(b["start"] - a["start"] > .23 for a, b in zip(chars, chars[1:]))):
+                continue
+            # A common opening word can attach to the preceding line.
+            # Reject paths that bridge a long, unsupported gap to the rest.
+            if any(b["start"] - a["start"] > .32 and min(a["confidence"], b["confidence"]) < .25
+                   for a, b in zip(chars, chars[1:])):
+                continue
+            onset = start + chars[0]["start"]
+            if onset >= 0 and abs(onset - peak) <= .12:
+                return n, round(1000 * onset)
+
+    def identify(self, heard, frames, scores, hop, end):
         matcher = SequenceMatcher(None, [], heard, autojunk=False)
         candidates = []
         start = end - len(self.pcm)/SR

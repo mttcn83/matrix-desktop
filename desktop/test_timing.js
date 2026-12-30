@@ -1,5 +1,6 @@
 // gjs -m desktop/test_timing.js. No player, audio stream or network required.
-import {alignCue,checkedPosition,PlaybackSync,TimingCheck} from './tubes@local/playbackSync.js';
+import GLib from 'gi://GLib';
+import {alignCue,checkedPosition,handoff,PlaybackSync,TimingCheck,vocalEvent} from './tubes@local/playbackSync.js';
 import {LyricSource,recording} from './tubes@local/lyricSource.js';
 
 function expect(actual,expected,message) {
@@ -28,8 +29,58 @@ expect(adjusted[2].time,1830,'preserve next rapid cue');
 expect(times[0],2200,'do not edit source timings');
 expect(alignCue(fast,[null,null,null],1,2),null,'no fabricated cadence');
 expect(alignCue(lines,lines.map(l=>l.time),6,2),null,'ignore silent marker');
+const schedule=delta=>Array.from({length:10},(_,i)=>({time:2000+1100*i+delta}));
+const behind=handoff(schedule(1400),3,5600);
+expect(behind.index,3,'no backwards flash during positive correction');
+expect(behind.until,6700,'retain row until its corrected start');
+const ahead=handoff(schedule(-1400),3,6200);
+expect(ahead.deadlines.join(','),'6200,6650','show both overdue lines in sequence');
+expect(ahead.until,7100,'return to natural deadlines');
+const denseRows=Array.from({length:14},(_,i)=>({time:2000+400*i}));
+// Replaying five obsolete cues here took a full second after calibration.
+expect(handoff(denseRows,1,3800),null,'immediately recover the current fast phrase');
+expect(handoff(denseRows,8,3800),null,'never hold an advanced row over multiple fast phrases');
+const blink=handoff(denseRows,8,3963,42);
+expect(blink.index,8,'avoid a 37 ms flash when retiming just before a cue');
+expect(blink.deadlines[0],4000,'wake at the actual next cue');
+expect(blink.until,4000,'release the old highlight at the real cue');
+expect(handoff(denseRows,-1,3963,42).until,4000,'avoid flashing the first match after a late intro');
+expect(handoff(denseRows,-1,1970,42),null,'let an on-time intro light normally');
+expect(handoff(denseRows,8,3963,0),null,'no deferred switch with animation off');
+expect(handoff(denseRows,8,3900,42),null,'a full fade fits before the next cue');
+const denseStep=handoff(denseRows,1,3180);
+expect(denseStep.deadlines.join(','),'3180,3380','preserve one neighboring transition');
+expect(denseStep.until,3580,'recover at the next natural cue');
+expect(handoff(denseRows,1,3590),null,'no cascade through three stale cues');
+expect(handoff(schedule(0),3,5800),null,'normal schedule');
+expect(handoff(schedule(4200),3,5800),null,'a large edit needs an immediate re-anchor');
+expect(handoff(schedule(-4200),3,5800),null,'never race through a skipped verse');
+expect(handoff(schedule(-1400),-1,6200),null,'no prior highlight');
+
+const chorusRows=['Long green curtains','Windows wide open','Long green curtains','Windows wide open']
+    .map((text,i)=>({text,time:[70000,73500,160000,163500][i]}));
+const chorus=new TimingCheck(chorusRows);
+expect(chorus.probeLines(65000)[2].text,'','exclude unreachable later repeat');
+expect(chorus.probeLines(149000)[0].text,'','exclude unreachable earlier repeat');
+expect(chorus.probeLines(65000)[1].text,chorusRows[1].text,'retain row indices');
+expect(chorus.probeLines(149000)[2].text,chorusRows[2].text,'retain original text');
+expect(chorus.observe(0,70750),undefined,'one repeated line cannot establish timing');
+expect(chorus.observe(1,74250),750,'two disambiguated lines agree');
+expect(new TimingCheck(chorusRows,chorusRows.map(x=>x.time)).cues.size,0,
+    'unknown edition cannot disambiguate chorus by proximity');
+const nearby=new TimingCheck(chorusRows.map((r,i)=>({...r,time:1000*i})));
+expect(nearby.cues.size,0,'keep adjacent refrains ambiguous');
+
 let failures=0;
 const worker=new PlaybackSync(()=>{},()=>failures++);
+const selected={seekRevision:1};
+worker.entry=selected;
+worker.seekRevision=1;
+worker.base=0;
+const shortSeek={selected,position:GLib.get_monotonic_time()/1e6+.25};
+expect(worker.moved(shortSeek),false,'a small clock adjustment preserves measurements');
+selected.seekRevision++;
+expect(worker.moved(shortSeek),true,'explicit 250 ms seek discards in-flight evidence');
 worker.entry={};
 worker.lines=lines;
 worker.disconnect();
@@ -51,6 +102,32 @@ expect(gap.confirmationMs(1400),0,'no open-ended check across long gaps');
 expect(check.delay(0),0,'catch a version that skips the original intro');
 const longIntro=new TimingCheck(lines.map(l=>({...l,time:l.time+25000})));
 expect(longIntro.delay(0),13000,'skip a long intro outside the correction range');
+// A short pickup followed by a noisy verse. The first trustworthy match
+// arrives after the old window would have closed, the next near the refrain.
+const openingTimes=[20440,22900,24860,26580,29010,30990,32750,33610,35130,37620,41980];
+for (const offset of [-1400,1400]) {
+    const pickup=new TimingCheck(openingTimes.map((t,i)=>({
+        text:i ? 'Opening phrase '+String.fromCharCode(97+i) : 'Bright',time:t+offset,
+    })));
+    for (const position of [0,17000]) {
+        const window=pickup.windowMs(position);
+        expect(position+window>=38800,true,'cover both delayed matches for a short pickup');
+        expect(window<=42000,true,'bounded initial check');
+    }
+    expect(pickup.observe(6,32777),undefined,'one phrase cannot move the sheet');
+    expect(pickup.observe(9,37642),25-offset,'recover early and late intro shifts');
+    expect(pickup.timeline[10].time,42005,'move the next cue before its delivery');
+    pickup.finish(38800,true);
+    expect(pickup.windowMs(39000),18000,'no extended recheck after calibration');
+}
+const boundary=new TimingCheck(openingTimes.map((t,i)=>({
+    text:i ? 'Distinct phrase '+String.fromCharCode(97+i) : 'Bright',time:t-4500,
+})));
+boundary.observe(6,32780);
+boundary.observe(6,32777);
+const cutoff=boundary.windowMs(0);
+const grace=boundary.confirmationMs(cutoff);
+expect(cutoff+grace>=38800 && grace<=8400,true,'a missed intervening cue cannot end a stable check early');
 expect(check.delay(15000),0,'allow for an early entrance');
 expect(check.delay(55000),null,'skip unidentifiable phrases');
 expect(check.observe(0),undefined,'ignore unmeasured matches');
@@ -72,6 +149,170 @@ expect(disagreement.observe(1,6800),undefined,'close votes need tighter agreemen
 const brief=new TimingCheck(lines.slice(1,3),[1100,1850]);
 brief.observe(0,1700);
 expect(brief.observe(1,2450),undefined,'short words cannot bypass spacing guard');
+const rapidRows=['Empty shelves','Turn the knob','Small bottle','Broken clock','Warm colors',
+    'Look outside','Green suitcase','Window seat','Yellow street','Morning light',
+    'Lunch at noon','Book of poems','Orange door','Paper airplane','Summer day']
+    .map((text,i)=>({text,time:1300+650*i}));
+const rush=new TimingCheck(rapidRows);
+expect(rush.observe(0,1700),undefined,'short line alone');
+expect(rush.observe(1,2350),undefined,'short pair requires independent repeat evidence');
+expect(rush.observe(0,1700),400,'stable fast pair calibrates');
+expect(rush.timeline[2].time,3000,'next short phrase is scheduled in advance');
+rush.finish(2600,true);
+expect(rush.delay(2600),4000,'recheck during fast verse');
+expect(rush.delay(6600),0,'rest expires before the end of the rapid section');
+const uncertainFast=new TimingCheck(rapidRows,rapidRows.map(l=>l.time));
+uncertainFast.observe(0,1700);
+uncertainFast.observe(0,1701);
+expect(uncertainFast.observe(1,2350),undefined,'unknown edition needs more evidence');
+const disputed=new TimingCheck(rapidRows);
+disputed.observe(0,1700);
+disputed.observe(0,1701);
+expect(disputed.observe(1,2450),undefined,'reject 100 ms disagreement on a short pair');
+const sameOpening=new TimingCheck(rapidRows.map(l=>({...l,text:'A repeated '+l.text})));
+sameOpening.observe(0,1700);
+sameOpening.observe(0,1701);
+expect(sameOpening.observe(1,2350),undefined,'shared opening cannot calibrate a short pair');
+const onlyTwo=new TimingCheck(rapidRows.slice(0,2));
+expect(onlyTwo.delay(0),0,'two usable final phrases can start a check');
+const packet={line:2,start:2800,anchor:[1,1730]};
+const vocal=vocalEvent(packet,4,-.025,4);
+expect(vocal.index,2,'preceding measurement never moves cursor back');
+expect(vocal.start,2775,'current line uses player clock');
+expect(vocal.anchor.join(','),'1,1705','earlier line uses the same clock');
+expect(vocalEvent(packet,4,.45,4),null,'discard entire packet across a seek');
+for (const anchor of [[2,1730],[3,1750],[-1,2200],[1,-5],[1,9100],[1,null],{}])
+    expect(vocalEvent({...packet,anchor},4,0,4).anchor,null,'discard invalid prior onset');
+const fragment={peaks:[[0,18550,8]]};
+expect(vocalEvent(fragment,4,-.05,19).peaks[0].join(','),'0,18500,8','peak clock correction');
+expect(vocalEvent(fragment,4,.45,19),null,'discard peak after seek');
+for (const peaks of [[],[[0,-1,8]],[[1,2000,5]],[[1,2000,20]],[[1,2000]],[[4,2000,8]],[[1,9000,9]]])
+    expect(vocalEvent({peaks},4,0,4),null,'invalid peak packet');
+const fragments=new TimingCheck(lines);
+fragments.observePeaks([[0,18750,6]]);
+expect(fragments.observePeaks([[0,18730,8]]),undefined,'repeated partial still needs a second line');
+expect(fragments.observePeaks([[1,20700,9]]),715,'two overlapping fragments and another opening');
+expect(fragments.observePeaks([[2,21500,10]]),undefined,'never recalibrate using weaker evidence');
+// Full line and partial opening events can arrive in either order.
+const firstFull=new TimingCheck(lines);
+firstFull.observe(0,18700);
+firstFull.observe(0,18710);
+expect(firstFull.observePeaks([[1,20730,8]]),720,'stable line supports another opening');
+const firstPeak=new TimingCheck(lines);
+firstPeak.observePeaks([[1,20730,8]]);
+firstPeak.observePeaks([[1,20710,9]]);
+expect(firstPeak.observe(0,18700),705,'stable opening supports a different line');
+const alternate=new TimingCheck(lines,lines.map(l=>l.time));
+alternate.observe(0,18700);
+alternate.observe(0,18700);
+expect(alternate.observePeaks([[1,20700,9]]),undefined,'fragments cannot time a different edition');
+const weak=new TimingCheck(lines);
+weak.observe(0,18700);
+expect(weak.observePeaks([[1,20700,8]]),undefined,'one reading per line is insufficient');
+weak.observePeaks([[1,20700,9],[2,20720,8]]);
+expect(weak.observe(0,18710),undefined,'discard a contested opening');
+expect(weak.observePeaks([[0,18710,9]]),undefined,'one phrase cannot corroborate itself');
+expect(weak.observePeaks([[1,20700,7]]),undefined,'short fragment');
+expect(weak.observePeaks([[1,20900,9]]),undefined,'inconsistent offset');
+// A coherent, repeated long opening can support a full onset even for
+// offsets over two seconds. Fragments alone must stay in the near window.
+for (const shift of [-3800,3800]) {
+    const large=new TimingCheck(lines);
+    large.observePeaks([[1,20000+shift,11]]);
+    large.observePeaks([[1,20010+shift,12]]);
+    expect(large.observe(0,18000+shift),undefined,'large correction requires repeated full evidence');
+    expect(large.observe(0,18010+shift),shift+10,'strong support for larger intro correction');
+}
+const conflict=new TimingCheck(lines);
+conflict.observe(2,21400);
+conflict.observe(0,18900);
+conflict.observe(0,18910);
+expect(conflict.observePeaks([[1,20920,10]]),undefined,'a lone fragment cannot overrule a conflict');
+expect(conflict.observePeaks([[1,20910,10]]),910,'recover a majority despite one outlier');
+const unsupported=new TimingCheck(lines);
+unsupported.observePeaks([[0,21500,12]]);
+unsupported.observePeaks([[0,21500,12]]);
+unsupported.observePeaks([[1,23500,12]]);
+expect(unsupported.observePeaks([[1,23500,12]]),undefined,'large partial-only shift rejected');
+weak.finish(22000,false);
+expect(weak.observe(0,18900),undefined,'never combine evidence across checks');
+expect(fragments.timeline[2].time,22715,'correct following line');
+for (const [reason,rows] of [
+    ['neither fragment repeats',[[0,18730,8],[1,20700,9]]],
+    ['offsets conflict',[[0,18730,8],[0,18710,9],[1,20900,9]]],
+    ['outside reference window',[[0,20400,8],[0,20400,9],[1,22400,9]]],
+    ['weak evidence',[[0,18730,7],[0,18730,6],[1,20730,9]]],
+]) {
+    const c=new TimingCheck(lines);
+    for (const row of rows) c.observePeaks([row]);
+    expect(c.timeline,undefined,reason);
+}
+const competing=new TimingCheck(lines);
+competing.observePeaks([[0,19000,9],[1,19020,8]]);
+competing.observePeaks([[0,19000,8]]);
+competing.observePeaks([[1,21000,8]]);
+expect(competing.timeline,undefined,'ambiguous phrase cannot count as repeated');
+competing.finish(22000,false);
+expect(competing.peaks.size,0,'no partial votes across listening windows');
+const shortVerse=['A cupboard by the hall','Close the window','Water the fern','']
+    .map((text,i)=>({text,time:[1800,3000,4070,5400][i]}));
+const verse=new TimingCheck(shortVerse);
+expect(verse.observe(0,200),undefined,'early first line cannot move the song');
+expect(verse.observe(0,210),undefined,'a repeated vote is still just one line');
+expect(verse.observe(...vocal.anchor),undefined,'early outlier blocks a bad pair');
+expect(verse.observe(vocal.index,vocal.start),-1295,'recover two matching rapid lines');
+expect(verse.timeline[0].time,210,'retain stable local start for rewind');
+expect(verse.timeline[3].time,4105,'carry silence with the recording, never the outlier');
+expect(shortVerse[0].time,1800,'a later playback keeps the unmodified cues');
+const uncertain=new TimingCheck(shortVerse);
+const pickup=new TimingCheck(shortVerse);
+pickup.started=true;
+pickup.observe(0,1470);
+pickup.observe(0,1475);
+expect(pickup.preview(2100),null,'an isolated pickup error must not move later rows');
+const guide=new TimingCheck(shortVerse);
+guide.started=true;
+expect(guide.heardOpening(0,850),true,'show a recognized first phrase during the lead-in');
+expect(guide.heardOpening(1,850),false,'no skipping to a later phrase on one reading');
+expect(guide.heardOpening(0,1810),false,'use the actual clock once the intro ends');
+expect(guide.observed.size,0,'recognition alone is never a vote');
+const farOpening=new TimingCheck(lines);
+farOpening.started=true;
+expect(farOpening.heardOpening(0,850),false,'ignore a distant opening');
+guide.observe(0,200);
+expect(guide.preview(700),null,'an isolated reading cannot move the marker');
+guide.observe(0,205);
+expect(guide.preview(850).shift,-1595,'repeated full phrase can guide the marker');
+expect(guide.timeline,undefined,'display hints do not change seek targets');
+guide.observe(1,1700);
+expect(guide.preview(3500).shift,-1300,'second supporting phrase outlives the first');
+expect(guide.preview(4900),null,'stop predicting without fresh evidence');
+guide.finish(5500,false);
+expect(guide.preview(2400),null,'discard unfinished preview on close');
+const disputedGuide=new TimingCheck(shortVerse);
+disputedGuide.started=true;
+disputedGuide.observe(0,200);
+disputedGuide.observe(0,200);
+disputedGuide.observe(1,2650);
+expect(disputedGuide.preview(2800),null,'stop predicting on conflicting evidence');
+const relativeGuide=new TimingCheck(shortVerse,shortVerse.map(l=>l.time));
+relativeGuide.started=true;
+expect(relativeGuide.heardOpening(0,900),false,'no lead-in shortcut on an unknown edition');
+relativeGuide.observe(0,200);
+relativeGuide.observe(0,200);
+expect(relativeGuide.preview(900),null,'an unconfirmed edition cannot preview');
+uncertain.observe(0,215);
+uncertain.finish(900,false);
+uncertain.observe(0,210);
+uncertain.observe(1,1705);
+uncertain.observe(2,2775);
+expect(uncertain.timeline[0].time,505,'never pool onset stability across checks');
+const reordered=new TimingCheck(shortVerse,[2000,2190,3260,4300]);
+reordered.observe(0,2300);
+reordered.observe(0,2310);
+reordered.observe(1,2190);
+reordered.observe(2,3260);
+expect(reordered.timeline[0].time,2000,'local timing cannot reorder lines');
 const early=new TimingCheck(lines);
 expect(early.observe(0,17000),undefined,'single early start');
 expect(early.observe(1,19080),-960,'two early starts');
@@ -79,6 +320,11 @@ const noisy=new TimingCheck(lines);
 expect(noisy.observe(0,49000),undefined,'ignore out-of-range offsets');
 expect(noisy.observe(1,19960),undefined,'first valid sample');
 expect(noisy.observe(2,22030),0,'ignore small jitter');
+for (const shift of [-100,80]) {
+    const precise=new TimingCheck(lines);
+    precise.observe(0,18000+shift-10);
+    expect(precise.observe(1,20000+shift+10),shift,'resolve repeatable sub-120 ms offsets');
+}
 expect(lines[0].time,18000,'preserve cache');
 
 // Same words, different intro, gradual drift and a cut in a later verse.
@@ -199,5 +445,56 @@ lookup.stop();
 active.add('lyrics-model');
 lookup.load(track);
 expect(current.lines,lines,'reuse cache only with matching settings');
+lookup.load(track,true);
+expect(lookup.cache.has(track.key),false,'forced reload forgets the saved timeline immediately');
 lookup.stop();
+// An unexpired sheet may retain an automatic correction for its exact
+// recording and player process. Queue identity alone is not sufficient.
+const hooks=new Map();
+const replay=new LyricSource({
+    config:{get_boolean:key=>active.has(key),connect:(key,fn)=>hooks.set(key,fn)},
+    dir:{get_child:()=>({get_path:()=>'/unused'})},
+},()=>{});
+const playerTrack={...track,owner:':1.84',trackId:'/track/4',session:{}};
+const item={data:timed,relative:true,until:Infinity};
+replay.cache.set(track.key,item);
+replay.track=playerTrack;
+const remember=replay.timing(timed);
+remember.observe(0,19400);
+remember.observe(1,21400);
+replay.rememberTiming(remember);
+remember.finish(22000,true);
+const replayCheck=(changes={},sheet=timed)=>{
+    replay.track={...playerTrack,session:{},...changes};
+    return replay.timing(sheet);
+};
+for (const change of [{player:'org.mpris.MediaPlayer2.spotify'},{owner:':1.99'},
+    {trackId:'/track/5'},{key:'another edition'},{audio:'/local.ogg'}])
+    expect(replayCheck(change).timeline,undefined,'recording identity changed');
+expect(replayCheck({}, {...timed,lines:lines.slice()}).timeline,undefined,'replaced sheet');
+item.until=0;
+expect(replayCheck().timeline,undefined,'expired sheet');
+item.until=Infinity;
+const restart=replayCheck();
+expect(restart.timeline[2].time,23400,'correct from the beginning of replay');
+expect(restart.observed.size,0,'never reuse votes');
+expect(restart.delay(19000),0,'fresh check on a replay');
+restart.observe(0,18000);
+expect(restart.observe(1,20000),0,'new recording replaces incorrect remembered shift');
+expect(restart.timeline[2].time,22000,'different performance recovers original time');
+expect(remember.timeline[2].time,23400,'fresh checks cannot mutate prior playback');
+replay.stop();
+hooks.get('changed::lyrics-model')();
+expect(replayCheck().timeline,undefined,'permission changes clear saved timing while closed');
+const weakReplay=replayCheck();
+weakReplay.observe(0,19000);
+weakReplay.observe(1,21160);
+replay.rememberTiming(weakReplay);
+expect(replayCheck().timeline,undefined,'noisy offsets cannot seed a replay');
+const partialPair=replayCheck();
+partialPair.observe(0,19000);
+partialPair.observe(0,19000);
+partialPair.observePeaks([[1,21000,10]]);
+replay.rememberTiming(partialPair);
+expect(replayCheck().timeline,undefined,'partial onsets cannot seed a replay');
 print('Timing checks passed');

@@ -1,0 +1,63 @@
+@media (prefers-contrast: no-preference) {
+  :root {
+    --window-bg-color: #0b0b0b;
+    --window-fg-color: #f5f4ef;
+    --view-bg-color: #0b0b0b;
+    --view-fg-color: #f5f4ef;
+    --sidebar-bg-color: #141414;
+    --sidebar-fg-color: #f5f4ef;
+    --dialog-bg-color: #171717;
+    --dialog-fg-color: #f5f4ef;
+    --active-toggle-bg-color: #373737;
+    --active-toggle-fg-color: white;
+    --accent-bg-color: #d82d20;
+    --accent-fg-color: white;
+    --accent-color: #ff7064;
+  }
+  .library { background-color: #141414; }
+  .snippet { color: #b1b0ac; }
+  .index row:selected { background-color: #2a2a2a; color: #fff; }
+  .index row:hover { background-color: #222; }
+  .index row:selected:hover { background-color: #313131; }
+  .index row:selected {
+    --dot: radial-gradient(circle, #ff5046 1.3px, transparent 1.6px);
+    background-image: var(--dot), var(--dot), var(--dot);
+    background-repeat: no-repeat;
+    background-size: 4px 4px;
+    background-position: 5px calc(50% - 5px), 5px 50%, 5px calc(50% + 5px);
+  }
+  .signal { color: #ff5547; }
+  .writing text { color: #e0dfdb; }
+  .subtle { color: #adadaa; }
+  .clocks scale trough { background-color: #303030; }
+  .clocks scale highlight { background-color: #666; }
+  .clocks scale slider { background-color: #ff4235; border: none; }
+  .meter progress { background-color: #ff4235; }
+}
+window { font-family: Geist, Cantarell, sans-serif; font-size: 14px; }
+.brand { font-family: Doto, monospace; font-weight: 900; font-size: 23px; letter-spacing: 1px; }
+.top { min-height: 54px; padding: 0 8px 0 12px; border-bottom: 1px solid rgb(255 255 255 / 8%); }
+.top .brand { margin: 0 6px; }
+.library { border-right: 1px solid rgb(255 255 255 / 8%); }
+.filters { padding: 13px 13px 8px; }
+.index { background: transparent; margin: 0 8px 12px; }
+.index row { padding: 12px 14px 12px 17px; margin-top: 3px; border-radius: 8px; }
+.note-name { font-weight: 600; }
+.snippet, .subtle { font-size: 13px; }
+.editor { padding: 20px 30px 0; }
+entry.heading { font-weight: 640; font-size: 27px; padding: 7px 4px; }
+.writing { font-size: 16px; padding: 12px 4px; }
+.status { border-top: 1px solid rgb(255 255 255 / 8%); min-height: 42px; padding: 0 20px; }
+.meter trough, .meter progress { min-height: 4px; }
+.meter { min-width: 68px; }
+.clock-title { font-size: 15px; font-weight: 540; margin: 22px 0 6px; }
+.clocks { padding: 0 24px; }
+.clocks scale { margin: 10px 0; }
+.clock-row { border-top: 1px solid rgb(255 255 255 / 9%); padding: 14px 0; }
+.city { font-size: 17px; font-weight: 570; }
+.clock-time, .laps { font-feature-settings: "tnum"; font-size: 18px; font-weight: 500; }
+.clock-time { font-size: 25px; }
+.lap-actions { padding: 14px 0 22px; }
+.lap-actions button { min-width: 85px; }
+.lap-header { padding-bottom: 12px; }
+.clock-readout { margin: 8px 0; }

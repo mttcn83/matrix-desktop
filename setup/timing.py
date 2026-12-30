@@ -35,7 +35,7 @@ def check(target):
             raise ValueError(f'Unrecognized lyric worker at {target}.')
 
 
-def stage(target, tx, progress, *, ubuntu=False):
+def stage(target, tx, progress, *, venv_python=None):
     progress('Preparing the English lyric timing model')
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.matrix-song-', dir=target.parent) as path:
@@ -55,11 +55,10 @@ def stage(target, tx, progress, *, ubuntu=False):
             if proc.returncode:
                 raise RuntimeError('Unable to prepare lyric timing. ' + proc.stderr[-1200:].strip())
 
-        if ubuntu:
-            # Ubuntu 26.04 and 26.10 provide ensurepip via python3.14-venv.
+        if venv_python:
             # Launch pip as a module so it never uses a system Python site.
             env['PIP_CONFIG_FILE'] = os.devnull
-            run(['python3.14', '-IB', '-m', 'venv', '--without-scm-ignore-files', venv])
+            run([venv_python, '-IB', '-m', 'venv', venv])
             pip = [python, '-IB', '-m', 'pip', '--isolated', '--disable-pip-version-check', '--no-input']
             installer = [*pip, 'install', '--no-compile']
         else:
@@ -69,7 +68,7 @@ def stage(target, tx, progress, *, ubuntu=False):
         progress('Installing verified Python dependencies for lyric timing')
         run([*installer, '--require-hashes', '--only-binary', ':all:',
              '--index-url', 'https://pypi.org/simple', '-r', SOURCE/'requirements.lock'])
-        if ubuntu:
+        if venv_python:
             run([*pip, 'check'])
             # Activation scripts and console wrappers embed the temporary
             # directory. This private runtime only invokes bin/python.

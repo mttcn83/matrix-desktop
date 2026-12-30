@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Matrix Notes
+Comment=Write, pin and search local notes and checklists
+Icon=io.github.mttcn83.MatrixNotes
+Exec=/usr/bin/python3 -IB "@SCRIPT@"
+Categories=GNOME;GTK;Utility;TextEditor;
+Keywords=Matrix;Notes;Checklist;Notepad;Tasks;
+StartupNotify=true

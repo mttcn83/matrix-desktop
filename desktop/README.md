@@ -1,12 +1,12 @@
 # Matrix desktop
 
-Matrix adds a dot clock, launcher, media and lyric controls, notification inbox, focus timer and on-demand system monitor to **GNOME Shell**. The [control guide](tubes@local/NOTES.md) covers shortcuts, local files and the optional integrations. The desktop works with or without the companion, app theme and terminal.
+Matrix adds a dot clock, launcher with calculations and conversions, A–B repeat, media and lyric controls, notification inbox, focus timer and on-demand system monitor to **GNOME Shell**. The [control guide](tubes@local/NOTES.md) covers shortcuts, local files and the optional integrations. The desktop works with or without the companion, app theme and terminal.
 
 **[Experimental](../README.md#experimental)** · Ubuntu GNOME support is experimental on 26.04 LTS (Shell 50) and 26.10 (Shell 51). Use Matrix Setup to handle the Ubuntu Dock and per-user settings.
 
 ## Install from the release
 
-You need GNOME Shell 51, the GNOME Extensions CLI and a system `/usr/bin/python3` with PyGObject, GTK 4 and GdkPixbuf. The optional app theme also uses GTK 3. Sensor availability depends on your hardware and drivers.
+You need GNOME Shell 50 or 51, the GNOME Extensions CLI and a system `/usr/bin/python3` with PyGObject, GTK 4 and GdkPixbuf. The optional app theme also uses GTK 3. Sensor availability depends on your hardware and drivers.
 
 1. Check the published checksums and open a terminal in the directory containing the downloaded ZIP files. Run as your desktop user. These commands install the main extension and register the bundled fonts for your account.
 

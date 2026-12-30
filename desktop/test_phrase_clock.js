@@ -1,0 +1,50 @@
+import {PhraseClock} from './tubes@local/phraseClock.js';
+import {vocalEvent} from './tubes@local/playbackSync.js';
+import {LyricSource} from './tubes@local/lyricSource.js';
+
+function check(ok,msg) {
+    if (!ok) throw Error(msg);
+}
+const lines=Array.from({length:7},()=>({text:'Four spoken words here'}));
+const clock=new PhraseClock(lines);
+clock.measure(0,2000);
+clock.measure(1,2820);
+clock.voice=3580;
+check(clock.forecast(3620,1)===null,'insufficient data');
+clock.measure(2,3600);
+check(clock.forecast(4440,2)===null,'quiet section');
+clock.voice=4390;
+check(clock.forecast(4440,2)===3,'short run');
+clock.voice=5200;
+check(clock.forecast(5220,3)===4 && !clock.times.has(3),'no synthetic anchors');
+clock.voice=6000;
+check(clock.forecast(6000,4)===null,'bounded projection');
+check(!clock.measure(2,4300) && !clock.measure(3,3510),'late outlier and reversal');
+check(clock.known(2720).current===0 && clock.known(2720).next===2820,'replay scheduling');
+check(clock.known(6400).current===null,'seek beyond known region');
+clock.reset();
+clock.voice=4400;
+check(clock.forecast(4440,2)===null && clock.known(3601).current===2,'discontinuity');
+clock.measure(0,2000);
+clock.measure(1,2820);
+clock.measure(2,3600);
+clock.lengths[3]=10;
+check(clock.forecast(4440,2)===null,'long verse');
+check(vocalEvent({voice:200},7,.01,.3).voice===210,'playback clock correction');
+check(vocalEvent({voice:200},7,.51,.3)===null && vocalEvent({voice:3000},7,0,.5)===null,'stale voice');
+const track={key:'a',player:'app',owner:':1',trackId:'/a',request:{artist:'band',duration:60}};
+const item={track,data:{lines},until:Infinity};
+const source=Object.assign(Object.create(LyricSource.prototype),{
+    track:{...track},cache:new Map([['a',item]]),original:item.data});
+source.acousticStarts().set(3,4220);
+check(source.acousticStarts().get(3)===4220,'same recording');
+source.track.owner=':2';
+check(!source.acousticStarts().size,'different process');
+source.track.owner=':1';
+item.until=0;
+check(!source.acousticStarts().size,'expired observation');
+const bridge=new PhraseClock(lines,new Map([[1,1800],[2,2600],[4,4240]]));
+check(bridge.known(2930).next===3420 && bridge.known(3550).current===3 && !bridge.times.has(3),'bounded gap');
+bridge.times.set(4,9000);
+check(bridge.known(3550).current===2,'no invented intro');
+print('PASS: acoustic playback, silence, bounds, clock corrections and recording isolation');

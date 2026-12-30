@@ -13,7 +13,10 @@ import sys
 import time
 
 BYTES_PER_SECOND = 2 * 16000  # mono signed 16-bit
-BLOCK = 2 * 7680  # 480 ms
+BLOCK = 2 * 7680  # 480 ms under load
+STEADY = 2 * BLOCK // 3  # 320 ms while recovering
+QUICK = BLOCK // 2  # 240 ms while keeping up
+RAPID = BLOCK // 3  # 160 ms with sustained headroom
 NODE = "PipeWire:Interface:Node"
 LINK = "PipeWire:Interface:Link"
 
@@ -188,9 +191,37 @@ class Graph:
 
 class AudioBlocks:
     """Time the newest complete block by its samples, independent of inference."""
-    def __init__(self):
+    def __init__(self, *, adaptive=False):
         self.pending = bytearray()
         self.previous = self.first = None
+        self.size = QUICK if adaptive else BLOCK
+        self.limit = 2 * BLOCK if adaptive else BLOCK
+        self.fast_runs = 0
+        self.rapid_runs = 0
+        self.compact = False
+
+    def measured(self, seconds):
+        # Leave room to drain the audio pipe and verify graph changes. One
+        # slow inference backs off immediately. Recover only with headroom.
+        if seconds >= .14:
+            self.compact = True
+        elif .001 < seconds < .075:
+            self.compact = False
+        # Empty and silent calls do not establish model throughput.
+        self.fast_runs = self.fast_runs + 1 if .001 < seconds < .15 else 0
+        self.rapid_runs = self.rapid_runs + 1 if .001 < seconds < .09 else 0
+        if seconds >= .26 or (seconds >= .18 and self.size <= QUICK):
+            self.size = BLOCK
+        elif self.size == BLOCK and .15 <= seconds < .24:
+            # A sustained 180–230 ms inference would otherwise get stuck
+            # at 480 ms, long enough to miss a whole rapid phrase.
+            self.size = STEADY
+        elif self.size > QUICK and self.fast_runs >= 3:
+            self.size = QUICK
+        elif self.size == RAPID and seconds >= .13:
+            self.size = QUICK
+        elif self.size == QUICK and self.rapid_runs >= 3:
+            self.size = RAPID
 
     def push(self, data, received):
         self.pending.extend(data)
@@ -200,16 +231,28 @@ class AudioBlocks:
         # small difference between the two device clocks cannot accumulate.
         first = received - len(self.pending) / BYTES_PER_SECOND
         self.first = first if self.first is None else min(self.first, first)
-        if len(self.pending) < BLOCK:
+        if len(self.pending) < self.size:
             return None
-        end = len(self.pending) // BLOCK * BLOCK
+        end = len(self.pending) // self.size * self.size
         start = self.first if self.previous is None else min(self.previous, self.first)
         self.previous = self.first + end / BYTES_PER_SECOND
         self.first = None
-        # Skip older complete blocks if behind, but keep any partial tail.
-        samples = self.pending[end - BLOCK:end]
+        # Fuse late reads into a single contiguous inference. Dropping an
+        # entire intervening block needlessly resets the phrase decoder.
+        # Beyond the bound, favor recent audio and let the decoder reset.
+        samples = self.pending[max(0, end - self.limit):end]
         del self.pending[:end]
         return samples, start + end / BYTES_PER_SECOND
+
+
+def emit(match, peaks, voice=None):
+    # Keep speculative evidence out of the confirmed live cursor protocol.
+    if match:
+        print(json.dumps(match), flush=True)
+    if peaks:
+        print(json.dumps({"peaks": peaks}), flush=True)
+    if voice is not None:
+        print(json.dumps({"voice": voice}), flush=True)
 
 
 def follow(spec):
@@ -225,7 +268,7 @@ def follow(spec):
             not isinstance(s, str) or len(s) > 512 for s, _ in lines):
         raise ValueError("Invalid lyric lines")
     graph = Graph(spec["player"])
-    blocks = AudioBlocks()
+    blocks = AudioBlocks(adaptive=True)
     waiting = 0
     deadline = time.monotonic() + 6
     audio = follower = None
@@ -260,7 +303,7 @@ def follow(spec):
                 gap = waiting - len(block) / BYTES_PER_SECOND
                 waiting = 0
                 if not trusted or gap > .18:
-                    blocks = AudioBlocks()
+                    blocks = AudioBlocks(adaptive=True)
                     if follower is not None:
                         follower.reset()
                 if not trusted:
@@ -271,14 +314,16 @@ def follow(spec):
                     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
                     import live
                     import numpy as np
-                    follower = live.Follower(live.network(), lines)
+                    follower = live.Follower(live.network(), lines, peaks=spec.get("peaks") is True)
                 if packet is None:
                     continue
                 raw, end = packet
                 samples = np.frombuffer(raw, "<i2").astype("float32") / 32768
-                match = follower.push(samples, 16000, origin + end)
-                if match:
-                    print(json.dumps(match), flush=True)
+                started = time.monotonic()
+                match = follower.push(samples, 16000, origin + end, compact=blocks.compact)
+                blocks.measured(time.monotonic() - started)
+                activity = spec.get("activity") is True and follower.quiet_samples == 0 and follower.windows
+                emit(match, follower.peaks, round((origin + end)*1000) if activity else None)
 
 
 if __name__ == "__main__":

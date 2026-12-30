@@ -51,6 +51,14 @@ export function ribbon(slider) {
         leds.queue_repaint();
     }
 
+    let a = null, b = null;
+    root.setRange = (from, to) => {
+        if (a === from && b === to) return;
+        a = from;
+        b = to;
+        pulse();
+        leds.queue_repaint();
+    };
     root.setPlaying = state => {
         if (playing === state) return;
         playing = state;
@@ -162,6 +170,19 @@ export function ribbon(slider) {
                     const radius = pitch * (0.18 + 0.125 * intensity);
                     dot(x, cy - row * pitch, radius);
                     dot(x, cy + row * pitch, radius);
+                }
+            }
+            if (a !== null) {
+                const xAt = v => inset + span * (rtl ? 1 - v : v);
+                const y = cy + 11 * scale;
+                ctx.setSourceRGB(1, .31, .25);
+                dot(xAt(a), y, scale * 2.3);
+                if (b !== null) {
+                    dot(xAt(b), y, scale * 2.3);
+                    ctx.setLineWidth(1.5 * scale);
+                    ctx.moveTo(xAt(a), y);
+                    ctx.lineTo(xAt(b), y);
+                    ctx.stroke();
                 }
             }
             ctx.setSourceRGBA(1, 0.17, 0.13, 0.17 * (1 - pulseTime));

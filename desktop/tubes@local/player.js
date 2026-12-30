@@ -32,10 +32,12 @@ function estimate(entry) {
     return Math.max(0,Math.min(entry.length || Infinity,entry.base+elapsed));
 }
 
-function anchor(entry, seconds) {
+function anchor(entry, seconds, jumped=false) {
     entry.base = Number.isFinite(seconds) ? seconds : 0;
     entry.stamp = now();
     entry.revision++;
+    // A pause invalidates pending D-Bus replies but leaves lyric order intact.
+    if (jumped) entry.seekRevision=(entry.seekRevision ?? 0)+1;
 }
 
 // A player without a running Position clock can return zero or repeat a
@@ -178,7 +180,7 @@ export class Player {
                 entry.seekSignal = proxy.connect('g-signal',(_p,_sender,signal,params)=>{
                     if (signal !== 'Seeked') return;
                     entry.lastSample=null;
-                    anchor(entry,params.deepUnpack()[0]/1e6);
+                    anchor(entry,params.deepUnpack()[0]/1e6,true);
                     if (entry === this.selected) this.onUpdate?.();
                 });
                 this.refresh(entry,null);
@@ -235,11 +237,15 @@ export class Player {
         entry.album = album;
         entry.audio = localAudio(field(data,'xesam:url'));
         entry.status = status;
+        const previousRate = entry.rate;
         entry.rate = read(proxy,'Rate') ?? 1;
         entry.length = Math.max(0,Number(field(data,'mpris:length'))/1e6 || 0);
-        if (switched || transitioned || 'Rate' in (changed ?? {})) {
+        // Repeated Rate notifications still need Position jitter filtering.
+        // Re-anchoring on each one would also defer the next clock check.
+        if (switched || transitioned || entry.rate !== previousRate) {
             const fresh=freshPosition(entry,position);
-            anchor(entry,fresh ? position/1e6 : previous);
+            const seconds=fresh ? position/1e6 : previous;
+            anchor(entry,seconds,switched || status==='Stopped' || Math.abs(seconds-previous)>=.4);
             if (fresh) entry.lastSample=position;
             if (position === undefined && (switched || transitioned) && status !== 'Stopped')
                 this.resync(entry);
@@ -248,7 +254,7 @@ export class Player {
                 ? checkedPosition(position,entry.lastSample,previous,0,entry.rate)
                 : position/1e6;
             entry.lastSample=position;
-            if (seconds!==null) anchor(entry,seconds);
+            if (seconds!==null) anchor(entry,seconds,Math.abs(seconds-previous)>=.4);
         }
         if (transitioned && status === 'Playing') entry.started = now();
         this.update();
@@ -271,7 +277,7 @@ export class Player {
                 : value/1e6+(entry.status==='Playing' && elapsed<=.2 ? elapsed*entry.rate/2 : 0);
             entry.lastSample=value;
             if (seconds===null) return;
-            anchor(entry,seconds);
+            anchor(entry,seconds,seekTarget!==null || Math.abs(seconds-estimate(entry))>=.4);
             if (entry === this.selected) this.onUpdate?.();
         });
     }

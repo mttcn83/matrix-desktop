@@ -12,14 +12,20 @@ import tempfile
 import cursor
 import distribution as distro
 import timing
+import uninstall
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / 'desktop'
 TERMINAL = ROOT / 'terminal'
 FILES = ROOT / 'files'
+APPS = ROOT / 'apps'
+TOOLS = {'notes': 'MatrixNotes', 'clock': 'MatrixClock'}
 EXTENSIONS = {'shell': 'tubes@local', 'shortcuts': 'shortcuts@matrix.local'}
+# New standalone tools must opt in to Full. They must never slip into Shell Only
+# through the wizard’s “Select all” button or a command-line installation.
+SHELL_COMPONENTS = frozenset({'shell', 'shortcuts', 'timing', 'wallpaper', 'gtk'})
 APP = 'io.local.MatrixFiles'
-BUNDLE = 'Matrix-Setup-Experimental-x86_64.tar.gz' if distro.UBUNTU else 'Matrix-Setup-Fedora-x86_64.tar.gz'
+BUNDLE = 'Matrix-Setup-Experimental-x86_64.tar.gz' if distro.OS.get('ID') != 'fedora' else 'Matrix-Setup-Fedora-x86_64.tar.gz'
 # Recognize only exact, unedited files from earlier manual installations.
 LEGACY = {
     'io.github.mttcn83.MatrixSettings.desktop': 'e29d46851dc9a8ff4249c9e6a0dc1a04b516dd92c70af88190b4a910145a999e',
@@ -29,6 +35,15 @@ LEGACY = {
     'picofetch': 'aeb0c3b43d533aaca5a5dea8f2e41feaee1057487cb041560f74c5029d4548df',
     'MatrixDots.ttf': '064bd1da0cbbef89811fdf2af961ac1fd3939669eb6646b6ba51286af9a09f15',
 }
+
+
+def profile_defaults(profile='full') -> set[str]:
+    """Default components for a fresh setup. Return a private, editable set."""
+    if profile == 'full':
+        return {'files', 'terminal', *TOOLS} | SHELL_COMPONENTS
+    if profile == 'shell':
+        return {'shell', 'shortcuts', 'timing'}
+    raise ValueError('Choose Full or Shell Only.')
 
 
 def run(*args, **kwargs):
@@ -67,8 +82,13 @@ def digest(path):
 
 
 class Plan:
-    def __init__(self, selected):
-        self.selected = selected
+    def __init__(self, selected, *, profile='full'):
+        self.selected = frozenset(selected)
+        if profile not in ('full', 'shell'):
+            raise ValueError('Choose Full or Shell Only.')
+        if profile == 'shell' and ('shell' not in self.selected or not self.selected <= SHELL_COMPONENTS):
+            raise ValueError('Shell Only requires the Matrix desktop and excludes standalone apps.')
+        self.setup_profile = profile
         self.home = Path.home()
         self.data = Path(os.getenv('XDG_DATA_HOME') or self.home/'.local/share')
         self.config = Path(os.getenv('XDG_CONFIG_HOME') or self.home/'.config')
@@ -83,7 +103,9 @@ class Plan:
         self.appfile = self.data/f'applications/{APP}.desktop'
         self.icon = self.data/f'icons/hicolor/scalable/apps/{APP}.svg'
         self.launcher = self.bin/'matrix-files'
+        self.uninstaller = self.bin/uninstall.COMMAND
         self.manifest = self.state/'matrix-setup/installed.json'
+        self.tour_profile = self.manifest.with_name('profile')
         self.pico = self.data/'tubes-matrix/pico'
         self.profile = self.state/'matrix-terminal/before.json'
         self.defaults = self.state/'matrix-files/before-default/settings.json'
@@ -102,7 +124,7 @@ class Plan:
             if not dst.is_file():
                 raise ValueError(f'Unexpected item at {dst}.')
             old, new = digest(dst), digest(src)
-            if old == new and (dst.name != 'picofetch' or os.access(dst, os.X_OK)):
+            if old == new and (dst.name not in ('picofetch', uninstall.COMMAND) or os.access(dst, os.X_OK)):
                 return
             if old not in (LEGACY.get(dst.name), self.managed.get(str(dst)), new):
                 raise ValueError(f'Existing file kept at {dst}.')
@@ -111,9 +133,12 @@ class Plan:
     def desktop_apps(self):
         # Replay uses its own small runtime and never needs the extracted installer.
         tour = self.data/'matrix-tour'
+        self.file('shell', (self.setup_profile + '\n').encode(), self.tour_profile)
         for source in (ROOT/'setup/tour.py', ROOT/'setup/controls.py', ROOT/'setup/preview.py',
-                       ROOT/'setup/distribution.py', TERMINAL/'koi.py'):
+                       ROOT/'setup/distribution.py'):
             self.file('shell', source, tour/source.name)
+        if self.setup_profile == 'full':
+            self.file('shell', TERMINAL/'koi.py', tour/'koi.py')
         for app, script in [('MatrixSettings', self.extensions/'tubes@local/settings.js'),
                             ('MatrixTour', tour/'tour.py')]:
             app_id = 'io.github.mttcn83.' + app
@@ -145,13 +170,22 @@ class Plan:
                     self.cursor_files = cursor.verified_files()
                 for filename in ('Geist.ttf', 'Doto.ttf', 'Geist-OFL.txt', 'Doto-OFL.txt'):
                     self.file(name, src/'fonts'/filename, self.fonts/filename)
+        elif name in TOOLS:
+            # Track only shipped programs. User notes and clocks live separately.
+            runtime = self.data/'matrix-apps'
+            for filename in ('common.py', 'style.css', name + '.py'):
+                if runtime/filename not in self.changes:
+                    self.file(name, APPS/filename, runtime/filename)
+            app_id = 'io.github.mttcn83.' + TOOLS[name]
+            icon = APPS/f'{app_id}.svg'
+            self.file(name, icon, self.data/'icons/hicolor/scalable/apps'/icon.name)
+            entry = APPS/f'{app_id}.desktop'
+            self.file(name, desktop_entry(entry, runtime/(name + '.py')), self.data/'applications'/entry.name)
         elif name == 'timing':
             validate(self.pico)
-            if distro.UBUNTU:
-                try:
-                    run('python3.14', '-IB', '-c', 'import ensurepip')
-                except (OSError, RuntimeError):
-                    raise ValueError('Install python3.14-venv to enable the optional lyric model.') from None
+            python = distro.venv_python()
+            if python and not distro.has_venv(python):
+                raise ValueError(f'Install venv and ensurepip for {python} to enable the optional lyric model.')
             timing.check(self.pico)
         elif name == 'wallpaper':
             for filename in ('tubes-d.jxl', 'COPYING', 'CREDITS.md'):
@@ -220,6 +254,7 @@ class Plan:
         self.managed = json.loads(self.manifest.read_text()) if self.manifest.exists() else {}
         if not isinstance(self.managed, dict):
             return [f'Invalid installer record at {self.manifest}.']
+        self.file('restore', ROOT/'setup/uninstall.py', self.uninstaller)
         if 'profile' in self.selected and 'terminal' not in self.selected:
             self.errors.append('Select Terminal to use the Ptyxis profile.')
         if 'defaults' in self.selected and 'files' not in self.selected:
@@ -227,13 +262,13 @@ class Plan:
         if 'timing' in self.selected and 'shell' not in self.selected:
             self.errors.append('Select the Matrix desktop to use lyric timing.')
         requirements = {
-            'timing': (['python3.14'] if distro.UBUNTU else ['uv', 'python3.12']) +
+            'timing': list(distro.timing_tools()) +
                       ['pw-record', 'pw-dump', 'wireplumber'],
             'shell': ['gnome-shell', 'gnome-extensions', 'gjs', 'glib-compile-schemas', 'fc-cache', 'gsettings'],
             'shortcuts': ['gnome-shell', 'glib-compile-schemas', 'gsettings'],
             'files': ['bash', 'desktop-file-validate', 'update-desktop-database'],
             'defaults': ['gsettings'], 'terminal': ['fish'], 'profile': ['ptyxis', 'gsettings'],
-            'gtk': [], 'wallpaper': ['gsettings'],
+            'gtk': [], 'wallpaper': ['gsettings'], 'notes': [], 'clock': [],
         }
         for name in sorted(self.selected):
             if name not in requirements:
@@ -248,26 +283,18 @@ class Plan:
             except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
                 self.conflict(name, error)
         if self.selected.intersection(EXTENSIONS) and shutil.which('gnome-shell'):
-            if distro.UBUNTU:
-                try:
-                    distro.check_host()
-                except (ValueError, OSError, subprocess.SubprocessError) as error:
-                    self.errors.append(str(error))
-            elif not re.search(r'\b51(?:\.|\b)', run('gnome-shell', '--version')):
-                self.errors.append('The desktop extensions require GNOME Shell 51.')
-        if self.selected & {'shell', 'files', 'profile'}:
             try:
-                run('/usr/bin/python3', '-IB', '-c',
-                    "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); "
-                    "from gi.repository import GdkPixbuf, GioUnix")
-            except (OSError, RuntimeError):
-                self.errors.append('Install Python 3 with PyGObject, GTK 4, libadwaita, GdkPixbuf and GioUnix.')
+                distro.check_host()
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                self.errors.append(str(error))
+        if self.selected & {'shell', 'files', 'profile'} and not distro.gtk_ready():
+            self.errors.append('System Python needs PyGObject, Pycairo, GTK 4, libadwaita, PangoCairo, GdkPixbuf and GioUnix.')
         return self.errors
 
 
-def preflight(selected: set[str]) -> list[str]:
+def preflight(selected: set[str], *, profile='full') -> list[str]:
     try:
-        return Plan(selected).prepare()
+        return Plan(selected, profile=profile).prepare()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         return [str(error)]
 
@@ -297,14 +324,14 @@ class Transaction:
         self.paths[path] = original
 
     def save(self):
-        data = {'files': {str(p): old.name if old else None for p, old in self.paths.items()},
+        data = {'version': 2, 'files': {str(p): old.name if old else None for p, old in self.paths.items()},
                 'settings': self.settings}
         (self.backup/'restore.json').write_text(json.dumps(data, indent=2))
 
     def gsettings(self, method, schema, key, *value):
-        folders = {'org.gnome.shell.extensions.tubes': 'tubes@local',
-                   'org.gnome.shell.extensions.matrix-shortcuts': 'shortcuts@matrix.local'}
-        flags = ['--schemadir', DESKTOP/folders[schema]/'schemas'] if schema in folders else []
+        # install_extensions compiles these even when the source has only XML.
+        uuid = uninstall.EXTENSIONS.get(schema)
+        flags = ['--schemadir', self.plan.extensions/uuid/'schemas'] if uuid else []
         return run('gsettings', *flags, method, schema, key, *value)
 
     def get(self, schema, key):
@@ -316,8 +343,25 @@ class Transaction:
         self.get(schema, key)
         self.gsettings('set', schema, key, value)
 
-    def rollback(self):
+    def restore_settings(self, *, extensions):
         failures = []
+        for schema, values in self.settings.items():
+            if (schema in uninstall.EXTENSIONS) != extensions:
+                continue
+            for key, old in values.items():
+                try:
+                    if old is None:
+                        self.gsettings('reset', schema, key)
+                    else:
+                        self.gsettings('set', schema, key, old)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    failures.append(str(error))
+        return failures
+
+    def rollback(self):
+        # Restore tour choices before removing their compiled schemas. Resume
+        # the previous GNOME extension list only once its files are back.
+        failures = self.restore_settings(extensions=True)
         for obj, key in self.reset:
             obj.reset(key)
             obj.sync()
@@ -343,15 +387,7 @@ class Transaction:
                         shutil.copy2(old, path)
             except (OSError, ValueError) as error:
                 failures.append(str(error))
-        for schema, values in self.settings.items():
-            for key, old in values.items():
-                try:
-                    if old is None:
-                        self.gsettings('reset', schema, key)
-                    else:
-                        self.gsettings('set', schema, key, old)
-                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    failures.append(str(error))
+        failures.extend(self.restore_settings(extensions=False))
         if self.plan.appfile in self.paths:
             try:
                 run('update-desktop-database', self.plan.appfile.parent)
@@ -370,7 +406,7 @@ class Transaction:
                     with source.open('rb') as src:
                         shutil.copyfileobj(src, out)
                 out.flush()
-                os.fchmod(out.fileno(), 0o700 if dest.name == 'picofetch' else 0o600)
+                os.fchmod(out.fileno(), 0o700 if dest.name in ('picofetch', uninstall.COMMAND) else 0o600)
                 os.replace(out.name, dest)
             finally:
                 Path(out.name).unlink(missing_ok=True)
@@ -475,7 +511,14 @@ def install_extensions(plan, tx, progress):
             after = [item for item in before if item not in ids]
             if replace_dock and distro.UBUNTU_DOCK not in after:
                 after.append(distro.UBUNTU_DOCK)
+            disabled = set(after)
         else:
+            if 'shell' in plan.selected:
+                docks = {'dash-to-dock@micxgx.gmail.com': 'Dash to Dock',
+                         'dash-to-panel@jderose9.github.com': 'Dash to Panel'}
+                for addon in set(before).difference(disabled):
+                    if addon in docks:
+                        progress(f'Kept {docks[addon]} enabled. If two docks appear, turn it off in Extensions.')
             kept = migrate_shortcuts(plan, tx, before) if 'shortcuts' in plan.selected else before
             if replace_dock:
                 kept = [item for item in kept if item != distro.UBUNTU_DOCK]
@@ -505,18 +548,55 @@ def apply_tour(tx, edits, has_worker):
         tx.set(schema, key, value)
 
 
-def install(selected: set[str], progress, edits=()) -> str | None:
-    plan = Plan(selected)
+def install(selected: set[str], progress, edits=(), *, profile='full') -> str | None:
+    plan = Plan(selected, profile=profile)
+    if os.geteuid() == 0:
+        raise ValueError('Run Matrix Setup as your desktop user, without sudo.')
+    uninstall.safe(plan.manifest.parent)
+    plan.manifest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with uninstall.exclusive(plan.manifest.parent):
+        return _install(plan, progress, edits)
+
+
+def folder_default_available(record):
+    # Check before registering Matrix Files. On minimal GNOME installations
+    # it can become the only folder handler as soon as its launcher appears.
+    from gi.repository import Gio
+    handler = Gio.AppInfo.get_default_for_type('inode/directory', False)
+    previous = handler.get_id() if handler else None
+    if not previous:
+        return False
+    if previous != APP + '.desktop':
+        return True
+    if not record.is_file():
+        return False
+    snapshot = json.loads(record.read_text())
+    return bool(snapshot.get('default') and not snapshot.get('restored'))
+
+
+def _install(plan, progress, edits):
+    selected = plan.selected
     errors = plan.prepare()
     if errors:
         raise ValueError('\n'.join(errors))
+    if 'defaults' in selected and not folder_default_available(plan.defaults):
+        progress('Kept folder preferences unchanged. There is no previous file manager to restore.')
+        selected = plan.selected = selected - {'defaults'}
+    original = uninstall.Snapshot(plan, DESKTOP, {EXTENSIONS[key] for key in selected & EXTENSIONS.keys()})
+    # Setup is additive. Switching profiles never removes existing apps or
+    # resets a user's folder handler, terminal or preferences.
+    if plan.setup_profile == 'shell' and any(
+            str(path) in original.data['files'] and path.exists()
+            for path in (plan.runtime, plan.defaults, plan.bin/'picofetch', plan.profile,
+                         plan.data/'matrix-apps/notes.py', plan.data/'matrix-apps/clock.py')):
+        progress('Kept previously installed extras and their preferences. Shell Only updates the desktop.')
     tx = Transaction(plan)
     existing_worker = (plan.pico/timing.MARKER).is_file()
     try:
         with tempfile.TemporaryDirectory(prefix='matrix-setup-') as temp:
             tmp = Path(temp)
             if 'timing' in selected:
-                timing.stage(plan.pico, tx, progress, ubuntu=distro.UBUNTU)
+                timing.stage(plan.pico, tx, progress, venv_python=distro.venv_python())
             if 'files' in selected:
                 progress('Installing Matrix Files')
                 install_files(plan, tx, tmp)
@@ -526,8 +606,9 @@ def install(selected: set[str], progress, edits=()) -> str | None:
                 if shell.get_user_value('lyrics-local-worker') is None:
                     tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
             apply_tour(tx, edits, existing_worker or 'timing' in selected)
-            names = {'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
-                     'shell': 'desktop apps and fonts', 'wallpaper': 'wallpaper'}
+            names = {'restore': 'the offline uninstaller', 'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
+                     'shell': 'desktop apps and fonts', 'wallpaper': 'wallpaper',
+                     'notes': 'Matrix Notes', 'clock': 'Matrix Clock'}
             previous = None
             for dst, (name, src) in plan.changes.items():
                 if name != previous:
@@ -565,6 +646,7 @@ def install(selected: set[str], progress, edits=()) -> str | None:
                 tx.remember(plan.manifest)
                 plan.manifest.write_text(json.dumps(plan.managed, indent=2))
         tx.save()
+        original.commit(tx)
     except Exception as error:
         failures = tx.rollback()
         if failures:

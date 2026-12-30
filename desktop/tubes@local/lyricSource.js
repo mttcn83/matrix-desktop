@@ -18,7 +18,7 @@ export function recording(entry) {
         localName=key;
     // The path stays outside request, which is the metadata lookup input.
     return {key,app:playbackApp(entry),audio:entry.audio ?? null,
-        player:entry.name,trackId:entry.track,session:entry.session,
+        player:entry.name,owner:entry.proxy?.get_name_owner?.(),trackId:entry.track,session:entry.session,
         request:{title,artist,album,duration,localName}};
 }
 
@@ -46,6 +46,10 @@ export class LyricSource {
         const changeTiming=()=>{
             this.calibration=null;
             this.manual=null;
+            for (const item of this.cache.values()) {
+                delete item.timing;
+                delete item.starts;
+            }
             if (!this.track || !this.original) return;
             this.cancel();
             this.deliver(this.track,this.original);
@@ -83,6 +87,7 @@ export class LyricSource {
 
     load(track,force=false) {
         if (!track || (!force && this.track?.key===track.key && this.track.audio===track.audio &&
+            this.track.owner===track.owner &&
             this.track.player===track.player && this.track.trackId===track.trackId &&
             this.track.session===track.session)) return;
         if (force || this.calibration?.session!==track.session) this.calibration=null;
@@ -91,8 +96,9 @@ export class LyricSource {
         this.track=track;
         this.original=null;
         this.watch();
+        if (force) this.cache.delete(track.key);
         const hit=this.cache.get(track.key);
-        if (!force && hit && hit.relative===this.allowRelative(track) && hit.until>now()) {
+        if (hit && hit.relative===this.allowRelative(track) && hit.until>now()) {
             this.deliver(track,hit.data);
             return;
         }
@@ -141,8 +147,8 @@ export class LyricSource {
         });
     }
 
-    // A confirmed check survives closing the drawer but belongs only to the
-    // exact cached cues and current playback. Never pool votes across opens.
+    // Reuse only confirmed time maps. A new playback has its own votes,
+    // capture window and cooldown, even for a known recording.
     timing(data) {
         const session=this.track?.session;
         const prior=this.calibration;
@@ -154,12 +160,53 @@ export class LyricSource {
         }
         const check=new TimingCheck(data.lines,data.relative,data.extraMs);
         if (data.relative && check.introEnd===null) return null;
+        const {track}=this;
+        const item=this.cache?.get(track?.key);
+        const saved=item?.timing;
+        if (saved && saved.session!==session && item.until>now() &&
+            item.data.lines===data.lines && data.synced && !data.relative &&
+            saved.owner===track.owner && saved.player===track.player &&
+            saved.trackId===track.trackId && !track.audio && this.allowRelative(track)) {
+            check.anchors=saved.anchors.slice();
+            check.shift=saved.shift;
+            check.timeline=data.lines.map((line,i)=>({...line,time:saved.times[i]}));
+            check.replayed=true;
+        }
         this.calibration={session,check};
         return check;
     }
 
-    // Keep the original timeline immutable. A correction belongs to this
-    // playback session, never to a cache shared by different players.
+    // Pair audio-only observations with the exact cached sheet, player
+    // process and track. Dropping a cache entry drops the observations too.
+    acousticStarts() {
+        const t=this.track;
+        const item=this.cache.get(t?.key);
+        if (!item || item.data!==this.original || item.until<=now() ||
+            !t.owner || !t.player || !t.trackId || t.trackId==='/' || t.trackId.endsWith('/NoTrack') ||
+            !t.request.artist || !(t.request.duration>0) || t.audio ||
+            item.track.owner!==t.owner || item.track.player!==t.player || item.track.trackId!==t.trackId)
+            return new Map();
+        return item.starts ??= new Map();
+    }
+
+    rememberTiming(check) {
+        const t=this.track;
+        const item=this.cache.get(t?.key);
+        if (!item || item.until<=now() || this.calibration?.check!==check ||
+            item.data.lines!==check.lines || !item.data.synced || item.data.relative ||
+            !t.session || !t.owner || !t.player || !t.trackId || t.trackId==='/' ||
+            t.trackId==='/org/mpris/MediaPlayer2/TrackList/NoTrack' || t.audio ||
+            !t.request.artist || !t.request.title || !Number.isFinite(t.request.duration) ||
+            t.request.duration<=0 || !this.allowRelative(t)) return;
+        // A corrected edition supersedes any prior guess. Partial matches
+        // and noisy pairs can help this play but never seed another one.
+        delete item.timing;
+        if (!check.timeline || !check.anchors.length || !check.anchors.every(a=>a.reusable)) return;
+        item.timing={player:t.player,owner:t.owner,trackId:t.trackId,session:t.session,
+            anchors:check.anchors.slice(),shift:check.shift,times:check.timeline.map(l=>l.time)};
+    }
+
+    // Keep the original timeline immutable across players and replays.
     deliver(track,data) {
         this.original=data;
         const local=this.settings.get_boolean('lyrics-local-worker');

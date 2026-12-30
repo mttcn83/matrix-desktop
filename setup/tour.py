@@ -19,25 +19,43 @@ from preview import preview, ROOT
 from controls import Preferences, SHORTCUTS
 
 APP_ID = 'io.github.mttcn83.MatrixTour'
+PROFILE_NAMES = {'full': 'Matrix Full', 'shell': 'Shell Only'}
 TOUR = [
     ('Welcome to Matrix',
-     'Use the launcher to find apps, pinned shortcuts and open windows. Drag the dot clock to move it. Click its round display to change faces.',
-     'F3  ·  Overview from the launcher       ←  →  ·  Browse this tour'),
+     'Search for apps and open windows, or try 18 * 7 in the launcher. Drag the dot clock to move it. Click its round display to change faces.',
+     'Ctrl + K  ·  Launcher tools       F3  ·  Overview       ←  →  ·  Browse this tour'),
     ('Inside the island',
      'Click the island to control playback, read notifications or start a focus timer. Open System to check processor load, memory and temperatures.',
      ''),
     ('Choose your shortcuts', '', ''),
     ('Lyrics and timing',
-     'Open Lyrics from the island’s player. Live matching runs only while the reader is open. Choose which apps it can listen to.', ''),
+     'Choose Loop in the player, then Set B to repeat a section. Open Lyrics to follow along. Choose which apps the reader can listen to while open.', ''),
     ('Explore Matrix Files',
      'Compare drives in Disks, then choose Analyze to see what fills one up. In Disk Usage, switch to Largest files and use the arrow beside a result to reveal it in its folder.',
      'Ctrl + U  ·  Disk Usage       Ctrl + Shift + D  ·  Disks       Ctrl + F  ·  Search'),
     ('Meet PicoFetch',
      'Start a Fish session to see your system details alongside the swimming koi. Type to skip the animation. The Matrix profile in Ptyxis leaves your account’s login shell unchanged.',
      'picofetch --swim  ·  Replay the koi       picofetch --mini  ·  Compact report'),
+    ('Notes and Clock',
+     'Keep a checklist beside your work, compare cities before a call or time a lap. Your notes and clock preferences stay on this computer.', ''),
     ('Two ways to tune your desktop',
      'In Quick Settings, use the sliders beside the camera for Matrix and the gear for GNOME.', ''),
 ]
+
+def installed_profile():
+    # The standalone tour is also installed on systems without installer code.
+    marker = Path(GLib.get_user_state_dir())/'matrix-setup/profile'
+    try:
+        name = marker.read_text(encoding='ascii').strip()
+        if name in PROFILE_NAMES:
+            return name
+    except (OSError, UnicodeError):
+        pass
+    # Earlier Full installs shipped the terminal art without a profile marker.
+    if Path(__file__).with_name('koi.py').is_file() or (ROOT/'terminal/koi.py').is_file():
+        return 'full'
+    return 'shell'
+
 
 CSS = b"""
 @media (prefers-contrast: no-preference) {
@@ -96,13 +114,14 @@ def apply_style():
 
 
 class TourWindow(Adw.ApplicationWindow):
-    def __init__(self, application, *, welcome=False, guided=False):
+    def __init__(self, application, *, welcome=False, guided=False, profile=None):
         super().__init__(application=application, title='Matrix Setup' if guided else 'Matrix Tour',
                          default_width=748, default_height=690)
         self.set_size_request(430, 360)
         self.add_css_class('matrix')
         self.guided = guided
         self.welcome = welcome
+        self.profile = profile or installed_profile()
         self.data = Path(GLib.get_user_data_dir())
         self.settings_app = self.data/'gnome-shell/extensions/tubes@local/settings.js'
         self.index = 0
@@ -128,15 +147,21 @@ class TourWindow(Adw.ApplicationWindow):
         self.tour(0)
         self.load_wallpaper()
 
+    @property
+    def steps(self):
+        # Use stable page IDs so switching profiles keeps every staged preference.
+        return (0, 1, 2, 3, len(TOUR)-1) if self.profile == 'shell' else tuple(range(len(TOUR)))
+
     def page_key(self, controller, key, code, state):
         if state & Gtk.accelerator_get_default_mod_mask() or self.pages.get_visible_child_name() != str(self.index):
             return False
         focus = self.get_focus()
-        if focus and focus.get_ancestor(Adw.ToggleGroup):
+        if focus and (focus.get_ancestor(Adw.ToggleGroup) or isinstance(focus, Gtk.CheckButton)):
             return False
         step = {Gdk.KEY_Left: -1, Gdk.KEY_Right: 1}.get(key, 0)
-        if step and 0 <= self.index+step < len(TOUR):
-            self.tour(self.index+step)
+        target = self.steps.index(self.index) + step
+        if step and 0 <= target < len(self.steps):
+            self.tour(self.steps[target])
             return True
         return False
 
@@ -159,17 +184,27 @@ class TourWindow(Adw.ApplicationWindow):
     def add_tour(self):
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-width: 660px'))
         for index, (title, info, keys) in enumerate(TOUR):
+            if not self.guided and index not in self.steps:
+                continue
             content = page()
-            art_index = (0, 1, None, None, 2, 3, 4)[index]
+            art_index = (0, 1, None, None, 2, 3, 5, 4)[index]
             if art_index is not None:
-                art = preview(None, art_index)
+                art = preview(None, art_index, compact=self.guided and index == 0)
                 self.tour_pages.append(art.wallpaper)
                 content.append(art)
+                if self.guided and index == 0:
+                    # Keep both setup options above the fold on small displays.
+                    short = Adw.Breakpoint.new(Adw.BreakpointCondition.parse('max-height: 654px'))
+                    short.add_setter(art, 'visible', False)
+                    self.add_breakpoint(short)
+                    narrow.add_setter(art, 'visible', False)
             heading = label(title, 'title-1')
             heading.set_margin_top(6)
             content.append(heading)
-            if index == 0 and distro.UBUNTU:
+            if index == 0 and distro.NOTICE:
                 content.append(label(distro.NOTICE, 'steps'))
+            if index == 0 and self.guided:
+                content.append(self.profile_picker())
             if info:
                 content.append(label(info, 'description'))
             if keys:
@@ -195,6 +230,8 @@ class TourWindow(Adw.ApplicationWindow):
                 options, sources = self.prefs.lyrics()
                 narrow.add_setter(sources, 'orientation', Gtk.Orientation.VERTICAL)
                 content.append(options)
+            elif index == 6:
+                content.append(self.app_rows())
             elif index == len(TOUR)-1:
                 content.append(self.settings_rows(self.settings_app.is_file()))
                 if self.welcome:
@@ -217,6 +254,31 @@ class TourWindow(Adw.ApplicationWindow):
         link = action(title, callback, 'pill')
         link.set_halign(Gtk.Align.START)
         content.append(link)
+
+    def app_rows(self):
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
+        for name, detail in (
+            ('Notes', 'Pin a note, search its contents or restore it from the archive.'),
+            ('Clock', 'Slide through the day across time zones or copy stopwatch laps.'),
+        ):
+            script = self.data/'matrix-apps'/(name.lower() + '.py')
+            available = not self.guided and script.is_file()
+            if self.guided:
+                detail += ' Included in Full by default.'
+            elif not available:
+                detail = 'Choose Matrix ' + name + ' in guided setup to install it.'
+            row = Adw.ActionRow(title='Matrix ' + name, subtitle=detail, activatable=available)
+            filename = 'io.github.mttcn83.Matrix' + name + '.svg'
+            icon = ROOT/'apps'/filename if self.guided else self.data/'icons/hicolor/scalable/apps'/filename
+            image = Gtk.Image.new_from_file(str(icon)) if icon.is_file() else Gtk.Image(icon_name='application-x-executable-symbolic')
+            image.set_pixel_size(48)
+            row.add_prefix(image)
+            if available:
+                row.add_suffix(Gtk.Image(icon_name='go-next-symbolic'))
+                row.connect('activated', lambda _, title=name, path=script:
+                            self.launch('Matrix ' + title, ['/usr/bin/python3', '-IB', str(path)]))
+            rows.append(row)
+        return rows
 
     def settings_rows(self, installed):
         sliders = self.settings_app.with_name('sliders.svg')
@@ -249,17 +311,19 @@ class TourWindow(Adw.ApplicationWindow):
     def tour(self, index):
         self.index = index
         self.pages.set_visible_child_name(str(index))
-        items = [label(f'{index+1}  /  {len(TOUR)}', 'steps')]
-        if index:
-            items.append(action('Back', lambda: self.tour(index-1)))
+        steps = self.steps
+        position = steps.index(index)
+        items = [label(f'{position+1}  /  {len(steps)}', 'steps')]
+        if position:
+            items.append(action('Back', lambda: self.tour(steps[position-1])))
         items.append(None)
-        if index + 1 < len(TOUR):
+        if position + 1 < len(steps):
             if self.guided:
                 items.append(action('Choose components', self.choices))
-            elif index < len(TOUR)-2:
-                items.append(action('Skip to settings', lambda: self.tour(len(TOUR)-1)))
+            elif position < len(steps)-2:
+                items.append(action('Skip to settings', lambda: self.tour(steps[-1])))
             items.append(action('Take the tour' if not index else 'Next',
-                                lambda: self.tour(index+1), 'suggested-action'))
+                                lambda: self.tour(steps[position+1]), 'suggested-action'))
         elif self.guided:
             items.append(action('Choose components', self.choices, 'suggested-action'))
         elif self.welcome:
@@ -294,14 +358,14 @@ class TourWindow(Adw.ApplicationWindow):
             self.close()
 
 
-def main(welcome=False):
+def main(welcome=False, profile=None):
     app = Adw.Application(application_id=APP_ID)
 
     def activate(application):
         window = application.get_active_window()
         if window is None:
             apply_style()
-            window = TourWindow(application, welcome=welcome)
+            window = TourWindow(application, welcome=welcome, profile=profile)
         window.present()
 
     quit_action = Gio.SimpleAction.new('quit', None)

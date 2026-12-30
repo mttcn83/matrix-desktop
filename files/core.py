@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import re
 import subprocess
 import threading
@@ -141,6 +142,86 @@ class Job:
             self._send({'type': 'error', 'message': str(exc)})
 
 
+class UsageSession(Job):
+    """Keep one Rust scan open. Only the most recent navigation may update GTK."""
+    def __init__(self, root, callback):
+        self.root = root
+        self.ready = False
+        self.pending = True
+        self.version = 0
+        self.requests = SimpleQueue()
+        self.receive = callback
+        super().__init__(['usage-session', root], self._deliver)
+
+    def cancel(self):
+        super().cancel()
+        self.requests.put(None)  # Wake an idle worker so it can reap the child.
+
+    def detach(self):
+        """Discard a queued reply without destroying a completed scan."""
+        self.pending = False
+        self.version += 1
+
+    def query(self, path):
+        self.pending = True
+        self.version += 1
+        self.requests.put((self.version, file_uri(path)))
+
+    def _deliver(self, event):
+        version, obj = event
+        if version is None:
+            # A dead session cannot answer any queued request. Only retry
+            # while still showing a pending folder from this session.
+            self.ready = False
+            if not self.pending:
+                return
+        elif version != self.version:
+            return
+        self.pending = obj['type'] == 'progress'
+        if obj['type'] == 'usage':
+            self.ready = obj.get('indexed', self.ready)
+        self.receive(obj)
+
+    def _run(self):
+        version = 0
+        try:
+            with subprocess.Popen(self.args, stdout=subprocess.PIPE, stdin=subprocess.PIPE) as proc:
+                self.process = proc
+                try:
+                    while not self.stop.is_set():
+                        line = proc.stdout.readline()
+                        if not line:
+                            raise OSError('The disk usage engine stopped unexpectedly.')
+                        obj = json.loads(line)
+                        kind = obj['type']
+                        if kind not in ('usage', 'progress', 'error', 'miss'):
+                            raise ValueError('Unexpected disk usage result.')
+                        self._send((None if kind == 'error' else version, obj))
+                        if kind == 'progress':
+                            continue
+                        if kind == 'error' or (kind == 'usage' and not obj.get('indexed', True)):
+                            return
+                        # The first answer covers the root. Later requests are
+                        # served from RAM, even if the user navigates quickly.
+                        while True:
+                            request = self.requests.get()
+                            if request is None:
+                                return
+                            version, uri = request
+                            if version == self.version:
+                                break
+                        proc.stdin.write(uri.encode('ascii') + b'\n')
+                        proc.stdin.flush()
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+        except (ValueError, KeyError, OSError) as exc:
+            # An evicted snapshot is not a failed folder. Try a fresh scan
+            # once. Errors during that initial scan are shown to the user.
+            obj = {'type': 'miss'} if version else {'type': 'error', 'message': str(exc)}
+            self._send((None, obj))
+
+
 def mounts(labels):
     """Return local user volumes, deduplicating shared Linux superblocks."""
     volumes, seen = [], set()
@@ -151,6 +232,11 @@ def mounts(labels):
             continue
         sep = fields.index('-')
         fs, device = fields[sep+1:sep+3]
+        # Installer partitions and loop-mounted ISOs have fixed image sizes.
+        # Keep them in the GIO sidebar, but count only storage in Disks.
+        # Match this mount, never its parent USB or other read-only drives.
+        if fs == 'iso9660' or (fs == 'udf' and 'ro' in fields[5].split(',')):
+            continue
         path = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4])
         if path != '/' and not (device.startswith('/dev/') and
                 (path in labels or path in ('/home', '/data', '/mnt', '/media', '/var', '/srv') or

@@ -19,6 +19,30 @@ def uri(path):
     return Gio.File.new_for_path(os.fspath(path)).get_uri()
 
 
+class DiskDiscovery(unittest.TestCase):
+    def test_mixed_installer_and_storage_mounts(self):
+        from core import mounts
+
+        table = (
+            '1 0 0:1 /root / rw - btrfs /dev/nvme0n1p3 rw\n'
+            '2 1 0:2 /home /home rw - btrfs /dev/nvme0n1p3 rw\n'
+            r'3 1 8:1 / /run/media/user/Live\040USB ro,nosuid - iso9660 /dev/sda1 ro' '\n'
+            '4 1 8:3 / /run/media/user/writable rw - ext4 /dev/sda3 rw\n'
+            '5 1 7:0 / /mnt/image ro - iso9660 /dev/loop0 ro\n'
+            '6 1 7:1 / /mnt/video ro - udf /dev/loop1 ro\n'
+            '7 1 8:17 / /mnt/archive ro - ext4 /dev/sdb1 ro\n'
+            '8 1 8:18 / /mnt/data rw - udf /dev/sdb2 rw\n'
+        )
+        labels = {'/run/media/user/Live USB': 'Installer', '/run/media/user/writable': 'Work'}
+        with mock.patch('builtins.open', mock.mock_open(read_data=table)), \
+                mock.patch('os.statvfs', return_value=mock.Mock(
+                    f_blocks=100, f_frsize=4096, f_bavail=25, f_flag=0)):
+            drives = mounts(labels)
+        self.assertCountEqual([d['device'] for d in drives],
+                              ['/dev/nvme0n1p3', '/dev/sda3', '/dev/sdb1', '/dev/sdb2'])
+        self.assertEqual(next(d['name'] for d in drives if d['device'] == '/dev/sda3'), 'Work')
+
+
 class FileActions(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

@@ -1,7 +1,8 @@
-//! Single-request, read-only Linux file worker. The caller can cancel at any
+//! Read-only Linux file worker. The caller can cancel at any
 //! point by terminating this process. Each stdout line is a complete message.
 mod mounts;
 mod usage;
+mod snapshot;
 mod walk;
 
 use std::env;
@@ -30,8 +31,8 @@ struct Item {
 impl Item {
     fn from_entry(entry: &Entry<'_>, size: u64) -> Self {
         Self {
-            uri: file_uri(entry.path),
-            name: entry.path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            uri: file_uri(&entry.parent.join(entry.name)),
+            name: entry.name.to_string_lossy().into_owned(),
             dir: entry.dir,
             link: entry.link,
             size,
@@ -87,7 +88,8 @@ fn browse(
     let mut truncated = false;
     let search = matches!(op, Operation::Search(_));
     let mut flushed = std::time::Instant::now();
-    let stats = walk::visit(root, op, hidden, |entry| {
+    let stats = walk::visit(root, op, hidden, |event| {
+        let walk::Event::Entry(entry, _) = event else { return Ok(true) };
         if search && count == MAX_RESULTS {
             truncated = true;
             return Ok(false);
@@ -116,7 +118,7 @@ fn browse(
 fn run(writer: &mut impl Write) -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput,
-        "Expected list /path [--hidden], search /path query [--hidden] or analyze /path");
+        "Expected list /path [--hidden], search /path query [--hidden] or analyze /path or usage-session /path");
     let command = args.next().ok_or_else(invalid)?;
     let path = args.next().ok_or_else(invalid)?;
     let root = Path::new(&path);
@@ -125,7 +127,8 @@ fn run(writer: &mut impl Write) -> io::Result<()> {
     }
     let query;
     let op = match command.to_str() {
-        Some("analyze") if args.len() == 0 => return usage::analyze(root, writer),
+        Some("analyze") if args.len() == 0 => return usage::analyze(root, writer, false),
+        Some("usage-session") if args.len() == 0 => return usage::analyze(root, writer, true),
         Some("list") => Operation::List,
         Some("search") => {
             query = args.next().filter(|q| !q.is_empty()).ok_or_else(invalid)?

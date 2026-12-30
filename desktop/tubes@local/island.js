@@ -1,6 +1,7 @@
 import {matrixClock} from './matrix.js';
 import {Glyph} from './glyph.js';
 import {Vessel,led} from './display.js';
+import {Passage} from './passage.js';
 import {ribbon} from './ribbon.js';
 import {Inbox} from './inbox.js';
 import {Lyrics} from './lyrics.js';
@@ -87,7 +88,15 @@ export class Island {
             if (!this.dragging) this.after('seek',125,()=>this.commitSeek());
         });
         this.ribbon = ribbon(this.slider);
-        add(this.seek,this.elapsed,this.ribbon,this.duration);
+        this.loop = new Passage(this.player, this, () => this.renderLoop());
+        this.loopButton = button('Mark start of loop', label('tube-loop-label','Loop'),
+            () => this.loop.mark(), 'tube-loop');
+        this.loopButton.connect('button-press-event', (_, event) => {
+            if (event.get_button() !== 3 || this.loop.start === null) return Clutter.EVENT_PROPAGATE;
+            this.loop.clear();
+            return Clutter.EVENT_STOP;
+        });
+        add(this.seek,this.elapsed,this.ribbon,this.duration,this.loopButton);
 
         this.ticks = new St.DrawingArea({style:'height: 34px;',x_expand:true});
         this.ticks.connect('repaint',a=>{
@@ -564,6 +573,17 @@ export class Island {
         }
     }
 
+    renderLoop() {
+        const {start, end} = this.loop;
+        const btn = this.loopButton;
+        btn.checked = start !== null;
+        btn.child.text = start === null ? 'Loop' : end === null ? 'Set B' : 'A–B ×';
+        btn.accessible_name = start === null ? 'Mark start of loop' : end === null
+            ? 'Mark end of loop from ' + fmt(start) : 'Clear loop from ' + fmt(start) + ' to ' + fmt(end);
+        const length = this.player.length;
+        this.ribbon.setRange(start === null ? null : start / length, end === null ? null : end / length);
+    }
+
     commitSeek() {
         this.cancel('seek');
         if (this.player.canSeek) this.player.seekTo(this.slider.value*this.player.length);
@@ -578,6 +598,9 @@ export class Island {
         if (this.seek.visible && !this.dragging && !this.timers.has('seek')) {
             const t = this.player.position;
             this.elapsed.text = fmt(t);
+            this.loopButton.reactive = this.loopButton.can_focus =
+                this.loop.start !== null || t <= this.player.length - 1;
+            this.loopButton.opacity = this.loopButton.reactive ? 255 : 95;
             this.duration.text = fmt(this.player.length);
             this.updating = true;
             this.slider.value = Math.clamp(t/this.player.length,0,1);
@@ -609,6 +632,9 @@ export class Island {
         this.monitor.sync(monitoring);
         this.seek.visible = this.media.visible && p.length>0;
         this.tools.visible = controls;
+        this.loop.update();
+        this.loopButton.visible = this.loop.available;
+        if (this.loop.start !== null) this.renderLoop();
         this.slider.reactive = this.slider.can_focus = p.canSeek;
         this.ribbon.opacity = p.canSeek ? 255 : 155;
         this.ribbon.setPlaying(this.opened && this.media.visible && p.playing);

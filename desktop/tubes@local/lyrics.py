@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import signal
 import stat
+from statistics import median
 import sys
 import time
 import unicodedata
@@ -189,6 +190,11 @@ def relative_lines(result, length, duration, *, intro_span=0):
     cues = [line for line in result['lines'] if line['text']]
     if len(cues) < 2 or cues[-1]['time'] > (length + 1) * 1000:
         return text_only(result)
+    # Preserve the first blank after the final vocal. It travels with the
+    # recording offset, but can never count as an acoustic match.
+    tail = next((line for line in result['lines'] if line['time'] > cues[-1]['time']), None)
+    if tail and tail['time'] <= (length + 1) * 1000:
+        cues.append(tail)
     lines = [{'text': line['text'], 'time': None} for line in cues]
     return dict(response('ok', result['source'], lines),
                 extraMs=max(intro_span, round((duration - length) * 1000)),
@@ -278,6 +284,40 @@ def shared_spacing(candidates, duration):
     return relative_lines(source, duration, duration, intro_span=latest - first)
 
 
+def checked_album_timing(best, alternates, other_releases):
+    """Replace a broken cue sheet only with corroborated same-album timings."""
+    def vocals(result):
+        return [(line['time'], key(line['text'])) for line in result['lines'] if line['text']]
+
+    if not alternates or len({album for album, _ in other_releases}) < 2:
+        return best
+    reference = shared_timing(other_releases)
+    if not reference:
+        return best
+    original, agreed = vocals(best), vocals(reference)
+    words = [word for _, word in original]
+    if len(words) < 10 or words != [word for _, word in agreed]:
+        return best
+    # A constant offset is a plausible difference between recordings. Look
+    # for isolated errors of seconds in an otherwise consistent performance.
+    shifts = [b - a for (a, _), (b, _) in zip(original, agreed)]
+    center = median(shifts)
+    residuals = [abs(s - center) for s in shifts]
+    if (abs(center) > 1000 or max(residuals) < 2000 or
+            sum(d > 1000 for d in residuals) * 10 > len(words)):
+        return best
+    # Keep a single real sheet including its silence markers. Never splice
+    # verses, or substitute a compilation's text for the requested album.
+    choices = []
+    for timed in alternates:
+        cues = vocals(timed)
+        if len(cues) == len(words):
+            distance = cue_distance(cues, agreed)
+            if distance is not None:
+                choices.append((distance, cues, timed))
+    return min(choices, key=lambda row: row[:2])[2] if choices else best
+
+
 def matching(records, title, artist, album, duration, *, relative=False):
     """Rank recordings before checking whether the best one supplies cues."""
     if isinstance(records, dict):
@@ -286,6 +326,7 @@ def matching(records, title, artist, album, duration, *, relative=False):
         return None
     best, score, ambiguous = None, None, False
     releases = []
+    alternates = []
     target_album = key(album)
     for row in records[:50]:
         if not isinstance(row, dict) or key(row.get('artistName')) != key(artist):
@@ -326,6 +367,8 @@ def matching(records, title, artist, album, duration, *, relative=False):
                 if label and label != 'null':
                     releases.append((label, timed, delta))
             if candidate and timed and timed['synced']:
+                if same_album and delta <= 3 and timed['lines'][-1]['time'] <= (duration + 1) * 1000:
+                    alternates.append(timed)
                 result = relative_lines(timed, length, duration)
             elif result and result['synced'] and (not trusted or
                     result['lines'][-1]['time'] > (duration + 1) * 1000):
@@ -343,6 +386,10 @@ def matching(records, title, artist, album, duration, *, relative=False):
                     ambiguous = True
                 if not best['synced'] and (result['synced'] or best['status'] == 'instrumental'):
                     best = result
+    if score and score[0] and not ambiguous and best['synced'] and alternates:
+        others = [(label, timed) for label, timed, delta in releases
+                  if label != target_album and delta == -score[1]]
+        return checked_album_timing(best, alternates, others)
     # A browser may omit the album or identify a playlist instead. Retain
     # timing only with corroboration at the closest duration. Never promote
     # a different pressing over an explicit matching album or instrumental.

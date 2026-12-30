@@ -41,6 +41,13 @@ def suite():
     yield from until(lambda:b.scan,'analysis')
     yield 230
     shot(w,'analysis')
+    session=b.usage
+    assert session.ready and session.process.poll() is None
+    # A file added after the first walk cannot show up on drill-down
+    # until explicitly refreshed. This also catches silent rescans.
+    marker=HOME/'Videos'/'New recording'
+    marker.write_bytes(b'hi')
+    total=b.scan['bytes']
     from browser import share_text
     assert share_text(.00012) == '<0.1%' and share_text(.9999) == '>99.9%'
     assert share_text(.25) == '25.0%' and share_text(0) == '0%'
@@ -57,6 +64,34 @@ def suite():
     b.modes[0].emit('clicked')
     b.activate(b.store.get_item(0))
     yield from until(lambda:b.scan and b.loc.path==HOME/'Videos','drill down')
+    assert b.usage is session and all(item.path!=marker for item in b.store)
+    assert {item['name'] for item in b.scan['largest']}=={'Cut 04.mov'}
+    b.parent()
+    yield from until(lambda:b.scan and b.loc.path==HOME, 'up reuses the scan')
+    assert b.usage is session and b.scan['bytes']==total
+    b.travel(-1)
+    b.travel(1)
+    b.analyze(HOME/'Music')
+    b.travel(-1)
+    yield from until(lambda:b.scan and b.loc.path==HOME, 'ignore obsolete scan queries')
+    assert b.usage is session and b.scan['bytes']==total
+    b.analyze(marker.parent)
+    yield from until(lambda:b.scan and b.loc.path==marker.parent, 'repeat drill down')
+    assert b.usage is session and all(item.path!=marker for item in b.store)
+    b.rescan.emit('clicked')
+    yield from until(lambda:b.scan and any(item.path==marker for item in b.store), 'refresh sees new files')
+    assert b.usage is not session
+    yield from until(lambda:session.process.poll() is not None, 'old scan process exited')
+    marker.unlink()
+    # If the worker disappears between clicks, a stale request must never
+    # overwrite the final page or strand it in a loading state.
+    lost=b.usage
+    lost.process.kill()
+    yield from until(lambda:lost.process.poll() is not None, 'forced worker exit')
+    b.analyze(marker.parent)
+    b.analyze(marker.parent)
+    yield from until(lambda:b.scan and b.usage is not lost and not b.loading, 'recover missing scan worker')
+    assert all(item.path!=marker for item in b.store)
     b.navigate(HOME/'not there')
     yield from until(lambda: not b.loading and b.extras,'missing folder')
     yield 160
@@ -186,7 +221,7 @@ def suite():
     shot(w,'narrow-list')
     b.analyze(HOME)
     b.stop()
-    assert b.worker is None
+    assert b.worker is None and b.usage is None
     b.navigate(HOME)
     yield from until(lambda:done() and not b.scan and b.loc.kind=='folder','cancel scan and ignore stale data')
     # Test the largest list size we normally encounter on the desktop.

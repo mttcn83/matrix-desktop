@@ -5,6 +5,8 @@ from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+import distribution as distro
+
 SHELL = 'org.gnome.shell.extensions.tubes'
 SHORTCUTS = 'org.gnome.shell.extensions.matrix-shortcuts'
 WINDOWS = 'org.gnome.desktop.wm.keybindings'
@@ -100,7 +102,9 @@ class Preferences:
         runtime = data/'tubes-matrix/pico'
         self.model_available = all((runtime/file).is_file() for file in (
             '.venv/bin/python', 'native/playback.py', 'Pico-Scribe-Song/dist/song/song-v1.zst'))
-        self.has_bundle = (guided or self.preview_only) and (roots.parent/'lyrics/Pico-Scribe-Song/dist/song/song-v1.zst').is_file()
+        self.can_stage_model = not guided or distro.timing_available()
+        weights = roots.parent/'lyrics/Pico-Scribe-Song/dist/song/song-v1.zst'
+        self.has_bundle = self.can_stage_model and (guided or self.preview_only) and weights.is_file()
 
         # Match the first-install default without changing a running profile.
         if guided and self.shell:
@@ -246,7 +250,8 @@ class Preferences:
         available = self.has_bundle or self.model_available
         model = self.switch(reader, 'lyrics-model', 'Use Pico Scribe Song',
                             'Match English lyrics to vocals on this computer.' if available else
-                            'Install Pico Scribe Song in Matrix Setup to enable matching.', available=available)
+                            'Install Pico Scribe Song in Matrix Setup to enable matching.' if self.can_stage_model else
+                            'Check Python 3.12 or 3.14 and PipeWire tools. Regular lyrics still work.', available=available)
         check = self.switch(reader, 'lyrics-check-timing', 'Start with matching timestamps',
                             'Check the intro against playback and adjust as the song plays.')
         sources = Gtk.Box(spacing=14, homogeneous=True)

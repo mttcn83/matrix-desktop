@@ -8,9 +8,8 @@ from distribution import NAME
 from gi.repository import Gtk, GLib, Pango, PangoCairo
 
 ROOT = Path(__file__).resolve().parents[1]
-if not Path(__file__).with_name('koi.py').is_file():
+if not Path(__file__).with_name('koi.py').is_file() and (ROOT/'terminal/koi.py').is_file():
     sys.path.insert(1, str(ROOT / 'terminal'))
-from koi import pond
 
 WHITE, RED, GRAY = 'f5f4ef', 'ff4235', 'b2b1ae'
 
@@ -116,6 +115,8 @@ def files(c,t):
 
 @lru_cache(maxsize=36)
 def fish_frame(phase):
+    # Shell Only does not ship the terminal artwork. Load it only for this page.
+    from koi import pond
     pixel = pond(phase / 36)
     colors = [None, WHITE, RED, 'ff998f', '611a19', 'af2722', '969896', 'abaeac', '393939', 'c7c9c6']
     return [(x,y,colors[value]) for x in range(92) for y in range(76) if (value:=pixel(x,y))]
@@ -131,6 +132,34 @@ def terminal(c,t):
     text(c,348,191,'~',16)
     text(c,369,191,'❯',14,RED)
     panel(c,386,183,8,16,1,WHITE,False)
+
+
+def planner(c, t):
+    # A small, self-contained mockup. No access to the user's notes or zone list.
+    panel(c, 67, 52, 278, 176, 18)
+    text(c, 92, 83, 'Before the call', 18, bold=True)
+    for i, item in enumerate(('Pick a time', 'Send the agenda', 'Start the call')):
+        y = 122 + 34*i
+        panel(c, 94, y-7, 14, 14, 3, '151515')
+        if i == 0:
+            for j, offset in enumerate((0, 1, 0, -1, -2)):
+                dot(c, 97+j*2, y+offset*2, 1.2, RED)
+        text(c, 121, y, item, 14, GRAY if i == 0 else WHITE)
+    panel(c, 321, 33, 266, 214, 20, '101010')
+    text(c, 345, 63, 'World', 16, bold=True)
+    digits = ((4,12,4,4,4,4,14), (14,17,1,2,4,8,31),
+              (30,1,1,14,1,1,30), (14,17,17,17,17,17,14))
+    for i, mask in enumerate(digits):
+        grid(c, 352+i*55+(12 if i>1 else 0), 90, mask, 7)
+    for y in (104, 118):
+        dot(c, 454, y, 3, RED)
+    for i, (name, hour, value) in enumerate((('London',12,'12:30'), ('Tokyo',21,'21:30'))):
+        y = 174 + i*36
+        text(c, 345, y, name, 14)
+        for j in range(24):
+            dot(c, 413+j*4, y, 2.1 if j == hour else 1.2,
+                RED if j == hour else WHITE if 7 <= j <= 18 else '484848')
+        text(c, 523, y, value, 14, bold=True)
 
 
 def settings(c, t):
@@ -155,9 +184,9 @@ def settings(c, t):
         text(c, cx, 175, name, 15, bold=True, center=True)
 
 
-def preview(texture, index):
+def preview(texture, index, *, compact=False):
     last = index == 4
-    height = 202 if last else 216 if index == 1 else 296
+    height = 216 if compact or index == 1 else 202 if last else 296
     canvas = Gtk.DrawingArea(content_height=height)
     display = Gtk.Overlay(overflow=Gtk.Overflow.HIDDEN, css_classes=['illustration'])
     picture = Gtk.Picture(paintable=texture, content_fit=Gtk.ContentFit.COVER, can_shrink=True)
@@ -171,7 +200,7 @@ def preview(texture, index):
         k = min(width/660, height/design_height)
         c.translate((width-660*k)/2, (height-design_height*k)/2)
         c.scale(k,k)
-        (desktop,island,files,terminal,settings)[index](c, GLib.get_monotonic_time()/1e6)
+        (desktop,island,files,terminal,settings,planner)[index](c, GLib.get_monotonic_time()/1e6)
     canvas.set_draw_func(draw)
 
     def pulse(widget, clock):

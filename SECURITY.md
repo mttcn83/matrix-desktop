@@ -27,6 +27,8 @@ The shell extensions run with access to your GNOME session. They can see notific
 
 Use trusted local recordings only. File matching runs audio decoders as your desktop user. Treat media files from unknown sources as untrusted. The separate live path consumes raw samples. The installer checks the model digest and Python wheel hashes. See [timing details](lyrics/README.md) for cache locations and controls.
 
+The About Matrix update button requests the latest release from GitHub only on demand. Opening a release uses the system browser. The check never runs downloaded code. Notes use a local unencrypted SQLite file. Clock stores selected cities and lap times locally. Removing Matrix preserves this data.
+
 Local preferences, bookmarks, icon caches and recovery files can contain private details. Do not share these directories, complete logs or screenshots of your own data when reporting problems.
 
 ## Release checks
