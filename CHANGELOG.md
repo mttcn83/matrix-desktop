@@ -6,6 +6,7 @@
 
 - Fast phrases can light between audio packets. The reader follows the pace of measured starts, checks for fresh vocals and clears a stale marker during a break. Predicted lines never become seek points.
 - The decoder checks the end of one line against the beginning of the next. It can pick up short phrases after a pause and reject a later copy of words still in the audio window.
+- If the opening consonant is hard to hear after silence, Matrix can recheck the sound it already has. A single stray match can no longer jump across a verse faster than playback allows.
 - Two distinct phrases can correct the timing even when the model confirms them in reverse order. Duplicate fragments in a single packet cannot establish a correction.
 - A permitted streaming player takes priority over similarly named files in Music. No new playback permission is required. Audio stays local and playback continues without a delay.
 

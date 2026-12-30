@@ -450,6 +450,36 @@ def check_matches(target):
     assert ends.pickup(opening, frames, 320, 3., None, [2800]) is None
     assert ends.pickup(ends.opening_tokens[1][:3], frames, 320, 3., (0, 1.), [2800]) is None
     ends.reset()
+    # A blank packet after a genuine rest may be retried on the available
+    # sound alone. Only a unique next prefix can move the cursor, never time.
+    wake = live.Follower(network, [(s, None) for s in TEXT])
+    wake.adjustable = True
+    wake.recent = (1, 1.)
+    wake.pcm = np.zeros(19200, dtype=np.float32)
+    wake.pcm[-6400:] = .1
+    blank = np.full((48, 32), -10., dtype=np.float32)
+    blank[:, 0] = 0
+    def pronounced(n):
+        matrix = blank.copy()
+        for i, token in enumerate(wake.opening_tokens[n][:7]):
+            matrix[8 + 3*i, token] = 10.
+        return matrix
+    with patch.object(live, 'emissions', side_effect=[blank, pronounced(2)]) as probe:
+        assert wake.resume(3.) == {"line": 2}
+        assert probe.call_count == 2
+        for call in probe.call_args_list:
+            assert np.shares_memory(call.args[1], wake.pcm)
+    wake.recent = (1, 1.)
+    with patch.object(live, 'emissions', return_value=pronounced(3)) as probe:
+        for _ in range(5):
+            assert wake.resume(3.) is None
+        assert probe.call_count == 2  # At most two packets per onset.
+    wake.reset()
+    wake.recent = (1, 1.)
+    wake.pcm = np.zeros(12800, dtype=np.float32)
+    with patch.object(live, 'emissions', return_value=blank) as probe:
+        assert wake.push(np.full(6400, .1, dtype=np.float32), 16000, 3., compact=True) is None
+        assert probe.call_count == 1
     for i in (0, 2, 3):
         assert ends.recent_line(ends.lines[i][2]) == ends.lines[i]
     assert ends.recent_line(ends.lines[1][2]) is None

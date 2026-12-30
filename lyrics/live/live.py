@@ -10,7 +10,7 @@ import run
 run.prepare()
 import numpy as np
 import soxr
-from acoustic import VocalRanker, WIDTH
+from acoustic import VocalRanker, WIDTH, features
 from singing.features import ASSETS, PACKED, SR, HOP
 from singing.audio import emissions
 from singing.sync import _check_model, _prepare
@@ -187,6 +187,8 @@ class Follower:
         self.windows = 0
         self.quiet_samples = 0
         self.attack_samples = 0
+        self.resume_edge = None
+        self.resume_attempts = 0
 
     def activity(self, voiced, samples):
         # A fine pass trades context for resolution. Re-arm after 1.44 s
@@ -229,6 +231,54 @@ class Follower:
             unique = self.trigrams[tuple(seq[:3])] == 1
             if span >= (3 if unique else 5) and tuple(heard[j:j+span]) == prefix:
                 return n
+        return None
+
+    def resume(self, end):
+        """Recover a lost consonant after a genuine break in the waveform.
+
+        The short CTC probe can blank a whole syllable depending on how the
+        capture packet cuts through the stride. Retry only the fresh fragment
+        on onset-relative grids, with no future samples or invented timing.
+        """
+        if not self.recent or not 1 <= end - self.recent[1] <= 5 or not self.adjustable:
+            return None
+        n = self.recent[0] + 1
+        seq = self.opening_tokens.get(n)
+        if not seq or self.trigrams[tuple(seq[:3])] != 1:
+            return None
+        row = next((i for i, (k, _) in enumerate(self.ranker.rows) if k == n), None)
+        if row is None:
+            return None
+        active = np.flatnonzero(np.abs(self.pcm) > .001)
+        starts = active[np.diff(active, prepend=-1) >= round(.64 * SR)]
+        if not starts.size:
+            return None
+        edge = int(starts[-1])
+        if not .25 * SR <= len(self.pcm) - edge <= .55 * SR:
+            return None
+        if np.count_nonzero(np.abs(self.pcm[edge:edge + 320]) > .006) < 16:
+            return None
+        onset = end - (len(self.pcm) - edge) / SR
+        if self.resume_edge is None or abs(self.resume_edge - onset) > .04:
+            self.resume_edge, self.resume_attempts = onset, 0
+        if self.resume_attempts >= 2:
+            return None
+        self.resume_attempts += 1
+        # Use the same millisecond timebase as the waveform onset detector.
+        edge = round(edge / (SR // 1000)) * (SR // 1000)
+        for lead in (80, 88):
+            fragment = self.pcm[edge - lead * (SR // 1000):]
+            try:
+                fresh = emissions(self.model, fragment, hop=160)
+            except ValueError:
+                continue
+            x, positions, counts = features(fresh, self.ranker.tokens, .01)
+            a = x[row]
+            if (abs(positions[row] * 10 - lead) <= 70 and counts[row] >= 5
+                    and a[0] >= 3.8 and a[1] >= 1.5 and a[2] > .15 and
+                    a[4] >= 1.8 and a[8] >= 4 and a[10] <= .22):
+                self.recent = (n, end)
+                return {"line": n}
         return None
 
     def push(self, pcm, rate, end, *, compact=False):
@@ -293,7 +343,7 @@ class Follower:
         # ranker inspect competing probabilities for the next row only.
         if len(frames) < 3 and not (len(frames) == 2 and self.attack_samples and
                                     self.recent and end-self.recent[1] < 3.84):
-            return None
+            return None if compact else self.resume(end)
         heard = labels[frames].tolist()
         context = self.recent
         previous = self.recent if self.recent and end - self.recent[1] < 3.84 else None
@@ -353,7 +403,7 @@ class Follower:
             result["anchor"] = [n, attack_time(self.pcm, end, onset)]
         if result and (not hit or result["line"] > floor):
             self.recent = (result["line"], end)
-        return result
+        return result if result or compact else self.resume(end)
 
     def _cursor(self, heard, frames, scores, hop, end):
         hit = self.identify(heard, frames, scores, hop, end)

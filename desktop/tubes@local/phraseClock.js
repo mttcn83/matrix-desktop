@@ -11,6 +11,10 @@ export class PhraseClock {
         this.recent=new Map();
         this.voice=-Infinity;
         this.cursor=null;
+        this.edge=-Infinity;
+        this.breaks=new Map();
+        this.heard=-1;
+        this.pending=null;
         this.seen=-Infinity;
     }
 
@@ -19,6 +23,10 @@ export class PhraseClock {
         const old=this.times.get(i);
         if (old!==undefined && Math.abs(ms-old)>320) return false;
         if (ms-this.times.get(i-1)<150 || this.times.get(i+1)-ms<150) return false;
+        // An early forecast may already have expired during a rest. Only
+        // a genuinely newer measured start can reopen the same line.
+        if (i===this.cursor && ms>this.seen+1000 && old===undefined)
+            this.seen=ms;
         this.recent.set(i,ms);
         this.times.set(i,ms);
         return ms!==old;
@@ -67,12 +75,49 @@ export class PhraseClock {
         return end+first+second+delay;
     }
 
+    // A single out-of-context word during a break can resemble a later
+    // verse. Ask for a second report in that neighborhood before moving
+    // farther than elapsed playback could plausibly cover. A real seek
+    // clears the cursor, so joining anywhere remains immediate.
+    plausible(index,now) {
+        const pending=this.pending;
+        this.pending=null;
+        if (this.cursor==null || Math.abs(index-this.cursor)<=
+            2+Math.max(0,now-this.seen)/220) return true;
+        if (pending && now>pending.now && now-pending.now<=850 &&
+            Math.abs(pending.index-index)<=1) return true;
+        this.pending={index,now};
+        return false;
+    }
+
+    // The model can identify a short line without localizing its first
+    // phoneme. Associate its first report with the preceding attack.
+    // These hints are transient, never replay or seek data.
+    heardLine(index,now) {
+        if (index<=this.heard || this.lengths[index]>6) return;
+        this.heard=index;
+        const lag=now-this.edge;
+        if (lag>=75 && lag<=540) this.breaks.set(index,this.edge);
+    }
+
     // A quiet-to-loud edge is useful only near a plausible transition.
     // Require a recent vocal, measured pace and independent recognition
     // of the current phrase. Percussion alone cannot advance the reader.
     atBreak(edge,current) {
-        if (current==null || !this.recent.has(current) || this.voice<edge-520 ||
-            this.voice>edge+100) return null;
+        this.edge=edge;
+        if (current==null || this.voice<edge-520 || this.voice>edge+100 ||
+            !this.lengths[current+1] || this.times.has(current+1)) return null;
+        const onset=i=>this.recent.get(i) ?? this.breaks.get(i);
+        const gap=edge-onset(current);
+        const last=onset(current)-onset(current-1);
+        // Two independently recognized neighbors at a brisk pace can
+        // corroborate a third attack between model reads. An unconfirmed
+        // marker cannot propagate the sequence by itself.
+        if (gap>=340 && gap<=950 && last>=340 && last<=950 &&
+            Math.abs(last-gap)<=Math.min(230,last*.4) &&
+            Math.max(...this.lengths.slice(current-1,current+2))<=6 &&
+            this.lengths[current]<=this.lengths[current-1]+2) return current+1;
+        if (!this.recent.has(current)) return null;
         const start=this.recent.get(current);
         const expected=this.boundary(current);
         const duration=expected-start;

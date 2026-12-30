@@ -391,8 +391,11 @@ export class Lyrics {
         // Identify a phrase even before its onset is known. Only offer seeking
         // to lines with a measured start during this session.
         if (this.phrases) {
+            const now=this.player.position*1000;
+            if (!this.phrases.plausible(index,now)) return;
             if (anchor && this.phrases.measure(...anchor)) this.painted=null;
             if (this.phrases.measure(index,start)) this.painted=null;
+            this.phrases.heardLine(index,now);
         } else if (start!==undefined && this.liveTimes.get(index)!==start) {
             this.liveTimes.set(index,start);
             this.painted=null;
