@@ -29,7 +29,22 @@ def suite():
     yield from until(lambda:not b.loading and b.store.get_n_items()>=8,'home displayed')
     yield 320
     shot(w,'home')
+    from reveal import groups
+    sample = [file_uri(HOME/'Notes.txt'), file_uri(HOME/'Music')]
+    assert groups('ShowItems', sample) == {HOME: set(sample)}
+    b.navigate(HOME, sample[0])
+    yield from until(lambda: not b.loading and b.snapshot().selected == {sample[0]}, 'selected reveal')
+    b.selection.unselect_all()
+    serial, monitor = b.serial, b.watch
+    b.selection.select_item(0, True)
+    selected = b.snapshot().selected
+    w.zoom(1)
+    assert w.icon_size == 100 and b.snapshot().selected == selected
+    w.zoom(0)
+    assert w.icon_size == 80
     w.set_grid(False)
+    assert b.serial == serial and b.watch is monitor and b.snapshot().selected == selected
+    b.selection.unselect_all()
     yield from until(lambda:not b.loading,'list')
     yield 230
     shot(w,'list')

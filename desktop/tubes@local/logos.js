@@ -1,3 +1,4 @@
+import {appGlyphs} from './appGlyphs.js';
 import St from 'gi://St';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -10,16 +11,16 @@ const center = Clutter.ActorAlign.CENTER;
 const previewIcons = new Set(['org.gnome.Settings.desktop',
     'io.github.mttcn83.MatrixSettings.desktop','io.github.mttcn83.MatrixTour.desktop']);
 
-function draw(dots, size, name) {
+function draw(dots, size, name, custom) {
     const area = new St.DrawingArea({style:'width: '+size+'px; height: '+size+'px;',
         x_align:center, y_align:center, accessible_name:name});
     const n = Math.sqrt(dots.length);
     // Group cells once per tile. Hovering and resizing can redraw the
     // surface without reparsing the mask or changing the LED spacing.
-    const levels = Array.from({length:10},()=>[]);
+    const levels = Array.from({length:11},()=>[]);
     let radius = 0;
     for (let i=0;i<dots.length;i++) {
-        const level = Number(dots[i]);
+        const level = dots[i] === 'r' ? 10 : Number(dots[i]);
         if (!level) continue;
         const x = i%n-(n-1)/2;
         const y = Math.floor(i/n)-(n-1)/2;
@@ -31,12 +32,13 @@ function draw(dots, size, name) {
         const [w,h] = a.get_surface_size();
         // Calibrate pitch on a 46px master. Smaller launcher and dock
         // targets scale that grid uniformly and retain the side bearings.
-        const pitch = Math.min(w,h)*Math.min(3/46,1/n,25/(46*radius));
-        const dot = pitch*.36;
+        const pitch = Math.min(w,h)*(custom ? 1/n : Math.min(3/46,1/n,25/(46*radius)));
+        const dot = pitch*(custom ? .42 : .36);
         for (let level=1;level<levels.length;level++) {
             const cells = levels[level];
             if (!cells.length) continue;
-            cr.setSourceRGBA(1,1,1,level/9);
+            if (level === 10) cr.setSourceRGB(1,.26,.21);
+            else cr.setSourceRGBA(1,1,1,level/9);
             for (let j=0;j<cells.length;j+=2) {
                 const x = w/2 + cells[j]*pitch;
                 const y = h/2 + cells[j+1]*pitch;
@@ -124,9 +126,10 @@ export class Logos {
         const name = app?.get_name() || title || '?';
         const tile = new St.Bin({x_align:center,y_align:center});
         const refresh = ()=>{
-            const dots = this.records.get(id)?.dots;
+            const glyph = appGlyphs.get(id);
+            const dots = glyph ?? this.records.get(id)?.dots;
             let child;
-            if (this.style === 'matrix' && dots) child = draw(dots,size,name);
+            if (this.style === 'matrix' && dots) child = draw(dots,size,name,!!glyph);
             else if (this.style !== 'matrix' || previewIcons.has(id))
                 child = artwork(app,size,name,this.style !== 'original');
             tile.get_child()?.destroy();

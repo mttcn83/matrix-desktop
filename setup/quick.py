@@ -13,7 +13,7 @@ import install
 def components(profile):
     selected = install.profile_defaults(profile)
     if profile == 'full':
-        selected.update({'defaults', 'profile'})
+        selected.add('profile')
     if not distro.timing_available():
         selected.discard('timing')
         print(distro.timing_message())

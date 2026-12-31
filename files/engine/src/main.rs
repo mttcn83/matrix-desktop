@@ -1,6 +1,7 @@
 //! Read-only Linux file worker. The caller can cancel at any
 //! point by terminating this process. Each stdout line is a complete message.
 mod mounts;
+mod protected;
 mod usage;
 mod snapshot;
 mod walk;

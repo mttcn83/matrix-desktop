@@ -30,6 +30,7 @@ export class PhraseClock {
     reset() {
         this.hints=this.replayHints();
         this.recent=new Map();
+        this.verseFit=null;
         this.reports=new Map();
         this.entrances=new Map();
         this.voicedStarts=new Set();
@@ -111,6 +112,7 @@ export class PhraseClock {
             this.seen=ms;
             this.expired=false;
         }
+        if (this.recent.get(i)!==ms) this.verseFit=null;
         this.recent.set(i,ms);
         this.times.set(i,ms);
         return ms!==old;
@@ -128,6 +130,8 @@ export class PhraseClock {
         if (Number.isFinite(pattern)) return pattern;
         const regrouped=this.regroupedBoundary(current);
         if (Number.isFinite(regrouped)) return regrouped;
+        const verse=this.verseBoundary(current);
+        if (Number.isFinite(verse)) return verse;
         const measured=this.measuredBoundary(current);
         if (Number.isFinite(measured) || this.heard!==current)
             return measured;
@@ -310,6 +314,55 @@ export class PhraseClock {
         return Infinity;
     }
 
+    // A fast verse can pack many words into each *long* printed line.
+    // Fit recent vocal onsets independently of worker latency. Median
+    // pairwise slopes tolerate an offbeat entrance without shifting the whole run.
+    // Predictions can never supply a point or trigger another prediction.
+    verseBoundary(current) {
+        if (current==null || current!==this.heard || current<2 || !this.recent.has(current) ||
+            this.times.has(current+1) || (this.lengths[current+1] ?? 0)<5) return Infinity;
+        if (this.verseFit?.index!==current)
+            this.verseFit={index:current,at:this.fitVerse(current)};
+        return this.verseFit.at;
+    }
+
+    fitVerse(current) {
+        const points=[];
+        for (let i=current;i>=0 && current-i<7;i--) {
+            if (this.lengths[i]<5) break;
+            const t=this.recent.get(i);
+            if (t===undefined) continue;
+            if (points.length) {
+                const [j,last]=points.at(-1);
+                const gap=(last-t)/(j-i);
+                if (j-i>2 || gap<1500 || gap>3900) break;
+            }
+            points.push([i,t]);
+        }
+        if (points.length<3) return Infinity;
+        const median=a=>{
+            a.sort((x,y)=>x-y);
+            return (a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2;
+        };
+        const rates=[];
+        for (let n=0;n<points.length;n++) {
+            const [i,t]=points[n];
+            for (let m=0;m<n;m++) {
+                const [j,u]=points[m];
+                rates.push((u-t)/(j-i));
+            }
+        }
+        const pace=median(rates);
+        if (pace<1800 || pace>3600) return Infinity;
+        const predictions=points.map(([i,t])=>t+(current+1-i)*pace);
+        const due=median(predictions);
+        const tolerance=Math.min(440,pace*.16);
+        if (Math.abs(this.recent.get(current)+pace-due)>tolerance ||
+            predictions.filter(p=>Math.abs(p-due)>tolerance).length>Math.floor(points.length/5))
+            return Infinity;
+        return due;
+    }
+
     measuredBoundary(current) {
         const last=this.recent.has(current) ? current : current-1;
         const end=this.recent.get(last);
@@ -376,13 +429,14 @@ export class PhraseClock {
     }
 
     // A word in the outgoing phrase can vote for the next row well
-    // before its entrance. Defer a cursor-only vote when both the phrase
-    // pattern and recent pace place the transition just ahead. Measured
-    // consonants and changes to a much faster pace take priority.
+    // before its entrance. Only defer a cursor-only vote if a measured
+    // verse or a corroborated phrase pattern puts the transition ahead.
     earlyReport(index,now) {
         const i=this.cursor;
         if (i==null || this.heard!==i || index!==i+1 || this.times.has(index) ||
             this.expired || this.repeats.has(i)) return false;
+        const verse=this.verseBoundary(i);
+        if (verse-now>150 && verse-now<=1200 && verse===this.boundary(i)) return true;
         const phase=this.patternBoundary(i);
         if (phase-now<160 || phase-now>600) return false;
         const pace=this.measuredBoundary(i);
@@ -484,6 +538,8 @@ export class PhraseClock {
         }
         if (at===this.regroupedBoundary(current) && now<=this.voiceDeadline(current,at))
             return current+1;
+        if (at===this.verseBoundary(current))
+            return now-at<=350 && this.voice>=at-320 ? current+1 : null;
         if (now-this.voice>560) return null;
         // A corroborated repeating pattern can cross a brief breath
         // between two attacks. A break into silence still stops it.
@@ -535,7 +591,9 @@ export class PhraseClock {
         const hold=inPhrase ? Math.min(due+this.grace(this.cursor,due),this.voice+1750) : this.seen+1000;
         const next=this.times.get(this.cursor+1);
         const replay=next>this.seen && next-this.seen<=2600 ? next : -Infinity;
-        return Math.min(this.seen+2800,Math.max(replay,hold,this.seen+1000,this.voice+860));
+        const horizon=Number.isFinite(due) && due===this.verseBoundary(this.cursor)
+            ? Math.max(this.seen+2800,due+350) : this.seen+2800;
+        return Math.min(horizon,Math.max(replay,hold,this.seen+1000,this.voice+860));
     }
 
     // On replay, bridge a single masked short line only when the adjacent

@@ -5,6 +5,7 @@ import {Glyph} from './glyph.js';
 import Meta from 'gi://Meta';
 import {Launcher} from './launcher.js';
 import {installOverviewChord} from './overviewChord.js';
+import {installGuard} from './guard.js';
 import {Feedback} from './feedback.js';
 import {Island} from './island.js';
 import {installPanelSize} from './panelSize.js';
@@ -120,6 +121,7 @@ export default class Tubes extends Extension {
         this.island.track_hover = true;
         this.installEdge(listen);
         this.feedback = new Feedback(this,listen);
+        this.stopGuard = installGuard(this.config,listen,Main.notifyError);
         this.drawer = new Island(this,listen);
         listen(this.drawer.target,'enter-event',(_,event)=>{
             this.anchorEdge(...event.get_coords());
@@ -951,6 +953,8 @@ export default class Tubes extends Extension {
         this.logos.destroy();
         this.launcher.destroy();
         this.placement.end();
+        this.stopGuard?.();
+        this.stopGuard = null;
         this.feedback.destroy();
         this.player.destroy();
         this.drawer.destroy();

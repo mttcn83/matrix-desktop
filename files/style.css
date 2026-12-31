@@ -63,7 +63,7 @@ button.place { min-height: 37px; padding: 0 12px 0 16px; font-weight: 450; borde
 .section { margin: 16px 14px 6px; font-size: 12px; font-weight: 600; }
 .entries { padding: 2px 11px; }
 .entries row, .tiles child { padding: 0; border-radius: 9px; }
-.entryline { padding: 5px 16px; min-height: 32px; }
+.entryline { padding: 7px 16px; min-height: 32px; }
 .entryline .caption { font-size: 12px; }
 .number, .muted, .caption { font-size: 13px; font-feature-settings: "tnum"; }
 .number { font-weight: 500; }
@@ -71,8 +71,7 @@ button.place { min-height: 37px; padding: 0 12px 0 16px; font-weight: 450; borde
 .columns button { padding: 0; font-weight: 530; font-size: 12px; }
 .tiles { padding: 16px; }
 .tiles child { margin: 3px; }
-.tile { min-width: 106px; padding: 12px 6px; font-size: 13px; }
-.tile image { min-height: 68px; }
+.tile { padding: 10px 6px 13px; font-size: 13px; font-weight: 500; }
 .status { min-height: 40px; border-top: 1px solid rgb(255 255 255 / 9%); padding: 3px 11px 3px 17px; }
 .status button { font-weight: 500; font-size: 13px; }
 .popup-list button { min-height: 26px; font-weight: 450; }
@@ -87,4 +86,4 @@ button.place { min-height: 37px; padding: 0 12px 0 16px; font-weight: 450; borde
 .entryline progress, .entryline trough { min-height: 5px; border-radius: 2px; }
 .work { margin: 6px 10px; padding: 3px 10px; border-radius: 9px; }
 
-.tile .badge { min-height: 18px; color: #585855; }
+.tile .badge { color: #383836; }

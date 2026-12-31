@@ -5,7 +5,8 @@ import os
 import threading
 
 from core import (Adw, Gdk, Gio, GLib, Gtk, HOME, Item, Job, Location, Pango, UsageSession,
-                  ROOT, display, file_uri, local, mounts, size, title)
+                  ROOT, display, file_uri, local, mounts, protected, size, title)
+from file_art import BADGES, document_icon
 from widgets import CENTER, END, box, button, clear, icon, label, popup, right_click, scroll
 
 
@@ -42,13 +43,12 @@ def share_text(fraction):
     return f'{fraction:.1%}' if 0 < fraction < 1 else f'{fraction:.0%}'
 
 
-def file_icon(item, image, grid):
+def file_icon(item, image, grid, pixels=80):
     if item.dir:
         image.set_from_file(str(ROOT / 'assets/folder.svg'))
     else:
-        content = Gio.content_type_guess(item.name, None)[0]
-        image.set_from_gicon(Gio.content_type_get_icon(content))
-    image.set_pixel_size((66 if item.dir else 56) if grid else 24)
+        image.set_from_gicon(document_icon(item.name))
+    image.set_pixel_size(pixels if grid else 28)
 
 
 class Browser(Gtk.Box):
@@ -74,7 +74,7 @@ class Browser(Gtk.Box):
         self.cancel_btn = button('Stop', self.stop, 'process-stop')
         self.grid_btn = button('Grid view  ·  Ctrl+1', lambda: window.set_grid(True), 'view-grid')
         self.list_btn = button('List view  ·  Ctrl+2', lambda: window.set_grid(False), 'view-list')
-        self.sort_btn = button('Sort files', self.sort_menu, 'view-sort-ascending')
+        self.sort_btn = button('Sort and resize icons', self.sort_menu, 'view-sort-ascending')
         self.analyze_btn = button('Analyze this folder', self.analyze, 'usage', 'Disk Usage')
         for child in (self.spinner, self.hint, self.cancel_btn, self.analyze_btn, self.sort_btn, self.grid_btn, self.list_btn):
             self.footer.append(child)
@@ -228,18 +228,20 @@ class Browser(Gtk.Box):
         clear(self.header)
         if self.visible():
             self.window.sync()
-        self.grid = self.loc.kind == 'folder' and self.window.grid
-        for btn in (self.grid_btn, self.list_btn):
-            btn.set_visible(self.loc.kind == 'folder')
-        self.analyze_btn.set_visible(self.loc.kind in ('folder', 'search'))
-        self.sort_btn.set_visible(self.grid)
-        self.grid_btn.set_css_classes(['flat', 'chosen'] if self.grid else ['flat'])
-        self.list_btn.set_css_classes(['flat'] if self.grid else ['flat', 'chosen'])
+        self.view_options()
         self.busy(True)
         self.hint.set_text('Reading…')
         self.hint.set_tooltip_text(None)
         if self.loc.kind == 'disks':
             self.load_disks()
+            return
+        if protected(self.loc.path):
+            self.busy(False)
+            self.drop_usage()
+            self.hint.set_text('Protected location')
+            self.message('Protected location', 'This location is reserved for QuietGuard.',
+                         'changes-prevent', retry=False,
+                         primary=('Go Home', lambda: self.navigate(HOME)))
             return
         if self.loc.kind == 'usage':
             self.analyzer_header()
@@ -400,6 +402,29 @@ class Browser(Gtk.Box):
         self.hint.set_text(text)
         self.hint.set_tooltip_text(text)
 
+    def view_options(self):
+        self.grid = self.loc.kind == 'folder' and self.window.grid
+        for btn in (self.grid_btn, self.list_btn):
+            btn.set_visible(self.loc.kind == 'folder')
+        self.analyze_btn.set_visible(self.loc.kind in ('folder', 'search'))
+        self.sort_btn.set_visible(self.grid)
+        self.grid_btn.set_css_classes(['flat', 'chosen'] if self.grid else ['flat'])
+        self.list_btn.set_css_classes(['flat'] if self.grid else ['flat', 'chosen'])
+
+    def refresh_view(self):
+        # Share the existing model, selection, directory monitor and worker.
+        self.view_options()
+        if self.view is None:
+            return
+        if not self.loading:
+            self.restore = self.snapshot()
+            self.reveal = bool(self.restore.selected)
+        self.scroller.set_child(None)
+        clear(self.header)
+        self.make_view()
+        if not self.loading:
+            self.restore_position()
+
     def make_view(self):
         usage = self.loc.kind == 'usage'
         if not self.grid and not usage:
@@ -434,7 +459,10 @@ class Browser(Gtk.Box):
     def sort_menu(self):
         popup(self.sort_btn, [(name+('   ↓' if self.reverse else '   ↑') if self.sort_key==key else name,
                               lambda k=key: self.change_sort(k))
-                              for key, name in [('name','Name'),('mtime','Modified'),('size','Size')]])
+                              for key, name in [('name','Name'),('mtime','Modified'),('size','Size')]] +
+                             [None, ('Larger icons', lambda: self.window.zoom(1), 'Ctrl++'),
+                              ('Smaller icons', lambda: self.window.zoom(-1), 'Ctrl+−'),
+                              ('Default size', lambda: self.window.zoom(0), 'Ctrl+0')])
 
     def sort_header(self):
         for key, btn in self.headings.items():
@@ -465,8 +493,11 @@ class Browser(Gtk.Box):
         row = box(vertical=grid, spacing=8 if grid else 12, css='tile' if grid else 'entryline')
         row.image = Gtk.Image()
         if grid:
+            pixels = self.window.icon_size
+            row.set_size_request(pixels + 38, -1)
             emblem = Gtk.Overlay(child=row.image)
-            row.badge = Gtk.Image(pixel_size=18, halign=CENTER, valign=CENTER, margin_top=10, css_classes=['badge'])
+            row.badge = Gtk.Image(pixel_size=round(pixels*.29), halign=CENTER, valign=CENTER,
+                                  margin_top=round(pixels*.20), css_classes=['badge'])
             emblem.add_overlay(row.badge)
             row.append(emblem)
         else:
@@ -504,9 +535,9 @@ class Browser(Gtk.Box):
         row.bound_item = item
         row.filename.set_text(('↗  ' if item.link else '') + item.name)
         row.set_tooltip_text(display(item.path))
-        file_icon(item, row.image, self.grid)
+        file_icon(item, row.image, self.grid, self.window.icon_size)
         if self.grid:
-            badge = self.window.badges.get(item.path) if item.dir else None
+            badge = (self.window.badges.get(item.path) or BADGES.get(item.name.casefold())) if item.dir else None
             row.badge.set_visible(bool(badge))
             if badge:
                 row.badge.set_from_icon_name(badge+'-symbolic')
@@ -590,7 +621,7 @@ class Browser(Gtk.Box):
     def load_disks(self):
         self.header.append(box(label('Devices and drives', 'heading', True),
                                button('Refresh disks', self.reload, 'view-refresh'), css='scanhead'))
-        names = {m.get_root().get_path(): m.get_name() for m in self.window.volumes.get_mounts()}
+        names = self.window.volume_labels()
         serial = self.serial
         def read():
             try:

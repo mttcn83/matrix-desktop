@@ -17,6 +17,11 @@ NAME = {'ubuntu': 'Ubuntu', 'fedora': 'Fedora'}.get(OS.get('ID'), OS.get('NAME',
 UBUNTU_SHELL = {'26.04': '50', '26.10': '51'}
 UBUNTU_DOCK = 'ubuntu-dock@ubuntu.com'
 SUPPORTED = ('50', '51')
+# The tour and upgrade must agree on which pre-release shortcut builds can migrate.
+LEGACY_SHORTCUTS = frozenset({
+    'e160e9f2a81e6b270583357f8d1324b145509a732bb8a033e9a3cc7fde466e7a',
+    'c2360acc318c59cbca7fc9bf176e4de569023c2bab3335ac9c5117b8ef82ef17',
+})
 
 
 def tested():

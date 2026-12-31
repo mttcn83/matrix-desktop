@@ -66,6 +66,7 @@ async function monitorShot() {
         const done=shutter?.expect?.(monitor,area[2],area[3]);
         try {
             await captureScreenshot(content.get_texture(), area, scale, null);
+            done?.(true);
         } finally {
             done?.();
         }

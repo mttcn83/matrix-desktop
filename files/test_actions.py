@@ -19,7 +19,45 @@ def uri(path):
     return Gio.File.new_for_path(os.fspath(path)).get_uri()
 
 
+class FolderIntegration(unittest.TestCase):
+    def test_foreign_service_is_left_to_its_owner(self):
+        import reveal
+        with tempfile.TemporaryDirectory() as d, mock.patch('reveal.GLib.get_user_data_dir', return_value=d):
+            service = Path(d)/'dbus-1/services/org.freedesktop.FileManager1.service'
+            service.parent.mkdir(parents=True)
+            original = b'[D-BUS Service]\nName=org.freedesktop.FileManager1\n'
+            service.write_bytes(original)
+            app = mock.Mock()
+            reveal.register(app)
+            app.get_dbus_connection().register_object.assert_not_called()
+            self.assertEqual(service.read_bytes(), original)
+
+    def test_disabled_and_duplicate_special_folders(self):
+        import app
+        with tempfile.TemporaryDirectory() as d, mock.patch('app.HOME', Path(d)), \
+                mock.patch('app.GLib.get_user_special_dir', side_effect=[d, d+'/shared', d+'/shared', None, None, None]):
+            (Path(d)/'shared').mkdir()
+            self.assertEqual([name for name, _, _ in app.special_dirs()], ['Home', 'Documents'])
+
+
 class DiskDiscovery(unittest.TestCase):
+    def test_only_genuine_visible_mounts_reach_the_sidebar(self):
+        from core import storage_mounts, mounts
+        table = [
+            ('/media/drive', 'ext4', '/dev/sdb1', '8:17', ['rw']),
+            ('/media/secret', 'fuse.quietguard', 'quietguard', '0:40', ['rw']),
+            ('/media/.hidden', 'ext4', '/dev/sdb2', '8:18', ['rw']),
+            ('/media/installer', 'iso9660', '/dev/loop0', '7:0', ['ro']),
+            ('/media/virtual', 'tmpfs', 'tmpfs', '0:99', ['rw']),
+        ]
+        labels = {path: 'Suggested' for path, *_ in table}
+        labels['/media/unmounted'] = 'Stale'
+        with mock.patch('core.mount_table', return_value=table), mock.patch('os.statvfs') as stat:
+            stat.return_value = mock.Mock(f_blocks=1, f_frsize=4096, f_bavail=0, f_flag=0)
+            self.assertEqual(list(storage_mounts(labels, sidebar=True)), [table[0][:3]])
+            self.assertEqual(len(mounts(labels)), 1)
+            stat.assert_called_once_with('/media/drive')
+
     def test_mixed_installer_and_storage_mounts(self):
         from core import mounts
 
@@ -53,6 +91,20 @@ class FileActions(unittest.TestCase):
         self.target = uri(self.folder)
         self.file = self.root / 'say #Hi? % +é.txt'
         self.file.write_text('matrix')
+
+    def test_guard_stops_before_touching_nested_mount(self):
+        from core import protected
+        decoy = self.root/'safe'/'protected'
+        alias = self.root/'shortcut'
+        alias.symlink_to(decoy)
+        with mock.patch('os.readlink', wraps=os.readlink) as probe, \
+                mock.patch('actions.protected_roots', return_value={decoy}):
+            self.assertTrue(protected(alias/'child', {decoy}))
+            self.assertFalse(protected(self.root/'safe'/'neighbor', {decoy}))
+            for src in [alias, decoy, decoy.parent]:
+                with self.assertRaisesRegex(ValueError, 'QuietGuard'):
+                    run('copy', [uri(src)], self.target)
+            self.assertNotIn(mock.call(decoy), probe.call_args_list)
 
     def test_creation_and_rename(self):
         folder = run('mkdir', [], self.target, 'folder')[0]

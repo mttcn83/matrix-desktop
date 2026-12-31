@@ -48,7 +48,7 @@ class RecoveryTests(unittest.TestCase):
     def test_profile_allowlist_before_any_writes(self):
         self.code("""
 assert install.profile_defaults() == install.profile_defaults('full') == {
-    'shell', 'timing', 'shortcuts', 'wallpaper', 'gtk', 'files', 'terminal', 'clock', 'notes'}
+    'shell', 'timing', 'shortcuts', 'wallpaper', 'gtk', 'files', 'defaults', 'terminal', 'clock', 'notes'}
 assert install.profile_defaults('shell') == {'shell', 'shortcuts', 'timing'}
 for selection in ({'shortcuts'}, *({'shell', key} for key in
         ('terminal', 'profile', 'files', 'defaults', 'clock', 'notes', 'future-tool'))):
@@ -115,6 +115,7 @@ install.install(selected, print, profile='shell')
                       'matrix-tour/tour.py', 'applications/io.github.mttcn83.MatrixSettings.desktop'):
             self.assertTrue((self.data/entry).is_file(), entry)
         for entry in ('matrix-files', 'matrix-tour/koi.py', 'applications/io.local.MatrixFiles.desktop',
+                      'matrix-apps/quietguard.py', 'dbus-1/services/org.freedesktop.FileManager1.service',
                       'backgrounds/Matrix', 'org.gnome.Ptyxis/palettes/matrix.palette'):
             self.assertFalse((self.data/entry).exists(), entry)
         self.assertFalse((self.config/'gtk-4.0/gtk.css').exists())

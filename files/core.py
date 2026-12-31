@@ -222,36 +222,100 @@ class UsageSession(Job):
             self._send((None, obj))
 
 
-def mounts(labels):
-    """Return local user volumes, deduplicating shared Linux superblocks."""
-    volumes, seen = [], set()
-    with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as table:
-        entries = sorted((line.split() for line in table), key=lambda fields: len(fields[4]))
-    for fields in entries:
-        if '-' not in fields:
+def mount_table():
+    """Read only mount metadata. Do not probe unknown filesystem roots."""
+    with open('/proc/self/mountinfo', encoding='utf-8', errors='surrogateescape') as table:
+        for line in table:
+            head, sep, tail = line.partition(' - ')
+            fields, details = head.split(), tail.split()
+            if not sep or len(fields) < 6 or len(details) < 2:
+                continue
+            path = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4])
+            yield path, details[0], details[1], fields[2], fields[5].split(',')
+
+
+def protected_roots():
+    roots = {HOME / '.local/share/quietguard/.decoys',
+             Path(GLib.get_user_data_dir()) / 'quietguard/.decoys'}
+    try:
+        roots.update(Path(path) for path, fs, *_ in mount_table() if fs == 'fuse.quietguard')
+    except OSError:
+        # Without the mount table the worker cannot safely traverse any tree.
+        return {Path('/')}
+    return roots
+
+
+def protected(path, roots=None, *, tree=False):
+    """Block protected locations before adding monitors or invoking GIO.
+
+    Resolve shortcuts component by component. realpath() would already have
+    looked inside the target before we could check it.
+    """
+    if roots is None:
+        roots = protected_roots()
+    path = Path(path)
+    if not path.is_absolute() or Path('/') in roots:
+        return True
+    pending = list(reversed(path.parts[1:]))
+    resolved = Path('/')
+    links = 0
+    while pending:
+        name = pending.pop()
+        if name == '..':
+            resolved = resolved.parent
             continue
-        sep = fields.index('-')
-        fs, device = fields[sep+1:sep+3]
-        # Installer partitions and loop-mounted ISOs have fixed image sizes.
-        # Keep them in the GIO sidebar, but count only storage in Disks.
-        # Match this mount, never its parent USB or other read-only drives.
-        if fs == 'iso9660' or (fs == 'udf' and 'ro' in fields[5].split(',')):
+        resolved = resolved / name
+        if resolved in roots:
+            return True
+        try:
+            target = Path(os.readlink(resolved))
+        except OSError:
             continue
-        path = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), fields[4])
+        links += 1
+        if links > 40:
+            return True
+        resolved = resolved.parent
+        pending.extend(reversed(target.parts))
+    return tree and any(root.is_relative_to(resolved) for root in roots)
+
+
+def storage_mounts(labels, *, sidebar=False):
+    """Select actual local storage, not virtual volumes or stale GIO entries."""
+    # Prefer a shorter mount path when the same drive has multiple subvolumes.
+    # Never query statvfs for unknown, hidden, loop, or protected mounts.
+    rows = sorted(mount_table(), key=lambda row: len(row[0]))
+    private = {Path(path) for path, fs, *_ in rows if fs == 'fuse.quietguard'}
+    seen = set()
+    for path, fs, device, devnum, options in rows:
+        if device.startswith(('/dev/loop', '/dev/zram')) or any(Path(path).is_relative_to(p) for p in private):
+            continue
+        if any(part.startswith('.') for part in Path(path).parts):
+            continue
         if path != '/' and not (device.startswith('/dev/') and
                 (path in labels or path in ('/home', '/data', '/mnt', '/media', '/var', '/srv') or
                  path.startswith(('/mnt/', '/media/', '/run/media/', '/data/')))):
             continue
-        identity = device if fs == 'btrfs' else fields[2]
-        if identity in seen:
+        if sidebar:
+            if path not in labels or path == '/':
+                continue
+        elif fs == 'iso9660' or (fs == 'udf' and 'ro' in options):
             continue
+        identity = device if fs == 'btrfs' else devnum
+        if identity not in seen:
+            seen.add(identity)
+            yield path, fs, device
+
+
+def mounts(labels):
+    """Return local user volumes, deduplicating shared Linux superblocks."""
+    volumes = []
+    for path, fs, device in storage_mounts(labels):
         try:
             stat = os.statvfs(path)
         except OSError:
             continue
         if not stat.f_blocks:
             continue
-        seen.add(identity)
         name = 'Local Disk' if path == '/' else labels.get(path) or Path(path).name
         volumes.append(dict(path=Path(path), name=name, device=device, fs=fs,
                             total=stat.f_blocks * stat.f_frsize, free=stat.f_bavail * stat.f_frsize,

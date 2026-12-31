@@ -8,18 +8,21 @@ from pathlib import Path
 # -I ignores PYTHONPATH, the current directory and site packages in the home folder.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from core import (APP_ID, HOME, ROOT, Adw, Gdk, Gio, GLib, Gtk, Location, Pango,
-                  display, file_uri, local, prefs, save, title)
+                  display, file_uri, local, prefs, protected, protected_roots, save, storage_mounts, title)
 from browser import Browser, Step
 from operations import FileActions
 from thumbnails import Thumbnails
 from widgets import CENTER, alert, box, button, clear, icon, label, popup, right_click, scroll
 
+ICON_SIZES = (52, 64, 80, 100, 120)
 PLACES = [('Downloads', 'folder-download'), ('Documents', 'folder-documents'),
           ('Desktop', 'user-desktop'), ('Music', 'folder-music'),
           ('Pictures', 'folder-pictures'), ('Videos', 'folder-videos')]
 
 
 def special_dirs():
+    roots = protected_roots()
+    seen = {HOME}
     yield 'Home', 'user-home', HOME
     for name, symbol in PLACES:
         key = getattr(GLib.UserDirectory, 'DIRECTORY_'+name.upper(), None)
@@ -27,7 +30,8 @@ def special_dirs():
             key = GLib.UserDirectory.DIRECTORY_DOWNLOAD
         configured = GLib.get_user_special_dir(key) if key is not None else None
         path = Path(configured) if configured else HOME / name
-        if path.is_dir() and path != HOME:
+        if path.is_absolute() and path not in seen and not protected(path, roots) and path.is_dir():
+            seen.add(path)
             yield name, symbol, path
 
 
@@ -37,13 +41,18 @@ class Window(Adw.ApplicationWindow, FileActions):
                          width_request=620, height_request=380)
         self.preferences = prefs()
         self.thumbnails = Thumbnails()
-        self.badges = {p: symbol for _, symbol, p in special_dirs()}
+        self.badges = {p: ('computer' if symbol == 'user-desktop' else symbol)
+                       for _, symbol, p in special_dirs()}
         self.grid = self.preferences.get('grid', True)
+        pixels = self.preferences.get('icon_size')
+        self.icon_size = pixels if type(pixels) is int and pixels in ICON_SIZES else 80
         self.hidden = self.preferences.get('hidden', False)
         self.bookmarks = []
         for uri in self.preferences.get('bookmarks', []):
-            if isinstance(uri, str) and uri.startswith('file:///') and '%00' not in uri:
-                self.bookmarks.append(local(uri))
+            if isinstance(uri, str) and uri.startswith('file:///') and '%00' not in uri and '\x00' not in uri:
+                path = local(uri)
+                if path not in self.bookmarks:
+                    self.bookmarks.append(path)
         self.volumes = Gio.VolumeMonitor.get()
         self.volume_ids = [self.volumes.connect(signal, self.volume_changed)
                            for signal in ('mount-added','mount-removed','mount-changed')]
@@ -101,9 +110,14 @@ class Window(Adw.ApplicationWindow, FileActions):
 
     def remember(self):
         try:
-            save({'grid': self.grid, 'hidden': self.hidden, 'bookmarks':[file_uri(p) for p in self.bookmarks]})
+            save({'grid': self.grid, 'icon_size': self.icon_size, 'hidden': self.hidden,
+                  'bookmarks': [file_uri(p) for p in self.bookmarks]})
         except (OSError,GLib.Error) as exc:
             self.toast(str(exc))
+
+    def volume_labels(self):
+        return {v.get_root().get_path(): v.get_name() for v in self.volumes.get_mounts()
+                if not v.is_shadowed() and v.get_root().is_native()}
 
     def build_sidebar(self):
         clear(self.side)
@@ -134,14 +148,24 @@ class Window(Adw.ApplicationWindow, FileActions):
         place('Disks', 'drive-harddisk', self.disks, 'disks')
         place('Disk Usage', 'usage', lambda: self.current.analyze(), 'usage')
         place('File System', 'computer', lambda: self.current.navigate('/'), Path('/'), Path('/'))
-        for volume in sorted(self.volumes.get_mounts(), key=lambda m: m.get_name().casefold()):
-            root = volume.get_root().get_path()
-            if root and root != '/':
-                path = Path(root)
-                place(volume.get_name(), 'drive-removable-media', lambda p=path: self.current.navigate(p), path, path)
-        if self.bookmarks:
+        volumes = self.volume_labels()
+        try:
+            drives = sorted(storage_mounts(volumes, sidebar=True), key=lambda d: volumes[d[0]].casefold())
+        except OSError:
+            drives = []
+        for root, fs, _device in drives:
+            path = Path(root)
+            if path in self.places:
+                continue
+            symbol = 'media-optical' if fs in ('iso9660', 'udf') else 'drive-removable-media'
+            place(volumes[root], symbol, lambda p=path: self.current.navigate(p), path, path)
+        roots = protected_roots()
+        # Keep unavailable bookmarks in settings so reconnecting a drive restores them.
+        bookmarks = [p for p in self.bookmarks
+                     if p not in self.places and not protected(p, roots) and p.is_dir()]
+        if bookmarks:
             nav.append(label('Bookmarks', 'section'))
-            for path in self.bookmarks:
+            for path in bookmarks:
                 b = place(title(path), 'user-bookmarks', lambda p=path: self.current.navigate(p), None, path)
                 self.places.setdefault(path, b)
                 right_click(b, lambda x,y,w=b,p=path: popup(w, [('Remove Bookmark', lambda: self.bookmark(p))]))
@@ -313,6 +337,7 @@ class Window(Adw.ApplicationWindow, FileActions):
     def shortcuts(self):
         alert(self, 'Keyboard Shortcuts', 'Ctrl+L    Edit path\nCtrl+F    Search this folder\nCtrl+U    Disk usage\n'
               'Ctrl+Shift+D    Disks\nCtrl+D    Bookmark folder\nCtrl+H    Hidden files\nCtrl+1 / 2    Grid / list\n'
+              'Ctrl++ / −    Resize grid icons\nCtrl+0    Reset icon size\n'
               'Ctrl+T / W    New / close tab\nCtrl+Shift+T    Reopen closed tab\n'
               'Alt+← / →    Back / forward\nAlt+↑    Parent folder\n'
               'Ctrl+Shift+N    New folder\nCtrl+C / X / V    Copy / cut / paste\nCtrl+Shift+C    Copy path\n'
@@ -325,14 +350,21 @@ class Window(Adw.ApplicationWindow, FileActions):
             if tab.loc.kind in ('folder','search'):
                 tab.reload()
 
-    def set_grid(self, grid):
-        if self.grid == grid:
+    def zoom(self, delta):
+        index = ICON_SIZES.index(self.icon_size)
+        size = ICON_SIZES[max(0, min(len(ICON_SIZES)-1, index+delta))] if delta else 80
+        self.set_grid(True, size)
+
+    def set_grid(self, grid, pixels=None):
+        pixels = pixels or self.icon_size
+        if self.grid == grid and self.icon_size == pixels:
             return
         self.grid = grid
+        self.icon_size = pixels
         self.remember()
         for tab in self.pages():
             if tab.loc.kind == 'folder':
-                tab.reload()
+                tab.refresh_view()
 
     def reopen_tab(self):
         if not self.closed_tabs:
@@ -340,7 +372,7 @@ class Window(Adw.ApplicationWindow, FileActions):
             return
         self.new_tab(restore=self.closed_tabs.pop())
 
-    def new_tab(self, path=HOME, *, restore=None):
+    def new_tab(self, path=HOME, *, restore=None, selected=None):
         tab = Browser(self)
         if restore:
             tab.back, tab.forward = restore.back, restore.forward
@@ -352,7 +384,8 @@ class Window(Adw.ApplicationWindow, FileActions):
         self.tabs.set_selected_page(page)
         right_click(tab.scroller, lambda x,y: self.context(tab, x,y))
         self.drop_target(tab.scroller, lambda: tab.loc.path if tab.loc.kind == 'folder' else None)
-        tab.load(restore.current if restore else Step(Location('folder', path), set(), 0, False))
+        tab.load(restore.current if restore else Step(Location('folder', path), selected or set(), 0, False),
+                 reveal=bool(selected))
         return tab
 
     def tab_changed(self, *_):
@@ -413,6 +446,13 @@ class Window(Adw.ApplicationWindow, FileActions):
         if isinstance(focus, Gtk.Editable):
             return False
         tab = self.current
+        if ctrl and not alt and tab.loc.kind == 'folder':
+            if lower in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+                self.zoom(1)
+                return True
+            if lower in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract, Gdk.KEY_0):
+                self.zoom(0 if lower == Gdk.KEY_0 else -1)
+                return True
         if ctrl:
             actions = {Gdk.KEY_t:lambda: self.new_tab(tab.loc.path),
                        Gdk.KEY_w:self.close_tab,
@@ -463,9 +503,12 @@ class Application(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         Gtk.Window.set_default_icon_name(APP_ID)
 
-    def window(self, path=HOME):
+        from reveal import register
+        register(self)
+
+    def window(self, path=HOME, *, selected=None):
         w = Window(self)
-        w.new_tab(path)
+        w.new_tab(path, selected=selected)
         w.present()
         return w
 
@@ -484,10 +527,16 @@ class Application(Adw.Application):
                 else:
                     window.toast('This location needs a local folder.')
                 continue
+            target = Path(path)
+            selected = None
+            if not protected(target) and target.is_file():
+                # An application can pass a local download directly via %U.
+                selected = {file_uri(target)}
+                target = target.parent
             if window is None:
-                window = self.window(Path(path))
+                window = self.window(target, selected=selected)
             else:
-                window.new_tab(Path(path))
+                window.new_tab(target, selected=selected)
         if window:
             window.present()
 

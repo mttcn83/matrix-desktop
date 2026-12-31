@@ -10,6 +10,7 @@ from collections.abc import Callable
 from urllib.parse import unquote_to_bytes, urlsplit
 
 from gi.repository import Gio, GLib
+from core import protected, protected_roots
 
 
 # Linux renameat2 prevents the check-then-rename race, even across processes.
@@ -52,7 +53,7 @@ def _free(dest: str) -> None:
         raise FileExistsError(f'“{_display(dest)}” already exists. Choose another name.')
 
 
-def _duplicate(parent: str, basename: str, directory: bool, reserved: set[str], cancel) -> str:
+def _duplicate(parent: str, basename: str, directory: bool, reserved: set[str], cancel, roots) -> str:
     stem, ext = (basename, '') if directory else os.path.splitext(basename)
     limit = os.pathconf(parent, 'PC_NAME_MAX')
     if limit < 1:
@@ -66,12 +67,16 @@ def _duplicate(parent: str, basename: str, directory: bool, reserved: set[str], 
         while len(os.fsencode(stem + suffix)) > limit and stem:
             stem = stem[:-1]
         dest = os.path.join(parent, stem + suffix)
-        if dest not in reserved and not os.path.lexists(dest):
+        if dest not in reserved and not protected(dest, roots) and not os.path.lexists(dest):
             return dest
         number += 1
 
 
 def _plan(op, sources, target, name, cancel):
+    roots = protected_roots()
+    def check(path, *, tree=False):
+        if protected(path, roots, tree=tree):
+            raise ValueError('This location is protected by QuietGuard.')
     creating = op in ('mkdir', 'touch')
     if op not in ('copy', 'move', 'rename', 'trash', 'mkdir', 'touch'):
         raise ValueError('Unknown file action.')
@@ -83,10 +88,12 @@ def _plan(op, sources, target, name, cancel):
             raise ValueError('Enter one file or folder name without slashes.')
     if creating or op in ('copy', 'move'):
         folder = _local(target)
+        check(folder)
         if not os.path.isdir(folder):
             raise NotADirectoryError('The destination is not a folder.')
         if creating:
             dest = os.path.join(folder, name)
+            check(dest)
             _free(dest)
             return [(None, dest, None)]
         real_folder = os.path.realpath(folder, strict=True)
@@ -96,6 +103,7 @@ def _plan(op, sources, target, name, cancel):
     for uri in sources:
         cancel.set_error_if_cancelled()
         src = _local(uri)
+        check(src, tree=True)
         parent, base = os.path.split(src)
         if not base:
             raise ValueError('The filesystem root cannot be selected.')
@@ -118,12 +126,13 @@ def _plan(op, sources, target, name, cancel):
             if op == 'move':
                 plan.append((src, src, identity))
                 continue
-            dest = _duplicate(folder, base, directory, reserved, cancel)
+            dest = _duplicate(folder, base, directory, reserved, cancel, roots)
         else:
             if directory and os.path.commonpath((path, real_folder)) == path:
                 raise ValueError(f'Cannot {op} “{_display(src)}” into itself.')
             dest = os.path.join(folder, base)
         if src != dest:
+            check(dest)
             _free(dest)
         if dest in reserved:
             raise FileExistsError(f'Two selected items are named “{_display(dest)}”.')

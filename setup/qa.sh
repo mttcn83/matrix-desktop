@@ -8,6 +8,10 @@ dbus-run-session -- timeout 65 mutter --wayland --headless --no-x11 --virtual-mo
 grep 'SETUP PASS' "$RUN/log"
 if grep -E 'CRITICAL|Traceback|Gtk-WARNING|TypeError|Exception|RuntimeError' "$RUN/log"; then exit 1; fi
 
+# The setup test ends by uninstalling. Stage the Full profile for Settings.
+mkdir -p "$XDG_STATE_HOME/matrix-setup" "$XDG_DATA_HOME/matrix-apps"
+cp ../apps/quietguard.py "$XDG_DATA_HOME/matrix-apps/"
+echo full > "$XDG_STATE_HOME/matrix-setup/profile"
 mkdir "$RUN/schemas"
 cp ../desktop/tubes@local/schemas/*.xml "$RUN/schemas"
 glib-compile-schemas --strict "$RUN/schemas"

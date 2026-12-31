@@ -1,5 +1,9 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.tubes" path="/org/gnome/shell/extensions/tubes/">
+    <key name="quietguard-enabled" type="b">
+      <default>false</default>
+      <summary>Enable file activity alerts in Matrix Full</summary>
+    </key>
     <key name="dock-enabled" type="b">
       <default>true</default>
       <summary>Show the Matrix dock</summary>

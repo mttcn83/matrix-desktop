@@ -43,7 +43,9 @@ def export(tree, revision):
     if not os.access(tree / "Matrix-Setup", os.X_OK):
         raise SystemExit("Missing executable Matrix-Setup in HEAD")
     required = (
-        "apps/common.py", "apps/style.css", "apps/notes.py", "apps/clock.py",
+        "desktop/tubes@local/guard.js", "desktop/tubes@local/appGlyphs.js",
+        "files/reveal.py", "files/file_art.py", "files/engine/src/protected.rs",
+        "apps/quietguard.py", "apps/common.py", "apps/style.css", "apps/notes.py", "apps/clock.py",
         "apps/io.github.mttcn83.MatrixNotes.desktop", "apps/io.github.mttcn83.MatrixClock.desktop",
         "apps/io.github.mttcn83.MatrixNotes.svg", "apps/io.github.mttcn83.MatrixClock.svg",
         "setup/install.py", "setup/quick.py", "setup/uninstall.py", "setup/wizard.py", "setup/preview.py", "setup/tour.py", "setup/controls.py",

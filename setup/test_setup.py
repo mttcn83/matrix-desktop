@@ -130,6 +130,11 @@ def suite():
     hotkeys=extension_settings(tour.ROOT/'desktop/shortcuts@matrix.local', SHORTCUTS)
     native=tour.Gio.Settings.new(WINDOWS)
     # The guided tour is a preview until Install is pressed.
+    guard=w.prefs.rows['quietguard-enabled']
+    assert not guard.get_active()
+    guard.set_active(True)
+    assert (SHELL,'quietguard-enabled',None,'true') in w.prefs.changes()
+    assert not live.get_boolean('quietguard-enabled')
     icon=w.prefs.rows['icon-style']
     icon.set_selected(1)
     assert live.get_string('icon-style')=='matrix'
@@ -195,6 +200,8 @@ def suite():
     yield from capture(w,'done')
     data=Path(os.environ['XDG_DATA_HOME'])
     for path in ('matrix-files/matrix-engine','fonts/Matrix/MatrixDots.ttf',
+                 'matrix-files/reveal.py', 'matrix-files/file_art.py', 'matrix-apps/quietguard.py',
+                 'dbus-1/services/org.freedesktop.FileManager1.service',
                  'gnome-shell/extensions/tubes@local/schemas/gschemas.compiled',
                  'gnome-shell/extensions/shortcuts@matrix.local/schemas/gschemas.compiled',
                  'backgrounds/Matrix/tubes-d.jxl',
@@ -255,6 +262,7 @@ def suite():
     assert read(SHELL,'overview-modifier-chord')=='true'
     assert read(SHELL,'super-opens-overview')=='true'
     assert read(SHELL,'lyrics-check-timing')=='false'
+    assert read(SHELL,'quietguard-enabled')=='true'
     dry=tour.Preferences(data, False, w.problem, preview=True)
     dry.super_key()
     dry.rows['super-opens-overview'].set_active_name('launcher')
@@ -380,6 +388,7 @@ def suite():
     subprocess.run([command, '--yes'], check=True)
     assert not command.exists()
     for path in ('matrix-files','tubes-matrix/pico','gnome-shell/extensions/tubes@local',
+                 'dbus-1/services/org.freedesktop.FileManager1.service', 'matrix-apps/quietguard.py',
                  'gnome-shell/extensions/shortcuts@matrix.local','backgrounds/Matrix/tubes-d.jxl',
                  'matrix-tour/tour.py','org.gnome.Ptyxis/palettes/matrix.palette'):
         assert not (data/path).exists(), path

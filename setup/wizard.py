@@ -19,7 +19,7 @@ OPTIONS = [
     ('gtk','GTK app theme','Matching colors for Settings and other GTK apps'),
     ('shortcuts','Desktop shortcuts','Apply your window and screenshot shortcuts. Launcher and island shortcuts are part of Matrix desktop.'),
     ('files','Matrix Files','File manager with a Rust engine, disk usage and drive views'),
-    ('defaults','Open folders in Matrix Files','Change the folder handler and adjust the GNOME dock and Home shortcut'),
+    ('defaults','Open folders in Matrix Files','Use for folders, Show in folder, the GNOME dock and Home shortcut'),
     ('notes','Matrix Notes','Local notes and checklists with search, pins, archive and export'),
     ('clock','Matrix Clock','Compare cities across time zones and time laps with a stopwatch'),
     ('terminal','PicoFetch and Fish','Animated greeting, shell prompt and dot font'),

@@ -1,8 +1,10 @@
+import {guardMode} from './guard.js';
 import {addWallpapers} from './wallpaperPage.js';
 import {hasSongWorker} from './playbackSync.js';
 import {addUpdates} from './updatePage.js';
 import Adw from 'gi://Adw?version=1';
 import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 
@@ -253,6 +255,23 @@ export function fillWindow(window,settings,updateOptions) {
         'Reveal at the top edge. The island never resizes windows.');
     toggle(island,'island-full-redraw','Reduce island flicker',
         'Redrawing the full screen can use more power while the island is visible over apps.');
+    const mode=guardMode();
+    if (mode==='matrix')
+        toggle(group('QuietGuard'),'quietguard-enabled','File activity alerts',
+            'During desktop use, warn when a hidden sample opens or many files move or disappear in Documents, Downloads, Pictures or Desktop. Alerts stay local.');
+    else if (mode==='standalone')
+        group('QuietGuard').add(new Adw.ActionRow({title:'Managed by your existing QuietGuard installation',
+            subtitle:'Matrix leaves your current protection in place.'}));
+    const keyboard=GioUnix.DesktopAppInfo.new('io.github.mttcn83.ContextPC.desktop');
+    if (keyboard) {
+        const row=new Adw.ActionRow({title:'Context PC',subtitle:'Autocorrect, Backspace and typing preferences',activatable:true});
+        row.add_suffix(new Gtk.Image({icon_name:'go-next-symbolic'}));
+        row.connect('activated',()=>{
+            try { keyboard.launch([],null); }
+            catch (error) { window.add_toast(new Adw.Toast({title:error.message})); }
+        });
+        group('Keyboard').add(row);
+    }
     const lyrics=group('Lyrics');
     const enabled=toggle(lyrics,'lyrics-enabled','Show lyrics','Open from the player or press Super + Shift + Y.');
     const lookup=toggle(lyrics,'lyrics-online','Find missing lyrics online',

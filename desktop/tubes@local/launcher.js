@@ -1,3 +1,4 @@
+import {launchable} from './dock.js';
 import {allowLauncherKeys} from './capture.js';
 import {calculate} from './calculator.js';
 import {focusTools, getTools, runFocus, runTool, toolIcon} from './launcherTools.js';
@@ -333,7 +334,7 @@ export class Launcher {
         this.pins = this.dockApps.pins();
         this.apps = [];
         for (const info of this.system.get_installed()) {
-            if (!info.should_show()) continue;
+            if (!launchable(info)) continue;
             const app = this.system.lookup_app(info.get_id());
             if (!app) continue;
             const title = app.get_name();

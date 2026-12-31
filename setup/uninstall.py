@@ -141,14 +141,14 @@ def targets():
     links = {binary/'matrix-files': data/'matrix-files/app.py',
              home/'.icons/Bibata-Modern-Classic': theme}
     mime = {config/'mimeapps.list', data/'applications/mimeapps.list'}
-    files = {binary/COMMAND, binary/'picofetch', state/'matrix-setup/installed.json', state/'matrix-setup/profile',
+    files = {data/'dbus-1/services/org.freedesktop.FileManager1.service', binary/COMMAND, binary/'picofetch', state/'matrix-setup/installed.json', state/'matrix-setup/profile',
              state/'matrix-terminal/before.json', state/'matrix-files/before-default/settings.json',
              data/'org.gnome.Ptyxis/palettes/matrix.palette', config/'fastfetch/config.jsonc'}
     for app in ('io.local.MatrixFiles', 'io.github.mttcn83.MatrixTour', 'io.github.mttcn83.MatrixSettings',
                 'io.github.mttcn83.MatrixNotes', 'io.github.mttcn83.MatrixClock'):
         files.update((data/f'applications/{app}.desktop', data/f'icons/hicolor/scalable/apps/{app}.svg'))
     for folder, names in (
-        (data/'matrix-apps', ('common.py', 'style.css', 'notes.py', 'clock.py')),
+        (data/'matrix-apps', ('common.py', 'style.css', 'notes.py', 'clock.py', 'quietguard.py')),
         (data/'backgrounds/Matrix', ('tubes-d.jxl', 'COPYING', 'CREDITS.md')),
         (data/'matrix-tour', ('tour.py', 'controls.py', 'preview.py', 'distribution.py', 'koi.py')),
         (data/'fonts/Matrix', ('Geist.ttf', 'Doto.ttf', 'Geist-OFL.txt', 'Doto-OFL.txt', 'MatrixDots.ttf')),

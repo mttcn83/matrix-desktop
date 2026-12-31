@@ -32,7 +32,7 @@ Both profiles use the same download.
 
 | Choice | What gets installed |
 | --- | --- |
-| **1 · Matrix Full** (default) | Matrix Shell and the island, plus Notes, Clock, Matrix Files, PicoFetch, Fish, wallpaper and GTK styling. Quick install also makes Matrix Files your folder handler and selects Fish in Ptyxis. Guided setup lets you choose those two changes separately. |
+| **1 · Matrix Full** (default) | Matrix Shell and the island, plus Notes, Clock, Matrix Files, PicoFetch, Fish, wallpaper and GTK styling. Full uses Matrix Files for folders and local download reveals by default. Quick install also selects Fish in Ptyxis. Guided setup lets you choose those two changes separately. |
 | **2 · Shell Only** | The island, launcher, dock, shortcuts, lyric support, Matrix Settings and a shorter tour. Keeps your file manager, terminal, wallpaper and GTK theme. You can opt into wallpaper or GTK styling in guided setup. |
 
 In the terminal press **Enter** for Full or enter **2** for Shell Only. For unattended profile selection use `MATRIX_PROFILE=full bash install.sh` or `MATRIX_PROFILE=shell bash install.sh`. Audio analysis still requires permission. Choosing Shell Only over an existing Full installation leaves previously installed extras and preferences in place.
@@ -46,6 +46,8 @@ The release checks run on Fedora Workstation 45. **Ubuntu GNOME 26.04 LTS, 26.10
 We tested the installer preview on **Arch Linux, Debian sid and openSUSE Tumbleweed** in headless GNOME 51 sessions. Full and Shell Only both passed setup, tour replay, extension startup, reinstall and removal. Other compatible distributions, including CachyOS and EndeavourOS, can use the same command. Physical display and GPU behavior still needs testing on each system.
 
 Use the [same installation command](#install-everything). Setup checks dependencies and offers to install missing packages with APT, DNF, Pacman or Zypper. On an unfamiliar or read-only system, it lists missing dependencies for manual installation. Package availability and preinstalled extensions vary. If you already use Dash to Dock or Dash to Panel, setup leaves it enabled and warns about possible overlap.
+
+**QuietGuard** is optional in Full. Enable **QuietGuard alerts** on the Notes, Clock and QuietGuard page of Matrix Tour or **QuietGuard → File activity alerts** in Matrix Settings. While Matrix is active and your desktop is unlocked, it watches hidden sample files and warns about bursts of file moves or removals at the top level of Documents, Downloads, Pictures and Desktop. Backup tools can also trigger alerts. Checks are local and alert only. Turning it off stops monitoring. The sample files stay in the private data folder. If you already have a standalone QuietGuard service, Matrix leaves it in charge.
 
 Shell Only skips the file manager and terminal dependencies. On a minimal desktop with no previous folder handler to restore, Full installs Matrix Files and leaves folder preferences alone. On Tumbleweed, setup can install Python 3.14 alongside the system interpreter for audio matching. Where no compatible Python 3.12 or 3.14 environment is available, regular lyrics still work.
 

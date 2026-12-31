@@ -4,6 +4,7 @@
 
 ### New features
 
+- **QuietGuard** offers local file activity alerts in the Full edition. Turn it on in Matrix Tour or Matrix Settings.
 - **Nightshift** adds 15 wallpapers to the setup tour in both editions. Matrix Settings can rotate them daily or weekly, keep one fixed or use a local picture.
 - **Desktop clock** picks a starting position for each wallpaper and remembers where you drag it.
 - **Matrix Settings → Updates** checks for stable releases, shows release notes and installs verified downloads. You choose when to sign out.
@@ -15,6 +16,10 @@
 
 ### Improvements
 
+- Matrix Files handles local “Show in folder” requests from browsers and selects downloaded files. Full setup selects it by default.
+- Files adds adjustable icon sizes and new folder and document icons. Changing views preserves the selection.
+- Matrix apps use dedicated dot icons in the launcher and dock.
+- Lyric timing follows longer phrases in fast passages more closely.
 - Full and Shell Only use the low-RAM Pico Scribe Song CPU model. Vocal matching requires AVX-VNNI or AVX512-VNNI. Supplied timestamps work on other CPUs.
 - The lyric reader checks the first audio block for an opening word. A new classifier trained on singing, rap and speech helps identify the next line when a consonant is hard to hear.
 - The reader recognizes repeated lines across punctuation changes. Fast passages, sustained notes and overlapping voices can still throw off the timing.
@@ -23,6 +28,8 @@
 
 ### Bug fixes
 
+- Screenshot confirmation works when GNOME omits the preview.
+- Files excludes QuietGuard folders from Storage, search and disk usage. Unavailable bookmarks stay hidden until the drive reconnects.
 - Fading icons no longer bypass the dock pressure setting or stay raised after a context menu closes.
 - Attached dialogs now count when the dock checks for overlapping windows.
 - Confirming a predicted lyric line no longer adds the full recognition delay to the next cue.
@@ -30,7 +37,7 @@
 
 ### Installation
 
-[Install or upgrade to v1.1.0](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/README.md#update-matrix) · GNOME 50 and 51 · Shell build 29
+[Install or upgrade to v1.1.0](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/README.md#update-matrix) · GNOME 50 and 51 · Shell build 30
 
 Use Matrix Setup to move from an earlier release to 1.1.0. Subsequent updates are available in Matrix Settings. Ubuntu GNOME support remains experimental.
 

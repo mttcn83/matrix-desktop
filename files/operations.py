@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import threading
 
-from core import Adw, Gdk, Gio, GLib, Gtk, HOME, ROOT, display, file_uri, local, size
+from core import Adw, Gdk, Gio, GLib, Gtk, HOME, ROOT, display, file_uri, local, protected, size
 from widgets import alert, box, button, icon, label, popup, right_click
 from browser import file_icon, modified
 import actions
@@ -38,6 +38,9 @@ class FileActions:
     task = None
 
     def open_item(self, item, choose=False):
+        if protected(item.path):
+            self.toast('This location is reserved for QuietGuard.')
+            return
         def finished(source, result):
             try:
                 if choose:
@@ -57,6 +60,9 @@ class FileActions:
             Gio.AppInfo.launch_default_for_uri_async(item.uri, context, None, finished)
 
     def external(self, path):
+        if isinstance(path, Path) and protected(path):
+            self.toast('This location is reserved for QuietGuard.')
+            return
         # Keep special GVfs locations, including Trash recovery, in GNOME Files.
         app = GioUnix.DesktopAppInfo.new('org.gnome.Nautilus.desktop')
         try:
@@ -68,6 +74,9 @@ class FileActions:
             self.toast(str(exc))
 
     def terminal(self, path):
+        if protected(path):
+            self.toast('This location is reserved for QuietGuard.')
+            return
         try:
             subprocess.Popen(['ptyxis', '--new-window', '--working-directory='+str(path)])
         except OSError as exc:

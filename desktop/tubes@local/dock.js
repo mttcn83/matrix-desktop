@@ -1,3 +1,4 @@
+import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
 // GNOME can omit attached confirmation dialogs from the taskbar. Treat
@@ -49,8 +50,24 @@ const defaults = {
         'io.local.MatrixFiles.desktop', 'org.gnome.Nautilus.desktop'],
 };
 
+// The interpreter can still be installed when an optional app has gone.
+// Only inspect Matrix's own script launchers, never arbitrary Exec arguments.
+const scripts = new Set(['io.local.MatrixFiles.desktop','local.matrix.Pad.desktop',
+    ...['Clock','Notes','Settings','Tour'].map(name=>'io.github.mttcn83.Matrix'+name+'.desktop')]);
+
+export function launchable(info) {
+    if (!info?.should_show()) return false;
+    if (!scripts.has(info.get_id?.())) return true;
+    try {
+        const [,argv] = GLib.shell_parse_argv(info.get_commandline() || '');
+        if (!/^(python3|gjs)$/.test(GLib.path_get_basename(argv[0]))) return true;
+        const script = argv.slice(1).find(arg=>!arg.startsWith('-'));
+        return !!script && GLib.path_is_absolute(script) && GLib.file_test(script,GLib.FileTest.IS_REGULAR);
+    } catch { return false; }
+}
+
 function visible(app) {
-    return !!app?.get_app_info()?.should_show();
+    return launchable(app?.get_app_info());
 }
 
 export class DockApps {

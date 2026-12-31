@@ -1,5 +1,5 @@
 // gjs -m desktop/test_dock.js. No Shell, real usage history or settings writes.
-import {DockApps, dockObstructed, exposedEdges} from './tubes@local/dock.js';
+import {launchable, DockApps, dockObstructed, exposedEdges} from './tubes@local/dock.js';
 
 const values = new Map([['dock-pins', ['A', 'B']], ['dock-excluded', []]]);
 const settings = {
@@ -96,3 +96,11 @@ if (JSON.stringify(exposedEdges(520,326,768,below)) !== '[[580,650],[670,846]]' 
     JSON.stringify(exposedEdges(520,326,780,below)) !== '[[520,846]]')
     throw new Error('Pressure must not obstruct travel between displays');
 print('Dock visibility policies and monitor boundaries passed');
+
+const matrix = script => ({
+    get_id: () => 'io.local.MatrixFiles.desktop',
+    should_show: () => true,
+    get_commandline: () => '/usr/bin/python3 -IB "' + script + '" -- %U',
+});
+if (!launchable(matrix('/usr/bin/python3')) || launchable(matrix('/dev/null/missing.py')))
+    throw new Error('Stale Matrix launcher was included or an installed app was dropped');

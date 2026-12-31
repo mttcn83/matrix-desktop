@@ -37,8 +37,7 @@ TOUR = [
     ('Meet PicoFetch',
      'Start a Fish session to see your system details alongside the swimming koi. Type to skip the animation. The Matrix profile in Ptyxis leaves your account’s login shell unchanged.',
      'picofetch --swim  ·  Replay the koi       picofetch --mini  ·  Compact report'),
-    ('Notes and Clock',
-     'Keep a checklist beside your work, compare cities before a call or time a lap. Your notes and clock preferences stay on this computer.', ''),
+    ('Notes, Clock and QuietGuard', '', ''),
     ('Choose your wallpaper',
      'Pick a Nightshift design or skip this step. Set up daily or weekly rotation in Matrix Settings.', ''),
     ('Two ways to tune your desktop',
@@ -267,7 +266,7 @@ class TourWindow(Adw.ApplicationWindow):
             content = page()
             art_index = (0, 1, None, None, 2, 3, 5, None, 4)[index]
             if art_index is not None:
-                art = preview(None, art_index, compact=self.guided and index == 0)
+                art = preview(None, art_index, compact=index == 6 or (self.guided and index == 0))
                 self.tour_pages.append(art.wallpaper)
                 content.append(art)
                 if self.guided and index == 0:
@@ -317,6 +316,15 @@ class TourWindow(Adw.ApplicationWindow):
                 content.append(options)
             elif index == 6:
                 content.append(self.app_rows())
+                guard = Adw.PreferencesGroup()
+                standalone = (Path(GLib.get_user_config_dir())/'systemd/user/quietguard.service').is_file()
+                if standalone:
+                    guard.add(Adw.ActionRow(title='Managed by the existing QuietGuard installation',
+                                            subtitle='Matrix leaves your current protection in place.'))
+                else:
+                    self.prefs.switch(guard, 'quietguard-enabled', 'QuietGuard alerts',
+                                      'Get a local warning when a hidden sample opens or many files move or disappear. No files are blocked.')
+                content.append(guard)
             elif index == 7:
                 content.append(self.wallpaper_grid())
             elif index == len(TOUR)-1:

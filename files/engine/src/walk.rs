@@ -68,6 +68,9 @@ pub fn visit(
     mut consume: impl FnMut(Event<'_>) -> io::Result<bool>,
 ) -> io::Result<Stats> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let guard = crate::protected::Protected::current()?;
+    let resolved = guard.resolve(root).ok_or_else(||
+        io::Error::new(io::ErrorKind::PermissionDenied, "Protected folder"))?;
     // Follow a user-selected directory shortcut at the root only.
     let dir = Dir::new(fs::open(root, flags, Mode::empty())?)?;
     let base = directory_stat(&dir)?;
@@ -77,11 +80,11 @@ pub fn visit(
     let mut stats = Stats { root_bytes: allocated(&base), ..Stats::default() };
     let mut path = root.to_owned();
     let mut seen = HashSet::from([identity(&base)]);
-    let mut stack = vec![(dir, root_mount)];
+    let mut stack = vec![(dir, root_mount, guard.excluded(&resolved))];
     let analyzing = matches!(operation, Operation::Analyze);
     while !stack.is_empty() {
         let top = stack.len() == 1;
-        let (dir, parent_mount) = stack.last_mut().unwrap();
+        let (dir, parent_mount, excluded) = stack.last_mut().unwrap();
         let item = match dir.read() {
             Some(Ok(item)) => item,
             end => {
@@ -102,6 +105,10 @@ pub fn visit(
         let name = item.file_name();
         let raw = name.to_bytes();
         if raw == b"." || raw == b".." || (!hidden && (raw.starts_with(b".") || raw.ends_with(b"~"))) {
+            continue;
+        }
+        let component = OsStr::from_bytes(raw);
+        if excluded.iter().any(|v| v == component) {
             continue;
         }
         let matched = match operation {
@@ -128,8 +135,10 @@ pub fn visit(
         let kind = FileType::from_raw_mode(stat.stx_mode.into());
         let directory = kind == FileType::Directory;
         let link = kind == FileType::Symlink;
-        let component = OsStr::from_bytes(raw);
         if matched {
+            if link && !analyzing && guard.resolve(&path.join(component)).is_none() {
+                continue;
+            }
             let link_dir = link && !analyzing && fs::statat(fd, name, AtFlags::empty())
                 .is_ok_and(|s| FileType::from_raw_mode(s.st_mode) == FileType::Directory);
             let entry = Entry {
@@ -153,7 +162,10 @@ pub fn visit(
                 // Only directories change the traversal path. Most files never
                 // need a full pathname when calculating disk usage.
                 path.push(component);
-                stack.push((child, mount));
+                let parent = if resolved == root { guard.excluded(&path) } else {
+                    guard.excluded(&resolved.join(path.strip_prefix(root).unwrap()))
+                };
+                stack.push((child, mount, parent));
                 continue;
             }
             stats.skipped += 1;

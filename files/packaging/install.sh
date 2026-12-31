@@ -22,7 +22,7 @@ mkdir -p -- "$base/applications" "$(dirname "$appicon")" "$HOME/.local/bin"
 runtime=$(mktemp -d "$base/.matrix-files-XXXXXXXX")
 trap 'rm -rf -- "$runtime"' EXIT
 mkdir "$runtime/assets"
-install -m 644 "$source_dir"/{core.py,operations.py,browser.py,thumbnails.py,widgets.py,actions.py,style.css} "$runtime/"
+install -m 644 "$source_dir"/{core.py,file_art.py,reveal.py,operations.py,browser.py,thumbnails.py,widgets.py,actions.py,style.css} "$runtime/"
 install -m 755 "$source_dir"/{app.py,matrix-engine} "$runtime/"
 install -m 644 "$source_dir/NOTICES.txt" "$runtime/"
 install -m 644 "$source_dir"/assets/{folder,io.local.MatrixFiles,usage-symbolic}.svg "$runtime/assets/"

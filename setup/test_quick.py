@@ -102,6 +102,8 @@ def check_tour(data):
         assert proc.wait(timeout=10) == 0
     assert not any(Path(os.environ['TMPDIR']).glob('tmp.*/Matrix'))
     for name in ('matrix-files/matrix-engine', 'matrix-tour/koi.py', 'backgrounds/Matrix/tubes-d.jxl',
+                 'matrix-files/reveal.py', 'matrix-files/file_art.py', 'matrix-apps/quietguard.py',
+                 'dbus-1/services/org.freedesktop.FileManager1.service',
                  'matrix-apps/clock.py', 'matrix-apps/notes.py', 'matrix-apps/common.py',
                  'applications/io.github.mttcn83.MatrixClock.desktop',
                  'applications/io.github.mttcn83.MatrixNotes.desktop'):
@@ -132,7 +134,7 @@ def check_tour(data):
     if profile == 'full':
         press('Next', {'Explore Matrix Files'})
         press('Next', {'Meet PicoFetch'})
-        press('Next', {'Notes and Clock', 'Matrix Notes', 'Matrix Clock'})
+        press('Next', {'Notes, Clock and QuietGuard', 'Matrix Notes', 'Matrix Clock', 'QuietGuard alerts'})
     press('Next', {'Choose your wallpaper'})
     press('Finish', {'Matrix Settings', 'GNOME Settings'})
     print('QUICK SETUP PASS')

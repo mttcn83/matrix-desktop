@@ -48,11 +48,11 @@ export class Shutter {
         this.amount=this.count=0;
         this.requests=new Set();
         this.actor=new St.Widget({visible:false,reactive:false,can_focus:false,
-            layout_manager:new Clutter.BinLayout(),accessible_name:'Screenshot copied'});
+            layout_manager:new Clutter.BinLayout(),accessible_name:'Screenshot taken'});
         this.background=new St.DrawingArea({x_expand:true,y_expand:true});
         this.background.connect('repaint',a=>this.paint(a));
         this.row=new St.BoxLayout({style_class:'tube-shot-row',x_align:center,y_align:center});
-        this.title=new St.Label({text:'Screenshot copied',style_class:'tube-shot-title',y_align:center});
+        this.title=new St.Label({text:'Screenshot taken',style_class:'tube-shot-title',y_align:center});
         this.resolution=new St.Label({style_class:'tube-shot-size',y_align:center});
         this.row.add_child(this.title);
         this.row.add_child(this.resolution);
@@ -77,17 +77,23 @@ export class Shutter {
     expect(monitor,width,height) {
         const request={monitor,width,height};
         this.requests.add(request);
-        return ()=>this.requests.delete(request);
+        // A normal thumbnail consumes this request first. Even when GNOME
+        // omits the preview, a successful save deserves an acknowledgement.
+        return (saved=false)=>{
+            if (!this.requests.delete(request) || !saved) return;
+            try { this.show(null,request); }
+            catch (error) { console.error('Matrix screenshot confirmation failed',error); }
+        };
     }
 
-    show(image) {
+    show(image,completed=null) {
         if (!this.allowed()) return;
         const [px,py]=global.get_pointer();
-        const [ok,w,h]=image.get_preferred_size();
-        const request=[...this.requests].find(q=>q.width===w && q.height===h &&
-            Main.layoutManager.monitors.includes(q.monitor));
+        const [ok,w,h]=completed ? [true,completed.width,completed.height] : image.get_preferred_size();
+        const request=completed ?? [...this.requests].find(q=>q.width===w && q.height===h);
         if (request) this.requests.delete(request);
-        const m=request?.monitor ?? Main.layoutManager.monitors.find(({x,y,width,height})=>
+        const source=Main.layoutManager.monitors.includes(request?.monitor) ? request.monitor : null;
+        const m=source ?? Main.layoutManager.monitors.find(({x,y,width,height})=>
             px>=x && py>=y && px<x+width && py<y+height) ?? Main.layoutManager.primaryMonitor;
         if (!m) return;
         this.stop();

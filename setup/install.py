@@ -40,7 +40,7 @@ LEGACY = {
 def profile_defaults(profile='full') -> set[str]:
     """Default components for a fresh setup. Return a private, editable set."""
     if profile == 'full':
-        return {'files', 'terminal', *TOOLS} | SHELL_COMPONENTS
+        return {'files', 'defaults', 'terminal', *TOOLS} | SHELL_COMPONENTS
     if profile == 'shell':
         return {'shell', 'shortcuts', 'timing'}
     raise ValueError('Choose Full or Shell Only.')
@@ -145,6 +145,7 @@ class Plan:
             self.file('shell', source, tour/source.name)
         if self.setup_profile == 'full':
             self.file('shell', TERMINAL/'koi.py', tour/'koi.py')
+            self.file('shell', APPS/'quietguard.py', self.data/'matrix-apps/quietguard.py')
         for app, script in [('MatrixSettings', self.extensions/'tubes@local/settings.js'),
                             ('MatrixTour', tour/'tour.py')]:
             app_id = 'io.github.mttcn83.' + app
@@ -220,6 +221,22 @@ class Plan:
             if self.profile.exists() and not re.fullmatch('[0-9a-f]{32}', json.loads(self.profile.read_text())['uuid']):
                 raise ValueError(f'Unrecognized profile record at {self.profile}.')
         elif name == 'files':
+            # Browsers call FileManager1 directly instead of opening a directory.
+            # Upgrades keep the existing folder choice and any third-party service.
+            from gi.repository import Gio, GLib
+            app = Gio.AppInfo.get_default_for_type('inode/directory', False)
+            if 'defaults' in self.selected or (app and app.get_id() == APP+'.desktop'):
+                bus_name = 'org.freedesktop.FileManager1'
+                target = self.data/'dbus-1/services'/(bus_name+'.service')
+                validate(target)
+                if not target.exists() or str(target) in self.managed:
+                    path = str(self.runtime/'app.py')
+                    if not self.runtime.is_absolute() or any(ord(c) < 32 or ord(c) == 127 for c in path):
+                        raise ValueError('Use an absolute application path without control characters.')
+                    script = GLib.shell_quote(path)
+                    content = (f'# Matrix Files\n[D-BUS Service]\nName={bus_name}\n'
+                               f'Exec=/usr/bin/python3 -IB {script} --gapplication-service\n')
+                    self.file('files', content.encode(), target)
             engine = FILES/'engine/target/release/matrix-engine'
             if not engine.is_file() or engine.is_symlink() or not os.access(engine, os.X_OK):
                 raise ValueError(f'Build the Rust engine first or download {BUNDLE}.')
@@ -475,7 +492,7 @@ def migrate_shortcuts(plan, tx, enabled):
             continue
         legacy = plan.extensions/uuid
         script = legacy/'extension.js'
-        if not script.is_file() or digest(script) != 'e160e9f2a81e6b270583357f8d1324b145509a732bb8a033e9a3cc7fde466e7a':
+        if not script.is_file() or digest(script) not in distro.LEGACY_SHORTCUTS:
             continue
         from gi.repository import Gio
 
@@ -560,6 +577,8 @@ def apply_tour(tx, edits, has_worker):
     for schema, key, accel, value in edits:
         component = {SHELL: 'shell', SHORTCUTS: 'shortcuts', WINDOWS: 'shortcuts'}[schema]
         if component not in tx.plan.selected:
+            continue
+        if key == 'quietguard-enabled' and tx.plan.setup_profile != 'full':
             continue
         if schema == SHELL and key.startswith('lyrics-') and key not in (
                 'lyrics-enabled', 'lyrics-online', 'lyrics-model') and not has_worker:
@@ -687,7 +706,7 @@ def _install(plan, progress, edits, wallpaper=None):
                 if shell.get_user_value('lyrics-local-worker') is None:
                     tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
             apply_tour(tx, edits, (plan.pico/timing.WEIGHTS).is_file() and distro.has_vnni())
-            names = {'restore': 'the offline uninstaller', 'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
+            names = {'files': 'folder integration', 'restore': 'the offline uninstaller', 'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
                      'shell': 'desktop apps and fonts', 'wallpaper': 'wallpaper',
                      'notes': 'Matrix Notes', 'clock': 'Matrix Clock'}
             previous = None

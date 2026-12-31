@@ -28,7 +28,9 @@ Installing leaves folder handling alone. To set Matrix Files as your folder hand
 
 Open **Matrix Files** from the app launcher. Double-click a folder to open it. Middle-click opens a new tab. Click **…** to browse the parent folders hidden in a long path. Click the current breadcrumb or press **Ctrl + L** to enter a path. Type to start a search, then press Enter. **Ctrl + F** searches the open folder and its subfolders. **Ctrl + H** includes hidden and backup files in browsing and search. Empty folders offer a shortcut to create a folder. An empty search result lets you edit the query.
 
-**Disks** lists mounted local volumes and shows used space, free space, capacity and a warning when space is low. Open a drive by clicking its name or capacity bar. Press **Analyze** to see what occupies it. Shared Fedora root and home storage is counted once. Mounted ISO images and read-only UDF media stay accessible from the sidebar. Disks omits their fixed-size images and still shows writable partitions on the same USB drive.
+**Disks** lists mounted local volumes and shows used space, free space, capacity and a warning when space is low. Open a drive by clicking its name or capacity bar. Press **Analyze** to see what occupies it. Shared Fedora root and home storage is counted once. Physical installer media stay accessible from the sidebar, and Disks still shows writable partitions on the same USB drive. Virtual loop devices and hidden mounts are omitted. QuietGuard decoys are excluded from browsing, search and disk usage even with hidden files shown.
+
+On a Full desktop install with Matrix Files as the default manager, a browser’s **Show in folder** command selects the downloaded file. Apps with their own file choosers keep using them. If GNOME Files already owns the file manager service, the change takes effect on your next sign-in.
 
 **Disk Usage** measures the current folder, including hidden files. **Breakdown** ranks its immediate children by the space each occupies, including nested files. Double-click a folder to go deeper. **Largest files** ranks individual files across the scan. Double-click a file or click the arrow at its right to select it in its folder. Use **Alt + Left** to return. A scan is read-only. You can stop it or navigate away at any time.
 
@@ -45,6 +47,7 @@ Each bar and percentage shows the item's share of the entire scan. Measurements 
 | Ctrl + N | Open another window |
 | Alt + Left / Right / Up | Back, forward, parent |
 | Ctrl + 1 / Ctrl + 2 | Grid or list |
+| Ctrl + plus / minus / 0 | Enlarge, shrink or reset grid icons |
 | Ctrl + D | Toggle bookmark |
 | Ctrl + Shift + D | Show disks |
 | Ctrl + U | Analyze current folder |
@@ -73,6 +76,7 @@ After building, run these checks from `files`. Choose another empty staging path
 cargo test --manifest-path engine/Cargo.toml --release --locked
 python3 -B -m unittest test_actions
 bash qa/run.sh
+bash qa/reveal.sh
 bash packaging/stage.sh .scratch/registration
 bash qa/association.sh .scratch/registration
 ```

@@ -363,4 +363,53 @@ returning.activity(23650);
 check(returning.atBreak(23900,null)===5,'a fresh vocal and acoustic break can end a rest');
 returning.accept(5,24000);
 check(returning.atBreak(27500,null)===null,'a prediction cannot start a second prediction');
+
+// Long, dense lines can span several seconds even in a fast verse.
+const verseLines=Array.from({length:7},(_,i)=>({text:`count ${i} and the rest of this phrase`}));
+const bars=new PhraseClock(verseLines);
+for (const [i,t] of [500,3200,5900].entries()) {
+    bars.measure(i,t);
+    bars.heardLine(i,t+400);
+    bars.accept(i,t+400);
+    if (i<2) check(!Number.isFinite(bars.verseBoundary(i)),'wait for three measured lines');
+}
+check(bars.boundary(2)===8600 && bars.earlyReport(3,7800),'defer early reports during regular delivery');
+check(bars.forecast(8600,2)===null,'do not advance a verse during silence');
+bars.measure(2,6080);
+check(bars.boundary(2)!==8600,'an acoustic correction invalidates the cached fit');
+bars.measure(2,5900);
+bars.activity(7950);
+check(bars.forecast(8600,2)===null,'a trailing vowel cannot trigger the next line');
+bars.activity(8420);
+check(bars.forecast(8599,2)===null && bars.forecast(8600,2)===3 && !bars.times.has(3),
+    'predict one entrance without adding a seek point');
+check(bars.forecast(8960,2)===null,'ignore late wakes beyond the cue window');
+bars.accept(3,8600);
+bars.activity(11050);
+check(!Number.isFinite(bars.verseBoundary(3)) && bars.forecast(11300,3)===null,
+    'an unconfirmed line cannot extend the verse');
+bars.measure(3,8790);
+bars.heardLine(3,9190);
+check(Number.isFinite(bars.verseBoundary(3)),'a confirmed entrance can extend the verse');
+bars.measure(4,11350);
+check(!Number.isFinite(bars.boundary(3)) && !bars.earlyReport(4,10400),'measured timing takes precedence');
+bars.reset();
+check(!Number.isFinite(bars.verseBoundary(2)),'a seek clears the recent fit');
+const irregular=new PhraseClock(verseLines);
+for (const [i,t] of [500,2300,6000].entries()) {
+    irregular.measure(i,t);
+    irregular.heardLine(i,t+400);
+    irregular.accept(i,t+400);
+}
+check(!Number.isFinite(irregular.verseBoundary(2)),'reject unstable verse pacing');
+const slowBars=new PhraseClock(verseLines);
+for (const [i,t] of [300,3600,6900].entries()) {
+    slowBars.measure(i,t);
+    slowBars.heardLine(i,t+200);
+    slowBars.accept(i,t+200);
+}
+check(slowBars.expiry()<10200,'no long hold from timing alone');
+slowBars.activity(9990);
+check(slowBars.expiry()>=10200 && slowBars.expiry()<=10550,
+    'hold a voiced phrase up to its next entrance with a bounded grace period');
 print('PASS: acoustic playback, silence, bounds, clock corrections and recording isolation');

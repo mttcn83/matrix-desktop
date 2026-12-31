@@ -60,8 +60,7 @@ def legacy_shortcuts(extensions):
         if folder.name not in enabled:
             continue
         try:
-            if hashlib.sha256((folder/'extension.js').read_bytes()).hexdigest() != (
-                    'e160e9f2a81e6b270583357f8d1324b145509a732bb8a033e9a3cc7fde466e7a'):
+            if hashlib.sha256((folder/'extension.js').read_bytes()).hexdigest() not in distro.LEGACY_SHORTCUTS:
                 continue
             name = json.loads((folder/'metadata.json').read_text())['settings-schema']
             return extension_settings(folder, name), folder.name.split('-')[0]

@@ -282,3 +282,34 @@ fn usage_session_scopes_skips_and_hardlinks_to_each_branch() {
     assert_eq!(first["bytes"].as_u64().unwrap() + last["bytes"].as_u64().unwrap()
         + s.0.metadata().unwrap().blocks() * 512, root["bytes"].as_u64().unwrap());
 }
+
+#[test]
+fn protected_tree_excluded_even_in_hidden_mode() {
+    let s = Scratch::new();
+    let root = s.0.join("quietguard");
+    let bucket = root.join(".decoys");
+    fs::create_dir_all(&bucket).unwrap();
+    fs::write(bucket.join("leave-alone"), b"sample").unwrap();
+    symlink(&bucket, s.0.join("shortcut")).unwrap();
+    fs::write(root.join("visible"), b"sample").unwrap();
+    for (operation, args) in [
+        ("list", &["--hidden"][..]),
+        ("search", &["leave-alone", "--hidden"][..]),
+        ("analyze", &[][..]),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_matrix-engine"))
+            .env("XDG_DATA_HOME", &s.0)
+            .arg(operation).arg(&root).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let result = String::from_utf8(out.stdout).unwrap();
+        assert!(!result.contains(".decoys") && !result.contains("leave-alone"));
+        if operation != "search" {
+            assert!(result.contains("visible"));
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_matrix-engine"))
+            .env("XDG_DATA_HOME", &s.0)
+            .arg(operation).arg(s.0.join("shortcut")).args(args).output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8(out.stdout).unwrap().contains("Protected folder"));
+    }
+}
