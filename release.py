@@ -106,8 +106,14 @@ def build(tree, files, epoch, model):
                   terminal / "config.jsonc"])
     for uuid in EXTENSIONS:
         extension = tree / "desktop" / uuid
-        if json.loads((extension / "metadata.json").read_text())["uuid"] != uuid:
+        metadata = json.loads((extension / "metadata.json").read_text())
+        if metadata["uuid"] != uuid:
             raise SystemExit(f"Unexpected UUID in {uuid}")
+        if uuid == "tubes@local":
+            series = metadata["version-name"].removeprefix("v").rsplit(".", 1)[0]
+            name = metadata.get("matrix-codenames", {}).get(series)
+            if not isinstance(name, str) or not name.strip():
+                raise SystemExit(f"Choose a spice for the Matrix {series}.x series")
         subprocess.run(["glib-compile-schemas", "--strict", "schemas"],
                        cwd=extension, env=env, check=True)
         files.add(extension / "schemas/gschemas.compiled")

@@ -12,7 +12,7 @@
 - [ ] Recheck peak and steady memory on longer sessions. Confirm the worker exits after pausing, closing Lyrics or revoking playback access.
 - [ ] Verify the native audio decoder's patch status for the pinned SoundFile wheel. Use trusted recordings for local matching.
 
-## Aurora · 1.1.0
+## Dill Seed · 1.1.0
 
 - [x] Scale the island and side controls together. Make the dock optional and support window dodging and bottom-edge reveal.
 - [x] Add launcher timers and repeat a timed lyric. Handle masked words, changed edits and re-entry after instrumental sections.

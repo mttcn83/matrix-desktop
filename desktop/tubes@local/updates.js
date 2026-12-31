@@ -19,9 +19,10 @@ export function describeBuild(build, running) {
 }
 
 // The numeric tag stays suitable for GitHub, installers and update comparisons.
-// GNOME's extension revision advances independently of the Matrix major.
+// GNOME's extension revision advances independently of the Matrix minor series.
 export function releaseLabel(build, tag=build['version-name']) {
-    const name=build['matrix-codenames']?.[parts(tag)[0]];
+    const series = parts(tag).slice(0, 2).join('.');
+    const name = build['matrix-codenames']?.[series];
     const version=tag.replace(/^rolling-/, '');
     return name ? version+' · '+name : version;
 }

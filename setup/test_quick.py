@@ -75,8 +75,8 @@ def main():
 
 def check_tour(data):
     metadata = json.loads((Path(__file__).resolve().parents[1]/'desktop/tubes@local/metadata.json').read_text())
-    major = int(metadata['version-name'].removeprefix('v').split('.')[0])
-    welcome = 'Welcome to Matrix · ' + metadata['matrix-codenames'][major]
+    series = metadata['version-name'].removeprefix('v').rsplit('.', 1)[0]
+    welcome = 'Welcome to Matrix · ' + metadata['matrix-codenames'][series]
     profile = os.environ.get('MATRIX_PROFILE', 'full')
     assert profile in ('full', 'shell')
     Atspi.init()

@@ -79,8 +79,8 @@ class Preferences:
         self.codename = ''
         try:
             metadata = json.loads((roots/'tubes@local/metadata.json').read_text())
-            major = int(metadata['version-name'].removeprefix('v').split('.')[0])
-            self.codename = metadata['matrix-codenames'][major]
+            series = metadata['version-name'].removeprefix('v').rsplit('.', 1)[0]
+            self.codename = metadata['matrix-codenames'][series]
         except (OSError, ValueError, TypeError, KeyError, IndexError):
             pass  # Tours can run alongside a previous installation.
         self.shell = extension_settings(roots/'tubes@local', SHELL)

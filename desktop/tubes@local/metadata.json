@@ -8,6 +8,11 @@
   ],
   "settings-schema": "org.gnome.shell.extensions.tubes",
   "version": 29,
-  "matrix-codenames": ["Prelude", "Aurora", "Bellatrix", "Comet"],
+  "matrix-codenames": {
+    "0.1": "Allspice",
+    "0.2": "Black Pepper",
+    "1.0": "Cardamom",
+    "1.1": "Dill Seed"
+  },
   "version-name": "v1.1.0"
 }
