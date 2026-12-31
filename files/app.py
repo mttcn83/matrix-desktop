@@ -122,7 +122,7 @@ class Window(Adw.ApplicationWindow, FileActions):
     def build_sidebar(self):
         clear(self.side)
         self.places = {}
-        heading = box(label('FILES', 'brand', True), button('New tab  ·  Ctrl+T',
+        heading = box(label('Files', 'sidebar-title', True), button('New tab  ·  Ctrl+T',
                       lambda: self.new_tab(self.current.loc.path), 'tab-new'), css='side-title')
         self.side.append(Gtk.WindowHandle(child=heading))
         nav = box(vertical=True, css='navigation', spacing=2)

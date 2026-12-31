@@ -45,9 +45,8 @@
   button:drop(active), .entryline:drop(active), .tile:drop(active) { outline: 2px solid #ff5046; }
 }
 window { font-family: Geist, Cantarell, sans-serif; font-size: 14px; }
-.brand, .total { font-family: Doto, monospace; font-weight: 900; font-size: 23px; }
-.brand { letter-spacing: 1.1px; }
-.total { font-size: 26px; }
+.sidebar-title { font-weight: 650; font-size: 1.2em; }
+.total { font-family: Doto, monospace; font-weight: 900; font-size: 26px; }
 .scanhead .heading { font-size: 22px; font-weight: 650; }
 .subtitle { font-size: 16px; font-weight: 600; }
 .toolbar, .side-title { min-height: 54px; padding: 0 8px; }
