@@ -4,7 +4,7 @@ set -euo pipefail
 
 install_matrix() {
     local version=rolling-v1.1.0
-    local sha256=ea4115b402a66af0f9ceac6da7e875b61252752fbf12e2efa8dfc975ce72e4e5
+    local sha256=a574d8969175b8b770ddf4b8c1ea37cc851f3f8d407bb00012749cee653f2ab5
     local bundle=Matrix-Setup-Fedora-x86_64.tar.gz
     if (( EUID == 0 )); then
         echo 'Run this command as your desktop user, without sudo.' >&2
