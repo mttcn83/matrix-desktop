@@ -5,6 +5,7 @@ import re
 import sqlite3
 import sys
 import time
+from array import array
 from datetime import datetime
 from pathlib import Path
 
@@ -28,6 +29,131 @@ def next_task(line):
 
 def note_title(title, body):
     return title.strip() or body.lstrip().partition('\n')[0][:120] or 'Untitled'
+
+
+def text_matches(buffer, term):
+    """Match the notebook's Unicode folding without repeatedly scanning a long line."""
+    if not term:
+        return
+    text = buffer.get_text(*buffer.get_bounds(), True)
+    folded, needle = text.casefold(), term.casefold()
+    offsets = None
+    if len(folded) != len(text):
+        # A letter such as ß occupies two search positions. Only match
+        # complete characters and map the result back to editor offsets.
+        offsets = array('i', [0])
+        for i, char in enumerate(text, 1):
+            offsets.extend([-1] * (len(char.casefold()) - 1))
+            offsets.append(i)
+    cursor = 0
+    while (start := folded.find(needle, cursor)) != -1:
+        end = start + len(needle)
+        if offsets is None:
+            yield start, end
+        elif offsets[start] >= 0 and offsets[end] >= 0:
+            yield offsets[start], offsets[end]
+        else:
+            cursor = start + 1
+            continue
+        cursor = end
+
+
+class FindInNote:
+    def __init__(self, body):
+        self.body = body
+        self.buffer = body.get_buffer()
+        self.entry = accessible(Gtk.SearchEntry(placeholder_text='Find in note', hexpand=True,
+                                                valign=Gtk.Align.CENTER, search_delay=90), 'Find in note')
+        self.count = label('', 'subtle', margin_start=6)
+        self.back = button('Previous match (Shift+Enter)', lambda: self.step(-1), 'go-up')
+        self.forward = button('Next match (Enter)', self.step, 'go-down')
+        close = button('Close search (Esc)', self.close, 'window-close')
+        self.bar = Gtk.Revealer(child=box(self.entry, self.count, self.back, self.forward, close,
+                                          css='top', spacing=4),
+                                transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
+        self.matches = []
+        self.term = None
+        self.position = None
+        self.entry.connect('search-changed', self.refresh)
+        self.buffer.connect('changed', self.invalidate)
+        self.update_count()
+
+    def open(self, fallback=''):
+        bounds = self.buffer.get_selection_bounds()
+        if bounds:
+            selected = self.buffer.get_text(*bounds, False)
+            if '\n' not in selected and len(selected) <= 256:
+                fallback = selected
+        self.bar.set_reveal_child(True)
+        self.body.add_css_class('finding')
+        self.entry.set_text(fallback or self.entry.get_text())
+        self.entry.grab_focus()
+        self.entry.select_region(0, -1)
+        self.refresh()
+
+    def close(self, focus=True):
+        self.bar.set_reveal_child(False)
+        self.body.remove_css_class('finding')
+        self.matches = []
+        self.term = self.position = None
+        if focus:
+            self.body.grab_focus()
+        else:
+            self.entry.set_text('')
+
+    def invalidate(self, *_):
+        # No cached positions survive a text edit. Refresh on the next
+        # navigation or autosave without moving the caret while typing.
+        if self.term is not None:
+            self.term = self.position = None
+            self.matches = []
+            self.update_count()
+
+    def refresh(self, *_, navigate=True):
+        term = self.entry.get_text()
+        if not self.bar.get_reveal_child() or self.term == term:
+            return
+        if self.position is not None:
+            bounds = self.buffer.get_selection_bounds()
+            if tuple(it.get_offset() for it in bounds) == self.matches[self.position]:
+                self.buffer.place_cursor(bounds[0])
+        self.term = term
+        self.matches = list(text_matches(self.buffer, term))
+        self.position = None
+        if self.matches and navigate:
+            self.step()
+        else:
+            self.update_count()
+
+    def update_count(self):
+        n = len(self.matches)
+        if self.position is not None:
+            text = f'{self.position + 1} of {n}'
+        elif n:
+            text = f'{n} match' + ('es' if n != 1 else '')
+        else:
+            text = 'No matches' if self.term else ''
+        self.count.set_text(text)
+        self.forward.set_sensitive(bool(n))
+        self.back.set_sensitive(bool(n))
+
+    def step(self, direction=1):
+        self.refresh(navigate=False)
+        if not self.matches:
+            return
+        if self.position is None:
+            bounds = self.buffer.get_selection_bounds()
+            caret = bounds[0] if bounds else self.buffer.get_iter_at_mark(self.buffer.get_insert())
+            offset = caret.get_offset()
+            self.position = next((i for i, (start, _) in enumerate(self.matches) if start >= offset), 0)
+            if direction < 0:
+                self.position = (self.position - 1) % len(self.matches)
+        else:
+            self.position = (self.position + direction) % len(self.matches)
+        start, end = self.matches[self.position]
+        self.buffer.select_range(self.buffer.get_iter_at_offset(start), self.buffer.get_iter_at_offset(end))
+        self.body.scroll_to_mark(self.buffer.get_insert(), .1, True, 0, .35)
+        self.update_count()
 
 
 class Notebook:
@@ -120,13 +246,15 @@ class Notes(Window):
         self.narrow.connect('unapply', lambda *_: self.saved.set_visible(True))
         self.actions = box(self.pin, self.export, self.archive, spacing=4, halign=Gtk.Align.END, hexpand=True)
         tools = box(button('Show or hide notes (Ctrl+L)', self.sidebar, 'sidebar-show'),
-                    self.task, self.saved, self.actions, Gtk.WindowControls(side=Gtk.PackType.END),
+                    self.task, button('Find in note (Ctrl+G)', self.find_note, 'edit-find'),
+                    self.saved, self.actions, Gtk.WindowControls(side=Gtk.PackType.END),
                     spacing=5, css='top')
         self.title_entry = accessible(Gtk.Entry(placeholder_text='Untitled', css_classes=['flat', 'heading']),
                                       'Note title')
         self.body = accessible(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, pixels_below_lines=5,
                                top_margin=2, bottom_margin=50, css_classes=['writing']), 'Note text')
         self.buffer = self.body.get_buffer()
+        self.finder = FindInNote(self.body)
         self.buffer.set_enable_undo(True)
         self.buffer.set_max_undo_levels(150)
         self.done = self.buffer.create_tag('done', strikethrough=True)
@@ -151,8 +279,13 @@ class Notes(Window):
         canvas.add_overlay(self.hint)
         writing = box(self.title_entry, canvas, css='editor', vertical=True)
         article = Adw.Clamp(child=writing, maximum_size=820, tightening_threshold=600)
-        return box(Gtk.WindowHandle(child=tools), article,
+        return box(Gtk.WindowHandle(child=tools), self.finder.bar, article,
                    box(self.count, self.progress, self.tasks, spacing=10, css='status'), vertical=True)
+
+    def find_note(self):
+        if self.split.get_collapsed():
+            self.split.set_show_sidebar(False)
+        self.finder.open(self.query.get_text().strip())
 
     def sidebar(self):
         self.split.set_show_sidebar(not self.split.get_show_sidebar())
@@ -219,6 +352,7 @@ class Notes(Window):
                 self.index.select_row(row)
                 break
         self.loading = True
+        self.finder.close(focus=False)
         self.title_entry.set_text(item['title'] if item else '')
         self.buffer.set_text(item['body'] if item else '')
         self.buffer.place_cursor(self.buffer.get_start_iter())
@@ -295,6 +429,7 @@ class Notes(Window):
             self.pending = None
         if not self.dirty:
             return True
+        self.finder.refresh(navigate=False)
         title, body = self.values()
         if self.current is None and not (title or body):
             self.dirty = False
@@ -411,6 +546,21 @@ class Notes(Window):
             return False
         mods = state & Gtk.accelerator_get_default_mod_mask()
         ctrl = Gdk.ModifierType.CONTROL_MASK
+        shift = Gdk.ModifierType.SHIFT_MASK
+        searching = self.finder.bar.get_reveal_child()
+        if searching and not mods and key == Gdk.KEY_Escape:
+            self.finder.close()
+            return True
+        if ((key == Gdk.KEY_F3 and mods in (0, shift)) or
+                (Gdk.keyval_to_lower(key) == Gdk.KEY_g and mods in (ctrl, ctrl | shift)) or
+                (searching and key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and mods in (0, shift)
+                 and self.get_focus() and (self.get_focus() == self.finder.entry or
+                                           self.get_focus().is_ancestor(self.finder.entry)))):
+            if searching:
+                self.finder.step(-1 if mods & shift else 1)
+            else:
+                self.find_note()
+            return True
         if mods == ctrl:
             if key == Gdk.KEY_f:
                 self.split.set_show_sidebar(True)

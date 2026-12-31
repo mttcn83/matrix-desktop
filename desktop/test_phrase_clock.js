@@ -7,7 +7,26 @@ function check(ok,msg) {
 }
 const lines=Array.from({length:7},()=>({text:'Four spoken words here'}));
 const clock=new PhraseClock(lines);
+check(clock.opening(0) && clock.opening(1250) && !clock.opening(9000),'preview at the opening only');
+check(clock.openingUntil===2000 && !clock.opening(clock.openingUntil),'opening expires even in silence');
+check(clock.cursor===null && clock.times.size===0,'preview does not invent a measured start');
+const intro=new PhraseClock(lines);
+check(intro.preview(0).until===2000 && !intro.preview(25000),'no stuck preview during a long intro');
+intro.suggest(3,25000);
+const provisional=intro.preview(25000);
+intro.suggest(3,25600);
+check(provisional.index===3 && !intro.preview(provisional.until) && !intro.times.size &&
+    intro.cursor===null && intro.reports.size===0,'ambiguous text cannot refresh or seed timing');
+intro.suggest(4,27000);
+intro.accept(6,27100);
+check(!intro.preview(27100),'a real match supersedes an ambiguous verse');
+intro.reset();
+check(!intro.preview(27100),'a seek clears speculative matches');
+check(vocalEvent({provisional:3},4,0,23).provisional===3 &&
+    !vocalEvent({provisional:4},4,0,23) && !vocalEvent({provisional:3,start:2},4,0,23),
+    'preview messages carry no onset');
 clock.measure(0,2000);
+check(!clock.opening(100),'respect a measured intro on replay');
 clock.measure(1,2820);
 clock.voice=3580;
 check(clock.forecast(3620,1)===null,'insufficient data');
@@ -88,11 +107,176 @@ check(bursts.plausible(1,1440) && !bursts.plausible(6,1630),'normal line cancels
 check(bursts.plausible(6,1850),'independent confirmation permits recovery');
 bursts.reset();
 check(bursts.plausible(6,250),'seeks allow immediate mid-verse starts');
+bursts.accept(5,300);
+check(!bursts.plausible(4,7100),'a single late report cannot rewind after a long break');
+check(bursts.plausible(4,7300),'a second observation can correct an earlier projection');
+const pickup=new PhraseClock(lines);
+for (const [i,t] of [100,1400,2700].entries()) pickup.measure(i,t);
+pickup.accept(2,3140);
+pickup.activity(3520);
+check(pickup.forecast(4000,2)===null,'no vocal at the predicted boundary');
+check(pickup.expiry()>4310,'the previous line survives a short drop in confidence');
+pickup.activity(4510);
+check(pickup.forecast(4610,2)===3,'resume from a fresh vocal just beyond the original cue');
+pickup.accept(3,4610);
+check(pickup.boundary(3)>=5700,'a delayed pickup must not squeeze out the next line');
+pickup.activity(4920);
+pickup.activity(5350);
+pickup.activity(5760);
+check(pickup.forecast(5830,3)===null,'no unconfirmed cascade on a sustained sound');
+pickup.heardLine(3,5980);
+check(pickup.accept(3,5980) && pickup.seen===5980,'first recognition replaces projection');
+pickup.heardLine(3,6930);
+check(pickup.seen===5980 && !pickup.times.has(3),'repeated old reports never retrain the clock');
+pickup.expired=true;
+pickup.activity(7690);
+check(!pickup.accept(3,7700),'new activity cannot relight an expired old report');
+pickup.reset();
+check(pickup.pickup===-Infinity && !pickup.reports.size,'seek drops temporary voice and cadence');
+const masked=new PhraseClock(lines);
+for (const [i,t] of [1000,1700,2390,3100].entries()) {
+    masked.heardLine(i,t);
+    masked.accept(i,t);
+}
+masked.activity(3740);
+check(masked.forecast(3810,3)===4,'independent untimed matches can bridge one masked opening');
+masked.accept(4,3810);
+masked.activity(4480);
+check(masked.forecast(4520,4)===null && !masked.times.size,'a report-based cue cannot chain or seed a seek');
+masked.reset();
+check(masked.known(3900).current===null,'estimated lines are never replayed');
+const chorus=new PhraseClock(['The lights go out','We walk back home','A different melody',
+    'The lights go out','We walk back home','The lights go out','A different melody'].map(text=>({text})));
+chorus.heardLine(0,1500);
+chorus.heardLine(1,3510);
+chorus.measure(0,1100);
+chorus.heardLine(3,25500);
+chorus.accept(3,25500);
+check(chorus.boundary(3)===27510,'an exact returning pair uses comparable reports');
+check(chorus.forecast(27520,3)===null,'a repeated phrase cannot advance in silence');
+chorus.activity(27450);
+check(chorus.forecast(27520,3)===4 && !chorus.times.has(4),'repetition cue is display only');
+chorus.measure(1,2880);
+chorus.measure(3,25100);
+chorus.period=3600;
+check(chorus.boundary(3)===26880,'prefer measured starts to report times');
+chorus.heardLine(5,31000);
+check(chorus.boundary(5)===Infinity,'same opening with a different response gives no cue');
+chorus.reset();
+chorus.heardLine(3,25600);
+check(chorus.boundary(3)===Infinity,'a seek discards the earlier performance');
+const replay=new PhraseClock(lines,new Map([[1,1500],[2,3200],[3,16000]]));
+replay.accept(1,1500);
+check(replay.expiry()===3200,'hold during a measured handoff');
+replay.accept(2,3200);
+check(replay.expiry()<6000,'a long break still clears the marker');
 const offbeat=new PhraseClock(lines);
 for (const [i,ms] of [500,1200,1690,2390].entries()) offbeat.measure(i,ms);
 check(Math.abs(offbeat.boundary(3)-2880)<65,'alternating rhythm tracks two starts');
+// A group that goes long, short, long. An arithmetic mean misses the
+// second entrance, even with perfect measurements of the other rows.
+const pattern=new PhraseClock([5,4,3,5,4,3,5,4,3].map(n=>({text:'word '.repeat(n)})));
+for (const [i,t] of [[0,300],[1,1600],[2,2350],[4,5050]]) pattern.measure(i,t);
+pattern.heardLine(4,5420);
+pattern.accept(4,5420);
+check(pattern.boundary(4)===5800 && !pattern.forecast(5800,4),'repeat waits for active vocals');
+pattern.activity(5500);
+check(pattern.forecast(5799,4)===null && pattern.forecast(5800,4)===5,'transfer phase across a masked start');
+pattern.accept(5,5800);
+check(pattern.patternBoundary(5)===Infinity,'projected row cannot sustain the pattern');
+pattern.heardLine(5,6200);
+check(pattern.patternBoundary(5)===7200 && !pattern.times.has(5),'a real word can rejoin the pattern');
+pattern.measure(3,3120);
+check(pattern.patternBoundary(5)===Infinity,'disagreeing periods cannot establish a rhythm');
+pattern.reset();
+check(pattern.patternBoundary(4)===Infinity,'seek resets the pattern');
+const section=new PhraseClock([3,3,3,6].map(n=>({text:'unit '.repeat(n)})));
+for (const [i,t] of [100,1400,2700].entries()) section.measure(i,t);
+section.accept(2,3000);
+for (const t of [3000,3500,3970]) section.activity(t);
+check(section.forecast(4000,2)===null,'a sustained vowel must not start the next long section');
+section.activity(4900);
+check(section.forecast(5000,2)===3,'wait for a fresh pickup when line lengths change');
+const latency=new PhraseClock(lines);
+for (const [i,t] of [200,1200,2200,3200].entries()) {
+    latency.measure(i,t);
+    latency.heardLine(i,t+[310,340,990,360][i]);
+}
+check(latency.reportLag(4,2000)===360 && latency.reportLag(4,800)===200,
+    'an outlier cannot shift the clock and a short line caps compensation');
+latency.reset();
+check(latency.reportLag(4,2000)===0,'a different passage needs new observations');
 const sparse=new PhraseClock(lines,new Map([[0,200],[2,1800],[4,3400]]));
 check(sparse.known(2800).current===3 && !sparse.times.has(3),'independently bracketed replay');
+const recording=new Map();
+const firstPass=new PhraseClock(lines,recording);
+for (const [i,t] of [200,1400,2800,4900].entries()) {
+    firstPass.measure(i,t);
+    firstPass.heardLine(i,t+[300,320,310,950][i]);
+}
+firstPass.heardLine(4,6800);
+firstPass.heardLine(5,8500);
+check(firstPass.known(6550).current===3,'a report cannot backdate the current playback');
+const revisited=new PhraseClock(lines,recording);
+check(revisited.known(6400).next===6480 && revisited.known(6550).current===4,
+    'return to words with missing onsets using lag measured on this recording');
+check(!recording.has(4) && revisited.recent.size===0 && revisited.reports.size===0,
+    'replay estimates never become seek targets or independent evidence');
+check(!new PhraseClock(lines,new Map(recording)).hints.size,'another recording cannot inherit reports');
+revisited.measure(4,6750);
+check(revisited.known(6550).current===3 && revisited.known(6770).current===4,
+    'a direct measurement always supersedes a replay estimate');
+
+const regroup=new PhraseClock([3,4,3,3,4,3,3,4,3,5,5].map(n=>({text:'word '.repeat(n)})));
+for (const [i,t] of [0,950,2390,3300,4250,5690,6600,7550,8990].entries())
+    regroup.measure(i,t);
+check(regroup.regroupedBoundary(9)===Infinity,'no regrouping into an unheard section');
+regroup.heardLine(9,10900);
+check(regroup.regroupedBoundary(9)===11550 && regroup.forecast(11550,9)===null,
+    'a changed layout requires both a stable period and active vocals');
+regroup.activity(10800);
+check(regroup.forecast(11550,9)===10 && !regroup.times.has(10),'recover the boundary after reflow');
+regroup.recent.set(7,8200);
+check(regroup.regroupedBoundary(9)===Infinity,'conflicting attacks discard the fit');
+
+check(vocalEvent({period:3600},4,0,9).period===3600 &&
+    vocalEvent({period:0},4,0,9).period===0,'acoustic cycle and withdrawal');
+for (const event of [{period:2600},{period:7000},{period:'3600'},{period:3200,line:1}])
+    check(vocalEvent(event,4,0,9)===null,'reject malformed cycle');
+const slowVerse=new PhraseClock(lines);
+slowVerse.period=3600;
+check(!slowVerse.forecast(3600,null),'a repeating beat cannot identify lyrics');
+for (const [i,t] of [100,1900,3700,5500].entries()) {
+    slowVerse.measure(i,t);
+    slowVerse.heardLine(i,t+400);
+}
+slowVerse.activity(20000);
+slowVerse.heardLine(4,20700);
+slowVerse.accept(4,20700);
+check(slowVerse.boundary(4)===23600 && !slowVerse.forecast(23600,4),'a quiet bar cannot advance');
+check(slowVerse.wakeAfterBreak(23500)===Infinity,'no wake-up for music alone');
+slowVerse.activity(23580);
+check(slowVerse.wakeAfterBreak(23580)===23600 && slowVerse.wakeAfterBreak(23600)===Infinity,
+    'a fresh pickup arms a single wake-up even between highlights');
+check(slowVerse.forecast(23600,4)===5 && !slowVerse.times.has(5),'predict one independently supported attack');
+check(slowVerse.repriseBoundary(5)===Infinity,'never chain unheard sparse rows');
+slowVerse.activity(24050);
+slowVerse.heardLine(5,24400);
+check(slowVerse.boundary(5)===27180,'another recognized phrase supports a new cycle');
+for (let t=24300;t<=27180;t+=240) slowVerse.activity(t);
+check(!slowVerse.forecast(27180,5),'a sustained syllable is not a new vocal attack');
+slowVerse.reset();
+check(!slowVerse.period && !slowVerse.entrances.size,'clear the acoustic cycle across a seek');
+const mixed=new PhraseClock(lines);
+mixed.period=3600;
+mixed.activity(1000);
+mixed.measure(0,1410);
+mixed.heardLine(0,1700);
+mixed.activity(4350);
+mixed.heardLine(1,4950);
+check(mixed.repriseBoundary(1)===7950,'compare pickup edges for an unlocalized line');
+mixed.measure(1,4350);
+check(mixed.repriseBoundary(1)===Infinity,'two independent starts outweigh pickup edges');
 // An approved stream must start immediately even with the local-file
 // worker enabled. The matcher receives plain text without reference cues.
 const browser={app:'brave', request:{duration:60,localName:'sample'}};

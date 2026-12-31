@@ -1,5 +1,47 @@
 # Matrix Desktop release notes
 
+## [v1.1.0](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.1.0) · Aurora
+
+**Give that chorus another spin 🎧**
+
+Open Lyrics and **Ctrl + click a timed line**. Matrix jumps back and loops it. If the line lasts less than a second, the next line comes along for the ride. Click **A–B ×** when you’ve finally got it.
+
+Welcome to **Aurora**, the name of the Matrix 1.x series. Every major version gets a name from here on out. You’ll see it in the tour and in **About Matrix**, alongside the version and Shell build.
+
+### A little more room for your windows
+
+Two requests from people running Matrix on 1366×768 laptops made it into both editions. Thank you for spelling out exactly what got in the way.
+
+- **Slide the panel down to 42 px.** The clock, buttons and text shrink together. Find **Panel height** under **Island**. You can go from 36 to 64 px or reset to 54.
+- **Let the dock dodge windows.** Try **Dock → Intelligent autohide → All windows**. Drag a window over the dock and watch it step aside. Push against the bottom edge to bring it back, or use a simple hover. You can tune the pressure, delays and animation, choose which windows count, and allow fullscreen or urgent reveals.
+- **Already happy with Dash to Dock?** Turn off **Show Matrix dock**. The island, launcher and pins stay right where you left them.
+
+[See the smaller panel](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/docs/screenshots/aurora-panel.png) · [See all the dock controls](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/docs/screenshots/aurora-dock.png)
+
+### The quickest way to give yourself a break
+
+Type `timer 15m` in the launcher and hit Enter. The island starts counting. Try `focus 1h 15m` for a longer stretch, or type `timer` for the little dot dials. Pause, resume or cancel from the same search box. A running timer is safe from an accidental second start.
+
+![Timer presets in the launcher](https://raw.githubusercontent.com/mttcn83/matrix-desktop/rolling-v1.1.0/docs/screenshots/aurora-timer.png)
+
+### Two small rescues in Full
+
+**Closed the wrong Files tab?** Press **Ctrl + Shift + T**. It comes back in its old spot, with its search, navigation history, selection and scroll position. Each window remembers the last eight closed tabs until you close it.
+
+**Lost one sentence in a very long note?** Select a word and press **Ctrl + G** in Notes. Enter jumps to the next match, Shift + Enter goes back and Esc gets you writing again.
+
+### Behind the lyrics
+
+The reader now checks overlapping snippets when a syllable gets buried in the mix. It listens for a fresh vocal entrance before following a repeating pattern out of an instrumental break. Automatic timing can also correct a change in the middle of a track.
+
+There’s still work to do on quick vocals and first listens. For the best results with a matching recording, turn on **Start with matching timestamps**. The reader checks those times against the vocals. Playback stays local and the song keeps moving.
+
+### Grab Aurora
+
+[Install or update Matrix](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/README.md#install-everything) · Full and Shell Only · GNOME 50 and 51 · Shell build 29
+
+Choose your current edition to update, then sign out and back in. Ubuntu GNOME support remains experimental.
+
 ## [v1.0.1](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.1) · Live lyrics
 
 **Live lyrics in Full and Shell Only** · GNOME Shell build 25

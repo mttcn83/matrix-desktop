@@ -18,6 +18,14 @@ export function describeBuild(build, running) {
     return 'Build ' + build.version + ' is active in GNOME Shell.';
 }
 
+// The numeric tag stays suitable for GitHub, installers and update comparisons.
+// GNOME's extension revision advances independently of the Matrix major.
+export function releaseLabel(build, tag=build['version-name']) {
+    const name=build['matrix-codenames']?.[parts(tag)[0]];
+    const version=tag.replace(/^rolling-/, '');
+    return name ? version+' · '+name : version;
+}
+
 export function runningBuild(id, cancel) {
     return new Promise((resolve, reject) => {
         Gio.DBus.session.call('org.gnome.Shell.Extensions', '/org/gnome/Shell/Extensions',

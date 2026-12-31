@@ -73,4 +73,28 @@ setPair();
 confirm();
 loop.mark();
 expect(!scheduled.size && loop.start === null, 'Manual exit');
+const session = p.selected.session;
+expect(!loop.lyric({}, 1, 4) && !loop.lyric(session, null, 2) &&
+    !loop.lyric(session, 1, null, 3) && !loop.lyric(session, 4, 4.5) &&
+    !loop.lyric(session, 7, 6) && !loop.lyric(session, 170, 185), 'reject stale or incomplete cues');
+expect(loop.lyric(session, 9, 9.6, 11) && loop.end === 11 && seeks.at(-1) === 9,
+    'group one quick neighbor');
+expect(!loop.lyric(session, 4, 7) && loop.start === 9, 'no competing seeks');
+p.position = 9;
+p.selected.seekRevision++;
+loop.update();
+expect(scheduled.has('loop-end'), 'confirmed lyric range is active');
+expect(loop.lyric(session, 9, 9.6, 11) && !scheduled.size && loop.start === null,
+    'repeat shortcut toggles the loop off');
+expect(loop.lyric(session, 0, 2, 3) && loop.end === 2, 'ordinary line uses one pair');
+confirm();
+p.position=2;
+loop.update();
+expect(loop.pending && !scheduled.has('loop-end') && seeks.at(-1)===0,'a player tick at B still rewinds');
+confirm();
+p.position=2;
+p.selected.seekRevision++;
+loop.update();
+expect(!loop.pending && loop.end===null,'an explicit seek to B cancels the loop');
+loop.clear();
 print('PASS: A–B loop scheduling, pause, rate, cancellation and ignored requests');

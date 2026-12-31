@@ -372,6 +372,76 @@ expect(lines[0].time,18000,'preserve cache');
 // Same words, different intro, gradual drift and a cut in a later verse.
 const reference=[10000,12000,40000,42000,70000,72000,100000,102000,130000,132000];
 const words=Array.from('abcdefghij',letter=>({text:'Test phrase '+letter,time:null}));
+// A clean intro can be followed by a different edit. Exercise the same
+// worker lifecycle as the drawer, including anchors from overlapping reads.
+const edits=new TimingCheck(words.map((line,i)=>({...line,time:1000+i*2200})));
+edits.beginWindow(0);
+edits.observe(0,1510);
+expect(edits.observe(1,3720),515,'apply the first measurement immediately');
+expect(edits.verifyFurther(),true,'verify beyond the opening pair');
+edits.observe(1,3720);
+expect(edits.observed.size,0,'the last opening cannot vote again');
+edits.observe(2,5400);
+expect(edits.preview(5800),null,'a single report cannot shift the marker');
+edits.observe(2,5400);
+expect(edits.preview(5900).shift,-515,'display correction is relative to the calibrated clock');
+expect(edits.heardNext(4,2,9100),false,'a single cursor cannot skip a row');
+expect(edits.heardNext(3,2,7700),true,'a late cue can catch up to the adjacent recognized phrase');
+expect(edits.preview(9700).shift,-515,'a new row can support the next display boundary');
+expect(edits.preview(10200),null,'support from words alone expires');
+expect(edits.observed.size,1,'a cursor cannot vote as a measured onset');
+expect(edits.timeline[2].time,5915,'a provisional marker does not move seek targets');
+expect(edits.observe(3,7600),0,'recover the edited verse');
+expect(edits.verifyFurther(),false,'rest after independent verification');
+edits.finish(8200,true);
+expect(edits.timeline[1].time,3715,'keep the opening on rewind');
+expect(edits.timeline[4].time,9800,'correct subsequent lines without waiting for cooldown');
+edits.beginWindow(0);
+edits.observe(0,1510);
+expect(edits.observed.size,1,'a new playback window releases the old fence');
+
+// Late-recognized words and an edit just beyond the preview deadline.
+const crossingEdit=new TimingCheck([0,1500,3600,5100,7000,9000].map((time,i)=>({...words[i],time})));
+crossingEdit.beginWindow(0);
+crossingEdit.observe(0,0);
+crossingEdit.observe(1,1500);
+expect(crossingEdit.verifyFurther(),true,'listen after the verified pair');
+crossingEdit.observe(2,3000);
+crossingEdit.observe(2,3000);
+expect(crossingEdit.preview(6410),null,'ordinary preview expires without support');
+crossingEdit.observe(2,3000);
+expect(crossingEdit.preview(6410).shift,-600,'sustain a repeated full onset through the next boundary');
+expect(crossingEdit.preview(7000),null,'release the display to the original cue');
+expect(crossingEdit.timeline[4].time,7000,'display evidence never changes seek targets');
+crossingEdit.observe(2,3500);
+expect(crossingEdit.preview(6410),null,'a conflicting reading revokes the preview');
+const legato=new TimingCheck([900,2400,4700].map((time,i)=>({...words[i],time})));
+legato.beginWindow(0);
+legato.observe(0,100);
+legato.observe(0,100);
+legato.heardNext(1,1,3100);
+expect(legato.preview(4000).shift,-800,'recognition near the end of the line supports the next cue');
+
+const sparseIntro=new TimingCheck([18000,20000,49000,51000,80000,82000].map((time,i)=>
+    ({...words[i],time})));
+expect(sparseIntro.windowMs(0)>=38000,true,'cover an isolated pair sixteen seconds late');
+sparseIntro.beginWindow(0);
+sparseIntro.observe(0,34000);
+sparseIntro.observe(1,36000);
+expect(sparseIntro.verifyFurther(),false,'no verification wait into a long rest');
+expect(sparseIntro.restAfter(1)<41000,true,'release a stale marker during a long instrumental');
+expect(sparseIntro.restAfter(0),Infinity,'sustain the line across a normal interval');
+expect(sparseIntro.restAfter(5),Infinity,'no invented end for the final line');
+expect(sparseIntro.restAfter(5,160000)<106000,true,'release the final row before a long instrumental outro');
+expect(sparseIntro.restAfter(5,100000),Infinity,'keep the final line when the ending is close');
+
+const localError=new TimingCheck(words.map((line,i)=>({...line,time:1000+i*2200})));
+localError.observe(2,5900);
+localError.observe(2,5910);
+localError.observe(1,3200);
+localError.observe(3,7600);
+expect(localError.timeline[2].time,5910,'repeatable local half-second error');
+expect(localError.timeline[4].time,9800,'keep local changes local');
 // Cache hits can reuse an established measurement only within the same
 // playback. A second player can have the same title, duration and track ID.
 const reader={track:{session:{}}};

@@ -97,7 +97,7 @@ export class Shutter {
         this.resolution.visible=!!ok;
         const s=this.scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const primary=m.index===Main.layoutManager.primaryIndex;
-        const {island,drawer,panelTime,phase,launcher}=this.owner;
+        const {island,drawer,panelTime,phase,launcher,panelSize}=this.owner;
         const drawerOpen=primary && drawer?.opened;
         const overview=primary && Main.overview.visibleTarget;
         const osd=Main.osdWindowManager?._osdWindows?.[m.index];
@@ -106,15 +106,15 @@ export class Shutter {
             !this.owner.target && !this.owner.centerHidden && !m.inFullscreen && !launcher?.isOpen;
         const start=panel ? Math.max(40*s,this.owner.primaryPill.width) : 24*s;
         this.startWidth=start;
-        this.startHeight=panel ? 36*s : 8*s;
-        this.endHeight=primary && Main.panel.statusArea.dateMenu.menu.isOpen ? 36*s : 56*s;
+        this.startHeight=panel ? panelSize.pill*s : 8*s;
+        this.endHeight=primary && Main.panel.statusArea.dateMenu.menu.isOpen ? panelSize.pill*s : 56*s;
         this.panel=!!panel;
         this.caption.visible=this.panel;
         const middle=m.x+m.width/2;
         this.origin=panel ? phase.get_transformed_position()[0]+phase.width/2-middle : 0;
         if (panel)
             this.caption.translation_x=Math.round(panelTime.get_transformed_position()[0]+panelTime.width/2-middle);
-        const offsetY=Math.max(overview ? 58*s : 9*s,
+        const offsetY=Math.max((overview ? panelSize.height+4 : panelSize.top)*s,
             drawerOpen ? drawer.surface.y+drawer.surface.height-m.y+8*s : 0,
             meter ? osd._hbox.get_transformed_position()[1]-m.y+osd._hbox.height+8*s : 0);
         this.attached=!!drawerOpen;
@@ -179,7 +179,7 @@ export class Shutter {
         if (this.panel) {
             const handoff=smooth(t,0,105)*(1-smooth(t,1495,1600));
             this.caption.opacity=Math.round(255*(1-handoff));
-            this.caption.translation_y=(-12-5*handoff)*this.scale;
+            this.caption.translation_y=this.startHeight/2-(30+5*handoff)*this.scale;
         }
         this.title.opacity=Math.round(reveal*255);
         this.resolution.opacity=Math.round(details*255);

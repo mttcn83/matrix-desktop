@@ -74,6 +74,9 @@ def main():
 
 
 def check_tour(data):
+    metadata = json.loads((Path(__file__).resolve().parents[1]/'desktop/tubes@local/metadata.json').read_text())
+    major = int(metadata['version-name'].removeprefix('v').split('.')[0])
+    welcome = 'Welcome to Matrix · ' + metadata['matrix-codenames'][major]
     profile = os.environ.get('MATRIX_PROFILE', 'full')
     assert profile in ('full', 'shell')
     Atspi.init()
@@ -90,7 +93,7 @@ def check_tour(data):
         fd = os.pidfd_open(proc.pid)
         watch = GLibUnix.fd_add_full(GLib.PRIORITY_DEFAULT, fd, GLib.IOCondition.IN, lambda *_: True)
         try:
-            press('Skip to settings', {'Welcome to Matrix'}, proc)
+            press('Skip to settings', {welcome}, proc)
             press('Later', {'Matrix Settings', 'GNOME Settings', 'Log out…'}, proc)
         finally:
             GLib.source_remove(watch)
@@ -115,8 +118,8 @@ def check_tour(data):
     worker = data/'tubes-matrix/pico/native/playback.py'
     assert worker.is_file() == (distro.tested() or distro.timing_available()), worker
     subprocess.run(['gio', 'launch', data/'applications/io.github.mttcn83.MatrixTour.desktop'], check=True)
-    press('Take the tour', {'Welcome to Matrix'})
-    press('Next', {'Inside the island', 'App icons'})
+    press('Take the tour', {welcome})
+    press('Next', {'Inside the island', 'App icons', 'Matrix dock'})
     press('Next', {'Choose your shortcuts', 'Super opens', 'Matrix Launcher', 'GNOME Overview',
                    'Toggle fullscreen', 'Close window under pointer'})
     press('Next', {'Lyrics and timing', 'Use Pico Scribe Song', 'Find missing lyrics online'})

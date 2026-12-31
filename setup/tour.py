@@ -22,14 +22,14 @@ APP_ID = 'io.github.mttcn83.MatrixTour'
 PROFILE_NAMES = {'full': 'Matrix Full', 'shell': 'Shell Only'}
 TOUR = [
     ('Welcome to Matrix',
-     'Search for apps and open windows, or try 18 * 7 in the launcher. Drag the dot clock to move it. Click its round display to change faces.',
+     'Try typing timer 15m in the launcher. Press Enter to start it in the island. Drag the dot clock to move it or click its round display to change faces.',
      'Ctrl + K  ·  Launcher tools       F3  ·  Overview       ←  →  ·  Browse this tour'),
     ('Inside the island',
      'Click the island to control playback, read notifications or start a focus timer. Open System to check processor load, memory and temperatures.',
      ''),
     ('Choose your shortcuts', '', ''),
     ('Lyrics and timing',
-     'Choose Loop in the player, then Set B to repeat a section. Open Lyrics to follow along. Choose which apps the reader can listen to while open.', ''),
+     'Ctrl + click a timed lyric to loop it, or use Loop and Set B in the player. Choose which apps the reader can listen to while Lyrics is open.', ''),
     ('Explore Matrix Files',
      'Compare drives in Disks, then choose Analyze to see what fills one up. In Disk Usage, switch to Largest files and use the arrow beside a result to reveal it in its folder.',
      'Ctrl + U  ·  Disk Usage       Ctrl + Shift + D  ·  Disks       Ctrl + F  ·  Search'),
@@ -198,6 +198,8 @@ class TourWindow(Adw.ApplicationWindow):
                     short.add_setter(art, 'visible', False)
                     self.add_breakpoint(short)
                     narrow.add_setter(art, 'visible', False)
+            if index == 0 and self.prefs.codename:
+                title += ' · ' + self.prefs.codename
             heading = label(title, 'title-1')
             heading.set_margin_top(6)
             content.append(heading)
@@ -286,7 +288,7 @@ class TourWindow(Adw.ApplicationWindow):
             sliders = ROOT/'desktop/tubes@local/sliders.svg'
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
         for name, detail, icon, callback in (
-            ('Matrix Settings', 'Island behavior, app icons and lyric sources',
+            ('Matrix Settings', 'Panel height, dock behavior, app icons and lyric sources',
              Gtk.Image.new_from_file(str(sliders)), self.open_settings if installed else None),
             ('GNOME Settings', 'Displays, sound, network and power',
              Gtk.Image(icon_name='emblem-system-symbolic'), self.open_gnome_settings if shutil.which('gnome-control-center') else None),

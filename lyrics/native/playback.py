@@ -5,6 +5,7 @@ import ctypes
 import json
 import math
 import os
+from collections import deque
 from pathlib import Path
 import selectors
 import signal
@@ -100,19 +101,28 @@ def identity(player, props):
     return True
 
 
+class StreamGap(ValueError):
+    """This binding must close. A fresh graph may have a new valid route."""
+
+
+class Overlap(StreamGap):
+    """More than one stream belongs to this application."""
+
+
 class Graph:
     """Track node and link changes. Stop on retarget, disconnect or ambiguity."""
-    def __init__(self, player):
+    def __init__(self, player, generation=0, *, resume_serial=None):
         if player not in PLAYERS:
             raise ValueError("Unsupported player")
         self.player = player
         self.items = {}
         self.buffer = bytearray()
         self.source = self.serial = self.recorder = None
+        self.resume_serial = resume_serial
         self.active = False
-        self.label = f"Matrix-Lyrics-{os.getpid()}"
+        self.label = f"Matrix-Lyrics-{os.getpid()}-{generation}"
 
-    def update(self, data):
+    def update(self, data, *, wait_for_single=False):
         self.buffer.extend(data)
         if len(self.buffer) > 16 * 1024 * 1024:
             raise ValueError("Oversized PipeWire graph")
@@ -125,59 +135,82 @@ class Graph:
                 ident = item["id"]
                 if not item.get("info"):
                     if ident in (self.source, self.recorder):
-                        raise ValueError("Stream removed")
-                    self.items.pop(ident, None)
+                        raise StreamGap("Stream removed")
+                    removed = self.items.pop(ident, {})
+                    # Teardown can remove a previous tap one event before
+                    # its links. Those links must never qualify as a route.
+                    if removed.get("props", {}).get("media.class") == "Stream/Input/Audio":
+                        self.items = {i: node for i, node in self.items.items()
+                                      if node.get("input-node-id") != ident}
                 elif item["type"] == NODE:
                     info = item["info"]
                     props = info.get("props", {})
-                    if identity(self.player, props) or props.get("node.name") == self.label:
-                        self.items[ident] = info
-                    elif ident in (self.source, self.recorder):
+                    output = identity(self.player, props)
+                    name = str(props.get("node.name", ""))
+                    if (ident == self.source and not output) or (ident == self.recorder and name != self.label):
                         raise ValueError("Stream identity changed")
+                    if (output or name == self.label or
+                            (name.startswith("Matrix-Lyrics-") and props.get("media.class") == "Stream/Input/Audio")):
+                        self.items[ident] = info
                     else:
                         self.items.pop(ident, None)
                 elif item["type"] == LINK:
                     self.items[ident] = item["info"]
-            self.verify()
+            self.verify(wait_for_single=wait_for_single)
 
-    def verify(self):
+    def verify(self, *, wait_for_single=False):
         streams = [(i, node) for i, node in self.items.items()
                    if node.get("props", {}).get("media.class") == "Stream/Output/Audio"]
-        # MPRIS can report playback before PipeWire has created and linked the
-        # output. Wait for graph events only until the initial startup deadline.
-        if not streams and self.source is None:
+        # MPRIS can report playback before PipeWire has created the output.
+        if not streams:
+            if self.source is not None:
+                raise StreamGap("Playback stopped")
+            self.resume_serial = None
             return
-        if len(streams) != 1:
-            raise ValueError("Expected a single playback stream")
+        if len(streams) > 1:
+            if self.source is None and wait_for_single:
+                return
+            raise Overlap("Expected a single playback stream")
         source, info = streams[0]
         serial = info["props"]["object.serial"]
         if type(serial) is not int or not 0 < serial < 0xffffffff:
             raise ValueError("Invalid target serial")
-        playing = any(link.get("output-node-id") == source and link.get("state") == "active"
-                      and link.get("input-node-id") != self.recorder for link in self.items.values())
-        if info["state"] != "running" or not playing:
-            if self.source is None:
-                return
-            raise ValueError("Playback stopped")
-        if self.source is None:
-            self.source, self.serial = source, serial
-        if (source, serial) != (self.source, self.serial):
+        if self.source is not None and (source, serial) != (self.source, self.serial):
             raise ValueError("Playback stream changed")
+        # After two tabs overlap, an unrelated tab may be the survivor.
+        # Wait for the same serial or for all the old streams to leave.
+        if self.resume_serial is not None and serial != self.resume_serial:
+            return
+        # A tap (including a previous one still being torn down) must not
+        # keep a disconnected app looking like it has a real output route.
+        taps = set()
         for i, node in self.items.items():
             props = node.get("props", {})
-            if props.get("node.name") == self.label:
+            name = str(props.get("node.name", ""))
+            if name.startswith("Matrix-Lyrics-"):
+                taps.add(i)
+            if name == self.label:
                 if (self.recorder not in (None, i) or props.get("target.object") != serial
                         or props.get("media.class") != "Stream/Input/Audio"):
                     raise ValueError("Unexpected input")
                 self.recorder = i
-        if self.recorder is None:
-            return
-        links = [o for o in self.items.values() if o.get("input-node-id") == self.recorder]
-        if any(o["output-node-id"] != self.source for o in links):
+        links = [o for o in self.items.values()
+                 if self.recorder is not None and o.get("input-node-id") == self.recorder]
+        if any(o["output-node-id"] != source for o in links):
             raise ValueError("Unexpected source")
+        playing = any(link.get("output-node-id") == source and link.get("state") == "active"
+                      and link.get("input-node-id") is not None and link["input-node-id"] not in taps
+                      for link in self.items.values())
+        if info["state"] != "running" or not playing:
+            if self.source is None:
+                return
+            raise StreamGap("Playback stopped")
+        if self.source is None:
+            self.source, self.serial = source, serial
+            self.resume_serial = None
         active = bool(links) and all(o["state"] == "active" for o in links)
         if self.active and not active:
-            raise ValueError("Link disconnected")
+            raise StreamGap("Link disconnected")
         self.active = active
 
     def command(self):
@@ -235,6 +268,73 @@ class VocalBreaks:
             else:
                 self.rise = 0
         return attack
+
+
+class PhrasePulse:
+    """A repeating acoustic period is a display hint, never a word match.
+
+    Keep 14 seconds of positive changes in 20 spectral bands, not a second
+    audio window. Use the same mono samples and clock as the live decoder.
+    """
+    def __init__(self):
+        import numpy as np
+        self.tail = np.empty(0, dtype=np.float32)
+        self.last = None
+        self.weights = np.hanning(320).astype(np.float32)
+        self.history = np.zeros((0, 20), dtype=np.float32)
+        self.elapsed = self.reported = 0
+        self.previous = None
+
+    def push(self, samples):
+        import numpy as np
+        data = np.concatenate((self.tail, samples))
+        if len(data) < 320:
+            self.tail = data
+            return
+        frames = np.lib.stride_tricks.sliding_window_view(data, 320)[::160]
+        self.tail = data[160*len(frames):].copy()
+        spectrum = np.abs(np.fft.rfft(frames*self.weights, axis=1))[:, :140]
+        bands = np.log1p(10*spectrum.reshape(-1, 20, 7).sum(axis=2))
+        prev = self.last if self.last is not None else bands[:1]
+        novelty = np.clip(np.diff(bands, axis=0, prepend=prev), 0, 4)
+        self.last = bands[-1:].copy()
+        self.history = np.concatenate((self.history, novelty))[-1400:]
+        self.elapsed += len(frames)
+        if self.elapsed < 100 or len(self.history) < 1000:
+            return
+        self.elapsed %= 100
+        period = self.estimate()
+        agreed = period if self.previous and abs(self.previous-period) <= 2 else 0
+        self.previous = period
+        if agreed != self.reported:
+            self.reported = agreed
+            return agreed * 10
+
+    def estimate(self):
+        import numpy as np
+        # Autocorrelation of spectral attacks. Require at least two complete
+        # cycles and support at a subdivision. Reject noise and flat levels.
+        signal = self.history - self.history.mean(axis=0)
+        fft = np.fft.rfft(signal, n=4096, axis=0)
+        corr = np.fft.irfft(np.square(np.abs(fft)).sum(axis=1))
+        if corr[0] <= 1e-5:
+            return 0
+        corr /= corr[0]
+        lags = np.arange(280, min(601, len(signal)//2+1))
+        halves = corr[lags//2]
+        quarters = corr[lags//4]
+        period = int(lags[(corr[lags] + .25*(halves+quarters)).argmax()])
+        # A subdivision can briefly overtake its parent as a new voice
+        # enters. Retain the established period only while it has support.
+        if self.reported and corr[self.reported//10] >= .7*corr[period]:
+            period = self.reported//10
+        if corr[period] < max(.18, .5*corr[32:280].max()):
+            return 0
+        for divisor in (2, 3, 4):
+            part = round(period/divisor)
+            if corr[part-1:part+2].max() > .16:
+                return period
+        return 0
 
 
 class AudioBlocks:
@@ -303,6 +403,76 @@ def emit(match, peaks, voice=None):
         print(json.dumps({"voice": voice}), flush=True)
 
 
+def capture(player):
+    """Yield verified bytes, or None at a discontinuity. Never join two taps."""
+    deadline = time.monotonic() + 6
+    gaps = deque(maxlen=3)
+    generation = 0
+    resume_serial = None
+    while True:
+        graph = Graph(player, generation, resume_serial=resume_serial)
+        waiting = 0
+        audio = None
+        try:
+            with contextlib.ExitStack() as stack:
+                selector = stack.enter_context(selectors.DefaultSelector())
+                monitor = stack.enter_context(pipe(["/usr/bin/pw-dump", "-N", "-m"]))
+                tap = stack.enter_context(contextlib.ExitStack())
+                selector.register(monitor, selectors.EVENT_READ)
+                while True:
+                    before = time.monotonic()
+                    remaining = deadline - before
+                    if remaining <= 0:
+                        return
+                    ready = selector.select(remaining)
+                    waiting += time.monotonic() - before
+                    if not ready:
+                        return
+                    # A lost route invalidates even bytes in the same ready set.
+                    for key, _ in sorted(ready, key=lambda e: e[0].fileobj is not monitor):
+                        block = os.read(key.fd, 65536)
+                        received = time.monotonic()
+                        if not block:
+                            if key.fileobj is monitor:
+                                return
+                            # pw-record can close before the node removal. Wait
+                            # for that graph event, never restart on EOF alone.
+                            selector.unregister(audio)
+                            tap.close()
+                            yield None, received
+                            continue
+                        if key.fileobj is monitor:
+                            graph.update(block, wait_for_single=True)
+                            if audio is None and graph.serial and not graph.buffer:
+                                if graph.recorder is not None:
+                                    raise ValueError("Recorder already exists")
+                                audio = tap.enter_context(pipe(graph.command()))
+                                selector.register(audio, selectors.EVENT_READ)
+                                waiting = 0
+                            continue
+                        # Exclude model work when measuring capture gaps.
+                        gap = waiting - len(block) / BYTES_PER_SECOND
+                        waiting = 0
+                        if not graph.active or graph.buffer:
+                            yield None, received
+                            continue
+                        if gap > .18:
+                            yield None, received
+                        deadline = received + 5
+                        yield block, received
+        except StreamGap as change:
+            # Both children are closed. Discard all ids and queued audio,
+            # require a fresh graph and serial, and keep the original deadline
+            # until verified audio resumes. Bound churn even with short bursts.
+            now = time.monotonic()
+            if now >= deadline or (len(gaps) == gaps.maxlen and now - gaps[0] < 5):
+                return
+            gaps.append(now)
+            resume_serial = graph.serial if isinstance(change, Overlap) else None
+            generation += 1
+            yield None, now
+
+
 def follow(spec):
     folder = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     server = folder / "pipewire-0"
@@ -315,70 +485,45 @@ def follow(spec):
     if not math.isfinite(origin) or not 0 < len(lines) <= 1200 or any(
             not isinstance(s, str) or len(s) > 512 for s, _ in lines):
         raise ValueError("Invalid lyric lines")
-    graph = Graph(spec["player"])
     blocks = AudioBlocks(adaptive=True)
     breaks = VocalBreaks() if spec.get("activity") is True else None
-    waiting = 0
-    deadline = time.monotonic() + 6
-    audio = follower = None
-    with contextlib.ExitStack() as stack:
-        selector = stack.enter_context(selectors.DefaultSelector())
-        monitor = stack.enter_context(pipe(["/usr/bin/pw-dump", "-N", "-m"]))
-        selector.register(monitor, selectors.EVENT_READ)
-        while True:
-            before = time.monotonic()
-            remaining = deadline - before
-            if remaining <= 0:
-                return
-            ready = selector.select(remaining)
-            waiting += time.monotonic() - before
-            if not ready:
-                return
-            # Always handle graph changes before accepting more audio.
-            for key, _ in sorted(ready, key=lambda e: e[0].fileobj is not monitor):
-                block = os.read(key.fd, 65536)
-                received = time.monotonic()
-                if not block:
-                    return
-                if key.fileobj is monitor:
-                    graph.update(block)
-                    if audio is None and graph.serial and not graph.buffer:
-                        audio = stack.enter_context(pipe(graph.command()))
-                        selector.register(audio, selectors.EVENT_READ)
-                    continue
-                trusted = graph.active and not graph.buffer
-                # Count only time actually waiting for the pipe, excluding
-                # model work. A capture gap must not join unrelated samples.
-                gap = waiting - len(block) / BYTES_PER_SECOND
-                waiting = 0
-                if not trusted or gap > .18:
-                    blocks = AudioBlocks(adaptive=True)
-                    if breaks:
-                        breaks = VocalBreaks()
-                    if follower is not None:
-                        follower.reset()
-                if not trusted:
-                    continue
-                packet = blocks.push(block, received)
-                deadline = received + 5
-                if follower is None:
-                    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
-                    import live
-                    import numpy as np
-                    follower = live.Follower(live.network(), lines, peaks=spec.get("peaks") is True)
-                if breaks and follower.windows:
-                    edge = breaks.push(block, origin + received)
-                    if edge is not None:
-                        print(json.dumps({"edge": edge}), flush=True)
-                if packet is None:
-                    continue
-                raw, end = packet
-                samples = np.frombuffer(raw, "<i2").astype("float32") / 32768
-                started = time.monotonic()
-                match = follower.push(samples, 16000, origin + end, compact=blocks.compact)
-                blocks.measured(time.monotonic() - started)
-                activity = spec.get("activity") is True and follower.quiet_samples == 0 and follower.windows
-                emit(match, follower.peaks, round((origin + end)*1000) if activity else None)
+    pulse = follower = None
+    with contextlib.closing(capture(spec["player"])) as stream:
+        for block, received in stream:
+            if block is None:
+                blocks = AudioBlocks(adaptive=True)
+                if breaks:
+                    breaks = VocalBreaks()
+                if pulse:
+                    pulse = PhrasePulse()
+                    print('{"period":0}', flush=True)
+                if follower is not None:
+                    follower.reset()
+                continue
+            packet = blocks.push(block, received)
+            if follower is None:
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
+                import live
+                import numpy as np
+                follower = live.Follower(live.network(), lines, peaks=spec.get("peaks") is True)
+                pulse = PhrasePulse() if breaks else None
+            if breaks and follower.windows:
+                edge = breaks.push(block, origin + received)
+                if edge is not None:
+                    print(json.dumps({"edge": edge}), flush=True)
+            if packet is None:
+                continue
+            raw, end = packet
+            samples = np.frombuffer(raw, "<i2").astype("float32") / 32768
+            started = time.monotonic()
+            if pulse:
+                period = pulse.push(samples)
+                if period is not None:
+                    print(json.dumps({"period": period}), flush=True)
+            match = follower.push(samples, 16000, origin + end, compact=blocks.compact)
+            blocks.measured(time.monotonic() - started)
+            activity = spec.get("activity") is True and follower.quiet_samples == 0 and follower.windows
+            emit(match, follower.peaks, round((origin + end)*1000) if activity else None)
 
 
 if __name__ == "__main__":

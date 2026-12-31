@@ -1,5 +1,5 @@
 // gjs -m desktop/test_dock.js. No Shell, real usage history or settings writes.
-import {DockApps} from './tubes@local/dock.js';
+import {DockApps, dockObstructed, exposedEdges} from './tubes@local/dock.js';
 
 const values = new Map([['dock-pins', ['A', 'B']], ['dock-excluded', []]]);
 const settings = {
@@ -56,3 +56,36 @@ check('FE');
 ranking.reverse();
 check('EF');
 print('Dock ranking, pin persistence, exclusions, privacy and limits passed');
+
+const monitor = {index: 1};
+const rect = {x: 520, y: 684, width: 326, height: 72};
+const focus = {app: 'editor'};
+const window = (overrides = {}) => ({
+    app: 'browser', get_monitor: () => 1, showing_on_its_workspace: () => true,
+    get_frame_rect: () => ({x: 520, y: 600, width: 500, height: 85}), ...overrides,
+});
+function dodge(mode, windows, expected, focused = focus) {
+    const observed = dockObstructed(mode, windows, monitor, rect, focused, win => win.app);
+    if (observed !== expected) throw new Error(mode + ' should obstruct ' + expected);
+}
+const distant = window({get_frame_rect: () => ({x: 200, y: 500, width: 320, height: 256})});
+const crossing = window({get_monitor: () => 0});
+dodge('all', [distant], false); // Touching the side does not obstruct.
+dodge('desktop', [distant], true);
+dodge('desktop', [crossing], false);
+dodge('all', [crossing], true);
+dodge('focused', [window()], false);
+dodge('focused', [window({app: focus.app})], true);
+dodge('focused', [window({app: null})], false, null);
+dodge('maximized', [window({maximized_vertically: true})], false);
+dodge('maximized', [window({maximized_vertically: true, maximized_horizontally: true})], true);
+dodge('all', [window({minimized: true}), window({skip_taskbar: true}),
+    window({showing_on_its_workspace: () => false})], false);
+dodge('always', [window()], false);
+dodge('edge', [], true);
+const below = [{x: 520, y: 768, width: 60}, {x: 650, y: 768, width: 20}];
+if (JSON.stringify(exposedEdges(520,326,768,below)) !== '[[580,650],[670,846]]' ||
+    exposedEdges(540,30,768,below).length ||
+    JSON.stringify(exposedEdges(520,326,780,below)) !== '[[520,846]]')
+    throw new Error('Pressure must not obstruct travel between displays');
+print('Dock visibility policies and monitor boundaries passed');

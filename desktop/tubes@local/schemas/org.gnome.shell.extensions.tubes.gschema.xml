@@ -1,5 +1,49 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.tubes" path="/org/gnome/shell/extensions/tubes/">
+    <key name="dock-enabled" type="b">
+      <default>true</default>
+      <summary>Show the Matrix dock</summary>
+    </key>
+    <key name="dock-dodge" type="s">
+      <choices>
+        <choice value="desktop"/><choice value="all"/><choice value="focused"/>
+        <choice value="maximized"/><choice value="always"/><choice value="edge"/>
+      </choices>
+      <default>'desktop'</default>
+      <summary>Which windows hide the dock</summary>
+    </key>
+    <key name="dock-autohide" type="b">
+      <default>true</default>
+      <summary>Reveal the hidden dock at the bottom edge</summary>
+    </key>
+    <key name="dock-fullscreen" type="b">
+      <default>false</default>
+      <summary>Allow edge reveal over fullscreen windows</summary>
+    </key>
+    <key name="dock-pressure" type="b">
+      <default>false</default>
+      <summary>Require a push against the screen edge</summary>
+    </key>
+    <key name="dock-pressure-threshold" type="i">
+      <range min="1" max="1000"/><default>100</default>
+      <summary>Pressure needed to reveal the dock</summary>
+    </key>
+    <key name="dock-urgent" type="b">
+      <default>false</default>
+      <summary>Briefly reveal the dock for urgent notifications</summary>
+    </key>
+    <key name="dock-animation" type="d">
+      <range min="0" max="2"/><default>0.20</default>
+      <summary>Dock animation duration in seconds</summary>
+    </key>
+    <key name="dock-hide-delay" type="d">
+      <range min="0" max="5"/><default>0.20</default>
+      <summary>Dock hide delay in seconds</summary>
+    </key>
+    <key name="dock-show-delay" type="d">
+      <range min="0" max="5"/><default>0.00</default>
+      <summary>Dock edge reveal delay in seconds</summary>
+    </key>
     <key name="dock-pins" type="as">
       <default>['@browser', '@files']</default>
       <summary>Ordered Matrix dock and launcher pins</summary>
@@ -21,6 +65,11 @@
     <key name="tubes-island" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;slash']</default></key>
     <key name="tubes-lyrics" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;y']</default></key>
     <key name="tubes-monitor" type="as"><default>['&lt;Super&gt;&lt;Shift&gt;u']</default></key>
+    <key name="island-panel-height" type="i">
+      <range min="36" max="64"/>
+      <default>54</default>
+      <summary>Top panel height in logical pixels, including the space around the island</summary>
+    </key>
     <key name="island-full-redraw" type="b">
       <default>true</default>
       <summary>Use full frames while showing the panel over an app</summary>

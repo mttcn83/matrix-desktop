@@ -4,10 +4,19 @@
 
 ## Next up
 
+- [ ] Check panel height, edge pressure and dock reveal on a physical multi-monitor setup with mixed display scales. Verify coexistence with Dash to Dock when the Matrix dock is off.
+- [ ] Compare first-play lyric timing on unseen recordings. Count wrong and blank time separately, including the first verse after a long instrumental.
+
 - [ ] Test English singing with authorized playback in Brave and the Spotify desktop app. Compare measured line starts with the vocals through a long intro, repeated chorus, pause and seek.
 - [ ] Measure live highlighting under CPU load on authorized singing. Compare audio-only timing with **Start with matching timestamps**.
 - [ ] Recheck peak and steady memory on longer sessions. Confirm the worker exits after pausing, closing Lyrics or revoking playback access.
 - [ ] Verify the native audio decoder's patch status for the pinned SoundFile wheel. Use trusted recordings for local matching.
+
+## Aurora · 1.1.0
+
+- [x] Scale the island and side controls together. Make the dock optional and support window dodging and bottom-edge reveal.
+- [x] Add launcher timers and repeat a timed lyric. Handle masked words, changed edits and re-entry after instrumental sections.
+- [x] Reopen closed tabs in Files and find text in the current note.
 
 ## Shipped in 1.0.1
 

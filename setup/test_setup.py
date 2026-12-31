@@ -81,6 +81,13 @@ def suite():
     cursor_defaults = cursor.defaults(Path.home(), Path(os.environ['XDG_DATA_HOME']))
     yield from wait_for(lambda: w.tour_pages[0].get_paintable() is not None)
     assert len(tour.TOUR)==8
+    assert w.prefs.codename
+    dock = w.prefs.rows['dock-enabled']
+    assert dock.get_active()
+    dock.set_active(False)
+    assert (SHELL, 'dock-enabled', None, 'false') in w.prefs.changes()
+    dock.set_active(True)
+    assert not any(key == 'dock-enabled' for _, key, _, _ in w.prefs.changes())
     assert w.profile_buttons['full'].get_active()
     assert w.selected() == wizard.install.profile_defaults('full')
     # Exercise both keyboard and row selection, and make sure the shell-only

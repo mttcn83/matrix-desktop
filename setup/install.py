@@ -487,7 +487,7 @@ def migrate_shortcuts(plan, tx, enabled):
     return enabled
 
 
-def install_extensions(plan, tx, progress):
+def install_extensions(plan, tx, progress, edits=()):
     ids = [uuid for key, uuid in EXTENSIONS.items() if key in plan.selected]
     if not ids:
         return
@@ -502,7 +502,16 @@ def install_extensions(plan, tx, progress):
         run('glib-compile-schemas', '--strict', target/'schemas')
     # Ubuntu enables its dock in the session mode even on a new profile.
     # Keep the other session extensions and back up both lists for rollback.
-    replace_dock = 'shell' in plan.selected and distro.dock_present()
+    matrix_dock = False
+    if 'shell' in plan.selected:
+        shell = 'org.gnome.shell.extensions.tubes'
+        matrix_dock = tx.gsettings('get', shell, 'dock-enabled') == 'true'
+        # The tour is staged until the new schemas exist. Honor an explicit
+        # opt-out before changing the session's enabled extension lists.
+        for schema, key, _, value in edits:
+            if schema == shell and key == 'dock-enabled':
+                matrix_dock = value == 'true'
+    replace_dock = matrix_dock and distro.dock_present()
     if replace_dock:
         progress('Switching from Ubuntu Dock to the Matrix dock for this account')
     for name in ('disabled-extensions', 'enabled-extensions'):
@@ -513,12 +522,12 @@ def install_extensions(plan, tx, progress):
                 after.append(distro.UBUNTU_DOCK)
             disabled = set(after)
         else:
-            if 'shell' in plan.selected:
+            if matrix_dock:
                 docks = {'dash-to-dock@micxgx.gmail.com': 'Dash to Dock',
                          'dash-to-panel@jderose9.github.com': 'Dash to Panel'}
                 for addon in set(before).difference(disabled):
                     if addon in docks:
-                        progress(f'Kept {docks[addon]} enabled. If two docks appear, turn it off in Extensions.')
+                        progress(f'Kept {docks[addon]} enabled. To use it alone, switch off Matrix dock in Matrix Settings.')
             kept = migrate_shortcuts(plan, tx, before) if 'shortcuts' in plan.selected else before
             if replace_dock:
                 kept = [item for item in kept if item != distro.UBUNTU_DOCK]
@@ -600,7 +609,7 @@ def _install(plan, progress, edits):
             if 'files' in selected:
                 progress('Installing Matrix Files')
                 install_files(plan, tx, tmp)
-            install_extensions(plan, tx, progress)
+            install_extensions(plan, tx, progress, edits)
             if 'timing' in selected and not existing_worker:
                 shell = local_settings(plan.extensions/EXTENSIONS['shell'])
                 if shell.get_user_value('lyrics-local-worker') is None:

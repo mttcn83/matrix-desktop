@@ -17,7 +17,30 @@ Press **Ctrl + K** in the launcher. Enter a calculation or unit conversion and p
 
 To repeat part of a seekable track, choose **Loop** to mark A, then **Set B** at least a second later. Press **A–B ×** to stop. A track change or seek outside the passage clears the markers.
 
+From Apps or Tools, type `timer` for the four presets, `timer 12m` or `focus 1h 15m`. Starting a timer also sets the island’s preferred duration. You can pause, resume or cancel an active timer from the launcher without replacing it.
+
+In Lyrics, **Ctrl + click** a line or browse and press **Ctrl + Enter** to loop it. Both the line and its neighbor need seekable times. For lines under a second, Matrix includes the next line when its end is known and the pair lasts at least a second. Repeat the shortcut on the same line or press **A–B ×** to clear. Predicted highlights never become loop points.
+
+## Panel height
+
+Open **Matrix Settings → Island → Panel height**. The slider applies live from 36 to 64 logical pixels. The reset button restores 54 px. The side pills and clock scale together, while the expanded player keeps its reading size.
+
 ## Dock
+
+If you prefer another dock, turn off **Show Matrix dock**. This releases the bottom edge and keeps your pins and launcher. During guided setup, turning off **Matrix dock** leaves Ubuntu Dock alone. If an earlier install disabled another dock, re-enable it in GNOME Extensions.
+
+Expand **Intelligent autohide** to choose a **Dodge windows** mode on the primary display.
+
+| Mode | When the dock hides |
+| --- | --- |
+| Desktop only (default) | When an app is visible |
+| All windows | When a window covers the dock |
+| Focused app | When a window from the focused app covers it |
+| Maximized windows | When a window is maximized |
+| Always on top | During fullscreen playback or apps |
+| Edge only | Until you reveal it |
+
+Enable **Reveal at bottom edge** and move to the bottom center to bring the dock back. **Allow in fullscreen** extends this to fullscreen apps. **Push to show** requires pressure against the edge. Increase **Pressure threshold** to reduce accidental reveals. **Show for urgent notifications** briefly reveals the dock when an app requests attention. Animation duration and show and hide delays are in seconds.
 
 The dock starts with your default browser and file manager. Up to eight spots are shared by pins and your most-used apps. Other running apps follow when space permits. Suggestions use GNOME’s local app ranking and respect **Remember App Usage**. They wait until your pointer leaves the dock before changing places.
 

@@ -1,5 +1,36 @@
 import Gio from 'gi://Gio';
 
+// Use the resting dock rectangle, never its animated position. A window
+// spanning two displays may cover the dock even if its center is elsewhere.
+export function dockObstructed(mode, windows, monitor, bounds, focus, appFor) {
+    if (mode === 'always') return false;
+    if (mode === 'edge') return true;
+    const focusedApp = mode === 'focused' && focus && appFor(focus);
+    return windows.some(win => {
+        if (win.skip_taskbar || win.minimized || !win.showing_on_its_workspace()) return false;
+        if (mode === 'desktop') return win.get_monitor() === monitor.index;
+        if (mode === 'maximized')
+            return win.get_monitor() === monitor.index && win.maximized_horizontally && win.maximized_vertically;
+        const r = win.get_frame_rect();
+        if (r.x >= bounds.x + bounds.width || r.x + r.width <= bounds.x ||
+            r.y >= bounds.y + bounds.height || r.y + r.height <= bounds.y) return false;
+        return mode !== 'focused' || win === focus || (focusedApp && appFor(win) === focusedApp);
+    });
+}
+
+// A pressure barrier must never block travel to a display below the primary.
+export function exposedEdges(x, width, bottom, monitors) {
+    let spans = [[x, x + width]];
+    for (const m of monitors) {
+        if (m.y !== bottom) continue;
+        spans = spans.flatMap(([left, right]) => [
+            [left, Math.min(right, m.x)],
+            [Math.max(left, m.x + m.width), right],
+        ]).filter(([left, right]) => right > left);
+    }
+    return spans;
+}
+
 // Resolve starter pins through the desktop's handlers. Once the user edits
 // them, even an empty list belongs to the user. Never rewrite GNOME's dash.
 const defaults = {

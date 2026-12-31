@@ -105,9 +105,11 @@ export class Lyrics {
         // Use the line under the pointer at press time, before row recycling
         // or the button's normal click-to-seek handler can move it.
         b.connect('captured-event',(_actor,event)=>{
-            if (event.type()!==Clutter.EventType.BUTTON_PRESS || event.get_button()!==1 ||
-                !(event.get_state()&Clutter.ModifierType.SHIFT_MASK)) return Clutter.EVENT_PROPAGATE;
-            this.align(b.line);
+            if (event.type()!==Clutter.EventType.BUTTON_PRESS || event.get_button()!==1)
+                return Clutter.EVENT_PROPAGATE;
+            if (event.get_state()&Clutter.ModifierType.SHIFT_MASK) this.align(b.line);
+            else if (event.get_state()&Clutter.ModifierType.CONTROL_MASK) this.loopLine(b.line);
+            else return Clutter.EVENT_PROPAGATE;
             return Clutter.EVENT_STOP;
         });
         b.copy=copy;
@@ -177,7 +179,7 @@ export class Lyrics {
             }
             // An untimed line belongs to the audio heard before the seek.
             // Clear its marker even when the next section is silent or paused.
-            if (!this.synced && this.liveIndex!=null) {
+            if (!this.synced && this.index>=0) {
                 this.liveIndex=null;
                 this.index=-1;
                 this.following=false;
@@ -185,7 +187,8 @@ export class Lyrics {
                 this.display(this.cursor);
             }
         }
-        if (!this.player.playing || this.player.selected?.rate!==1) this.resetRecovery();
+        if (sought || pausedSeek || !this.player.playing || this.player.selected?.rate!==1)
+            this.resetRecovery();
         if (this.recovering || this.failures>=2) return;
         if (this.check) {
             const running=this.player.playing && this.player.selected?.rate===1;
@@ -207,10 +210,13 @@ export class Lyrics {
                 return;
             }
             this.useLive=true;
-            this.check.started=true;
-            this.check.peaks?.clear();
+            this.check.beginWindow(position);
             if (this.synced) {
                 this.drawer.after('checkEnd',this.check.windowMs(position),()=>{
+                    if (this.check.confirmedThrough!==undefined) {
+                        this.finishCheck(true);
+                        return;
+                    }
                     const extra=this.check.confirmationMs(this.player.position*1000);
                     if (extra>0) this.drawer.after('checkEnd',extra,()=>this.finishCheck(false));
                     else this.finishCheck(false);
@@ -228,13 +234,21 @@ export class Lyrics {
 
     disconnected() {
         this.drawer.cancel('checkEnd');
+        this.progressAt=undefined;
         if (this.check) {
             this.check.started=false;
             this.check.observed.clear();
         }
         // A stream can be replaced while the audio graph reconnects. Give it
-        // one retry, then wait for a new play, track or explicit reopen.
+        // one retry per outage. A seek, new play or successful recovery
+        // starts a fresh attempt, even if the track never changes.
         if (++this.failures>=2 || !this.player.playing) {
+            if (!this.synced && this.previewing) {
+                this.previewing=false;
+                this.index=-1;
+                this.following=false;
+                this.display(this.cursor);
+            }
             this.updateResume();
             return;
         }
@@ -249,6 +263,7 @@ export class Lyrics {
         this.drawer.cancel('checkRetry');
         this.recovering=false;
         this.failures=0;
+        this.progressAt=undefined;
     }
 
     finishCheck(success) {
@@ -268,6 +283,7 @@ export class Lyrics {
         this.check=null;
         this.lastSeek=undefined;
         this.previewing=false;
+        this.resting=false;
         this.pausedAt=null;
         this.held=null;
         this.useLive=false;
@@ -281,27 +297,33 @@ export class Lyrics {
         this.manual=saved && saved.lines===data.lines && saved.session===this.source.track?.session
             ? saved.timeline : null;
         this.useLive=!!data.live;
+        const session=this.source.track?.session;
+        const sameSession=!!session && session===this.displaySession;
+        this.displaySession=session;
         if (data.live && (data.synced || data.relative)) {
             this.check=this.source.timing(data);
             this.shift=this.check?.shift ?? 0;
             // A local file probe returned no match. Start checking the
             // timeline already on screen without replaying its entrance.
-            if (this.lines===data.lines && this.synced && data.synced && !this.manual) {
+            if (sameSession && this.lines===data.lines && this.synced && data.synced && !this.manual) {
                 this.syncPlayback();
                 this.tick();
                 return;
             }
         }
         this.drawer.cancel('cue');
-        const browsing=(data.aligned || data.live) && (this.browsing || (this.synced && !this.following));
+        const browsing=sameSession && (data.aligned || data.live) &&
+            (this.browsing || (this.synced && !this.following));
         const cursor=browsing ? Math.min(this.cursor,data.lines.length-1) : null;
         this.browsing=!!browsing;
         this.liveIndex=null;
-        this.phrases=data.live && !data.synced && !data.relative ?
-            new PhraseClock(data.lines,this.source.acousticStarts()) : null;
-        this.liveTimes=this.phrases?.times ?? new Map();
         this.lines=data.lines;
         this.synced=!!(data.synced || this.check?.timeline || this.manual) && this.lines.length>0;
+        // A different edition still needs the audio clock while the
+        // reference is unverified. Its rows may include extra spacers.
+        this.phrases=data.live && !this.synced ? new PhraseClock(data.lines,
+            data.relative ? new Map() : this.source.acousticStarts()) : null;
+        this.liveTimes=this.phrases?.times ?? new Map();
         this.syncPlayback();
         this.following=this.synced && !browsing;
         this.index=-1;
@@ -336,7 +358,9 @@ export class Lyrics {
             this.setHeight(Math.max(68,this.status.get_preferred_height(-1)[1]/scale()+16));
         if (this.synced) this.tick();
         else if (this.lines.length) {
-            this.display(Math.min(2,Math.floor(this.lines.length/2)));
+            // Keep a wrapped first line in view while the model warms up.
+            this.display(this.phrases && this.player.position<2 ? 0 :
+                Math.min(2,Math.floor(this.lines.length/2)));
             this.tick();
         }
     }
@@ -349,8 +373,25 @@ export class Lyrics {
         this.drawer.fit();
     }
 
-    onVocal(index,start,anchor,peaks,voice,edge) {
+    onVocal(index,start,anchor,peaks,voice,edge,provisional,period) {
         if (this.manual || !this.root.visible || !this.drawer.opened || !this.player.playing) return;
+        if (period!==undefined) {
+            if (this.phrases && !this.synced) this.phrases.period=period;
+            return;
+        }
+        if (provisional!==undefined) {
+            if (!this.phrases || this.synced) return;
+            this.phrases.suggest(provisional,this.player.position*1000);
+            this.tick();
+            return;
+        }
+        // A retry that resumes useful output must not count against an
+        // unrelated future dropout. A single packet or edge isn't recovery.
+        if (this.failures && (index!==undefined || voice!==undefined || peaks?.length)) {
+            const at=this.player.position;
+            this.progressAt ??= at;
+            if (at-this.progressAt>=.3) this.resetRecovery();
+        }
         if (edge!==undefined) {
             const next=this.phrases?.atBreak(edge,this.liveIndex);
             if (next!=null && !this.synced) {
@@ -361,7 +402,7 @@ export class Lyrics {
         }
         if (voice!==undefined) {
             if (!this.phrases || this.synced) return;
-            this.phrases.voice=voice;
+            this.phrases.activity(voice);
             this.tick();
             return;
         }
@@ -374,14 +415,20 @@ export class Lyrics {
                 this.source.rememberTiming(this.check);
                 this.shift=shift;
                 this.synced=true;
+                this.phrases=null;
+                this.liveIndex=null;
                 this.following=!this.browsing;
                 this.painted=null;
-                this.finishCheck(true);
+                if (!this.check.verifyFurther()) this.finishCheck(true);
                 this.updateResume();
                 this.tick(previous);
-            } else if (this.synced && !this.check.timeline) {
-                if (this.index===-1 && this.check.heardOpening(index,this.player.position*1000)) {
+            } else if (this.synced && (!this.check.timeline || this.check.confirmedThrough!==undefined)) {
+                const ms=this.player.position*1000;
+                if (this.index===-1 && this.check.heardOpening(index,ms)) {
                     this.index=0;
+                    this.previewing=true;
+                } else if (this.check.heardNext(index,this.index,ms)) {
+                    this.index=index;
                     this.previewing=true;
                 }
                 if (this.previewing || this.check.observed.size) this.tick();
@@ -410,6 +457,10 @@ export class Lyrics {
         if (this.liveIndex!=null && index<this.liveIndex && position>=this.lastVocalAt &&
             position-this.lastVocalAt<1.2) return;
         this.lastVocalAt=position;
+        if (this.previewing) {
+            this.previewing=false;
+            this.painted=null;
+        }
         this.liveIndex=this.index=index;
         if (!this.browsing) this.following=true;
         this.updateResume();
@@ -417,7 +468,7 @@ export class Lyrics {
     }
 
     updateResume() {
-        const show=(this.synced || this.liveIndex!=null) && !this.following;
+        const show=(this.synced || this.liveIndex!=null || this.previewing) && !this.following;
         if (!show && this.resume.has_key_focus()) this.root.grab_key_focus();
         this.resume.visible=show;
         this.reset.visible=!!this.manual && !show;
@@ -427,12 +478,12 @@ export class Lyrics {
     }
 
     follow() {
-        if (!this.synced && this.liveIndex==null) return;
+        if (!this.synced && this.liveIndex==null && !this.previewing) return;
         this.browsing=false;
         this.following=true;
         this.updateResume();
         if (this.synced) this.tick();
-        else this.display(this.liveIndex);
+        else this.display(this.index);
     }
 
     tick(previous=null) {
@@ -443,25 +494,40 @@ export class Lyrics {
             if (!clock || !this.player.playing || this.player.selected?.rate!==1) return;
             const ms=this.player.position*1000;
             const {current,next}=clock.known(ms);
+            // Show the opening words immediately. A preview never becomes
+            // a cursor, timestamp or seek target, including on a long intro.
+            const hint=this.live.job && clock.preview(ms);
+            if (this.previewing!==!!hint || (hint && this.index!==hint.index)) {
+                this.previewing=!!hint;
+                this.index=hint?.index ?? -1;
+                this.following=!!hint && !this.browsing;
+                this.updateResume();
+                this.display(this.following ? this.index : this.cursor);
+            }
             if (current!==null && (clock.cursor==null || current>clock.cursor))
                 this.light(current);
             // Expiry removes the marker, not our place. A fresh vocal
             // after a brief gap can still catch the next bounded cue.
             const cue=clock.forecast(ms,clock.cursor);
             if (cue!==null) this.light(cue);
-            let deadline=next;
+            // A silent intro may produce no other events. The preview
+            // needs its own wake-up even if the model never locks.
+            let deadline=hint ? Math.min(next,hint.until) : next;
             if (this.liveIndex!=null) {
                 const expiry=clock.expiry();
                 if (ms>=expiry) {
+                    clock.expired=true;
                     this.liveIndex=null;
                     this.index=-1;
                     this.updateResume();
                     this.display(this.cursor);
                 } else {
                     const at=clock.boundary(this.liveIndex);
-                    deadline=Math.min(next,expiry,at>ms && at<=clock.voice+450 ? at : Infinity);
+                    deadline=Math.min(next,expiry,at>ms && at<=clock.voiceDeadline(this.liveIndex,at) ? at : Infinity);
                 }
             }
+            if (this.liveIndex==null && clock.cursor!=null)
+                deadline=Math.min(deadline,clock.wakeAfterBreak(ms));
             if (Number.isFinite(deadline))
                 this.drawer.after('cue',Math.max(1,Math.ceil(deadline-ms)),()=>this.tick());
             return;
@@ -495,13 +561,19 @@ export class Lyrics {
             const row=cueAt(timeline,ms-(preview?.shift ?? 0));
             // Two provisional starts can differ slightly. A new estimate
             // must not replay a syllable already highlighted while listening.
-            const crossing=this.previewing && playing && this.check?.started &&
-                !this.check.timeline && row<this.index;
+            const crossing=this.previewing && playing && this.check?.started && row<this.index;
             this.index=crossing ? this.index : row;
             this.previewing=!!preview || crossing;
         }
+        const rest=this.held ? Infinity : this.check?.restAfter(this.index,this.player.length*1000) ?? Infinity;
+        const resting=ms>=rest;
+        if (resting!==this.resting) {
+            this.resting=resting;
+            this.painted=null;
+        }
         this.display(this.following ? this.index : this.cursor);
         let next=deadline ?? timeline[this.index+1]?.time;
+        if (!resting && Number.isFinite(rest)) next=Math.min(next ?? Infinity,rest);
         if (preview) next=Math.min(preview.until,(next ?? Infinity)+preview.shift);
         if (playing && next!==undefined) {
             // One wake-up at the next cue, never a frame loop. Player signals
@@ -535,6 +607,12 @@ export class Lyrics {
         const seconds=this.seekTime(index);
         if (seconds!==null && this.player.canSeek && this.player.seekTo(seconds))
             this.follow();
+    }
+
+    loopLine(index) {
+        if (!this.lines[index]?.text) return;
+        if (this.drawer.loop.lyric(this.source.track?.session,this.seekTime(index),
+            this.seekTime(index+1),this.seekTime(index+2))) this.follow();
     }
 
     get timeline() {
@@ -603,13 +681,14 @@ export class Lyrics {
             b.line=n;
             b.visible=!!line || before;
             if (!b.visible) { heights.push(0); return b; }
-            const active=(this.synced || this.liveIndex!=null) && n===this.index;
-            b.mark.opacity=active ? 255 : 0;
+            const active=!this.resting && (this.synced || this.liveIndex!=null || this.previewing) && n===this.index;
+            b.mark.opacity=active ? (this.previewing && !this.synced ? 120 : 255) : 0;
             b.copy.text=line?.text || '•  •  •';
             b.copy.set_style('width: '+width+'px;');
             b.can_focus=canSeek && !!line && this.seekTime(n)!==null;
             b.reactive=b.can_focus || !!(line?.text && (this.synced || this.check?.times));
-            b.accessible_name=b.copy.text;
+            b.accessible_name=b.can_focus && this.seekTime(n+1)!==null
+                ? b.copy.text+' · Ctrl + click to loop' : b.copy.text;
             // Measure with the same finite width that BinLayout will allocate.
             // Measuring unconstrained returns a single line even for wrapped text.
             const [,height]=b.get_preferred_height(Math.round((width+31)*s));
@@ -632,7 +711,7 @@ export class Lyrics {
         }
         this.rows.forEach((b,i)=>{
             if (!b.visible) return;
-            const active=(this.synced || this.liveIndex!=null) && b.line===this.index;
+            const active=!this.resting && (this.synced || this.liveIndex!=null || this.previewing) && b.line===this.index;
             const opacity=active ? 255 : !this.following ? 204 : Math.abs(i-2)===1 ? 161 : 103;
             const target=Math.round(y+heights[i]/2);
             y+=heights[i];
@@ -662,6 +741,7 @@ export class Lyrics {
         else if (k===Clutter.KEY_BackSpace) this.leave();
         else if (k===Clutter.KEY_Return && global.stage.get_key_focus()===this.root) {
             if (event.get_state()&Clutter.ModifierType.SHIFT_MASK) this.align(this.cursor);
+            else if (event.get_state()&Clutter.ModifierType.CONTROL_MASK) this.loopLine(this.cursor);
             else this.seek(this.cursor);
         }
         else if (k===Clutter.KEY_space && global.stage.get_key_focus()===this.root) this.player.toggle.perform();
@@ -677,6 +757,7 @@ export class Lyrics {
     }
 
     stop() {
+        this.displaySession=null;
         this.stopPlayback();
         this.source.stop();
         this.drawer.cancel('cue');

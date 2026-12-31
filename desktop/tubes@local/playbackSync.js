@@ -173,7 +173,64 @@ export class TimingCheck {
     windowMs(ms) {
         if (this.anchors.length || this.ended!==undefined && ms>=this.ended-2000)
             return 18000;
-        return Math.min(42000,Math.max(18000,Math.ceil(this.introEnd-ms)));
+        // With a sparse sheet the next pair can be an entire verse away.
+        // Cover a late entrance here instead of sampling in the same gap
+        // every time. Dense sheets already have another chance to lock.
+        const upcoming=[...this.cues.values()].filter(t=>t>=ms);
+        const sparse=!!this.peaks && upcoming.length>=3 && upcoming[2]>upcoming[1]+18000;
+        const end=sparse ? Math.max(this.introEnd,upcoming[1]+maxShift) : this.introEnd;
+        return Math.min(42000,Math.max(18000,Math.ceil(end-ms)));
+    }
+
+    beginWindow(ms) {
+        this.started=true;
+        this.peaks?.clear();
+        this.observed.clear();
+        this.confirmedThrough=undefined;
+        this.corroboratedUntil=0;
+        this.windowEnd=ms+this.windowMs(ms);
+        this.verifyOpening=!!this.peaks && !this.timeline;
+    }
+
+    // Put the first correction on screen immediately. When the opening
+    // is followed by another pair inside this same capture budget, check
+    // that pair independently. An overlap with the intro cannot count.
+    verifyFurther() {
+        if (!this.verifyOpening) return false;
+        const opening=this.anchors.at(-1);
+        let first;
+        for (const reference of this.cues.values()) {
+            if (reference<=opening.last) continue;
+            if (this.project(reference)>this.windowEnd) break;
+            first??=reference;
+            if (!this.pairable(first,reference) && !this.shortPair(first,reference)) continue;
+            this.verifyOpening=false;
+            this.confirmedThrough=opening.last;
+            this.observed.clear();
+            this.peaks.clear();
+            return true;
+        }
+        return false;
+    }
+
+    // Some timed sheets omit blank rows during long instrumental breaks.
+    // Leave the text and seek target in place but release the marker.
+    restAfter(index,duration) {
+        const lines=this.timeline;
+        if (!lines?.[index]?.text) return Infinity;
+        const next=lines[index+1];
+        if (next && !next.text) return Infinity; // Explicit rests take priority.
+        const start=lines[index].time;
+        const end=next?.time ?? duration;
+        if (!Number.isFinite(end) || end-start<10000) return Infinity;
+        const spans=[];
+        for (let i=index-1;i>=0 && spans.length<5;i--) {
+            const span=lines[i+1].time-lines[i].time;
+            if (span>=400 && span<10000 && lines[i].text) spans.push(span);
+        }
+        const typical=spans.sort((a,b)=>a-b)[Math.floor(spans.length/2)] ?? 3000;
+        const words=lines[index].text.trim().split(/\s+/).length;
+        return start+Math.min(8000,Math.max(3000,typical*1.6,words*500));
     }
 
     // An entrance near the end of a check can leave its confirming line
@@ -219,6 +276,8 @@ export class TimingCheck {
     }
 
     finish(ms,success) {
+        this.confirmedThrough=undefined;
+        this.verifyOpening=false;
         this.ended=ms;
         this.resume=ms+(success ? 22000 : 12000);
         // A whole fast verse can fit inside the normal break. Check it
@@ -328,16 +387,43 @@ export class TimingCheck {
             !!p?.stable && p.size>=10 && ms>=p.t && ms-p.t<=1200 && cue-p.t<=2200;
     }
 
+    // An identified row can arrive before its first syllable is located.
+    // Let it advance its own late marker by one row. If it also agrees
+    // with a measured preview, support that preview for one more boundary.
+    // This never counts as a second onset in the recording check.
+    heardNext(index,current,ms) {
+        if (!this.started || !this.peaks || !Number.isInteger(index) || current<0 ||
+            (index!==current && index!==current+1) ||
+            !(this.lengths.get(this.cues.get(index))>=10)) return false;
+        const timeline=this.timeline ?? this.lines;
+        const time=timeline[index].time;
+        const preview=this.preview(ms);
+        if (preview && this.observed.size===1) {
+            const vote=this.observed.values().next().value;
+            const following=timeline[index+1]?.time+preview.shift;
+            // Recognition often resolves on the final word of a slow line.
+            // Check membership in that phrase, even when it lasts >1.2 s.
+            if (index===vote.index+1 && ms>=time+preview.shift && ms<following)
+                this.corroboratedUntil=following+300;
+        }
+        return index===current+1 && time>ms && time-ms<=700;
+    }
+
     // During the first check, a distinctive full phrase heard twice can
     // guide the marker briefly while we wait for another phrase. Never
     // move seek targets or save a correction from this evidence alone.
     preview(ms) {
-        if (!this.started || this.timeline || !this.peaks || this.observed.size>2) return null;
+        if (!this.started || !this.peaks || this.observed.size>2) return null;
+        // An independently checked verse can disagree with the intro.
+        // Correct the display relative to the existing map, never add
+        // the intro correction twice. Do not revise the saved anchors yet.
+        if (this.timeline && this.confirmedThrough===undefined) return null;
         let latest=null;
         for (const [cue,vote] of this.observed) {
             if (vote.disputed!==undefined) return null;
-            const {index,shift,partial,stable}=vote;
-            const start=cue+shift;
+            const {index,partial,stable}=vote;
+            const start=cue+vote.shift;
+            const shift=start-(this.timeline?.[index].time ?? cue);
             if (start>ms || ms-start>=6400 || partial) continue;
             // Up to 350 ms can be a single mistimed line (see record).
             // Never project that local error onto an unheard phrase.
@@ -346,14 +432,26 @@ export class TimingCheck {
             const peak=this.peaks.get(index);
             if (!latest && !stable && !(peak?.stable && peak.size>=10 && Math.abs(peak.t-start)<=60)) continue;
             if (this.lengths.get(cue)<10 || (latest && start<=latest.start)) continue;
-            latest={start,shift,until:start+3200};
+            let until=Math.max(start+3200,Math.min(start+4800,this.corroboratedUntil ?? 0));
+            // A change of edit can put a cue just outside the preview.
+            // When three full reads agree after a verified opening, carry
+            // the display through one more adjacent boundary. Limit this
+            // to contiguous lyrics and never use it to adjust seek times.
+            if (this.timeline && vote.reads>=3 && this.observed.size===1 && shift<0) {
+                const next=this.timeline[index+1], after=this.timeline[index+2];
+                if (next?.text && after?.text && next.time+shift<until &&
+                    after.time+shift>=until && after.time+shift<start+4800)
+                    until=Math.min(after.time,start+4800,(this.timeline[index+3]?.time ?? Infinity)+shift);
+            }
+            latest={start,shift,until};
         }
         return latest && latest.until>ms ? latest : null;
     }
 
     record(index,start,partial=false) {
         const cue=this.cues.get(index);
-        if (cue===undefined || !Number.isSafeInteger(start) || start<0) return;
+        if (cue===undefined || cue<=this.confirmedThrough ||
+            !Number.isSafeInteger(start) || start<0) return;
         const shift=start-cue;
         if (Math.abs(shift)>maxShift) return;
         // A different recording can need continuous matching. Old, isolated
@@ -362,6 +460,7 @@ export class TimingCheck {
             if (start-(t+vote.shift)>18000) this.observed.delete(t);
         const previous=this.observed.get(cue);
         let stable=previous && !previous.partial && Math.abs(shift-previous.shift)<=60;
+        const reads=stable && previous.disputed===undefined ? previous.reads+1 : 1;
         // One stray syllable in an overlapping window must not erase a
         // repeated full onset. A second reading can still correct it.
         if (previous?.stable && !partial && !stable) {
@@ -371,7 +470,7 @@ export class TimingCheck {
             }
             stable=true;
         }
-        this.observed.set(cue,{index,shift,stable,partial});
+        this.observed.set(cue,{index,shift,stable,partial,reads});
         if (this.observed.size===1) return;
         const pairs=[...this.observed].filter(([t,{shift:delta}])=>
             Math.abs(shift-delta)<=200+Math.min(180,Math.abs(t-cue)*.012));
@@ -424,10 +523,13 @@ export class TimingCheck {
         // A single mistimed cue can disagree with a good recording match.
         // Save repeatable local starts for rewinds, never extrapolate them.
         for (const [t,vote] of this.observed)
-            if (vote.stable) this.measured.set(vote.index,t+vote.shift);
+            if (vote.stable && vote.disputed===undefined) this.measured.set(vote.index,t+vote.shift);
         for (const [i,ms] of this.measured) {
-            const error=Math.abs(ms-this.timeline[i].time);
-            if (error<120 || error>350) continue;
+            const cue=this.timeline[i].time;
+            const error=Math.abs(ms-cue);
+            const gap=Math.min(cue-this.timeline[i-1]?.time,this.timeline[i+1]?.time-cue);
+            const limit=Number.isFinite(gap) ? Math.max(350,Math.min(750,gap/3)) : 350;
+            if (error<120 || error>limit) continue;
             if (ms>(this.timeline[i-1]?.time ?? -1) && ms<(this.timeline[i+1]?.time ?? Infinity))
                 this.timeline[i].time=ms;
         }
@@ -470,6 +572,14 @@ export function vocalEvent(hit,count,delta,position) {
             ? corrected : undefined;
     };
     if (!(Math.abs(delta)<.4)) return null;
+    if (hit?.period!==undefined) {
+        const p=hit.period;
+        return Object.keys(hit).length===1 && Number.isInteger(p) &&
+            (p===0 || p>=2800 && p<=6000) ? {period:p} : null;
+    }
+    if (hit?.provisional!==undefined)
+        return valid(hit.provisional) && Object.keys(hit).length===1
+            ? {provisional:hit.provisional} : null;
     if (hit?.edge!==undefined) {
         const edge=clock(hit.edge);
         return edge===undefined || Math.abs(edge-position*1000)>200 ? null : {edge};
@@ -555,7 +665,8 @@ export class PlaybackSync {
                 const position=player.position;
                 const event=vocalEvent(JSON.parse(line),this.lines.length,position-time()-this.base,position);
                 if (event && !this.moved(player) && (peaks || !event.peaks))
-                    this.receive(event.index,event.start,event.anchor,event.peaks,event.voice,event.edge);
+                    this.receive(event.index,event.start,event.anchor,event.peaks,event.voice,event.edge,
+                        event.provisional,event.period);
                 if (cancel===this.cancel) read();
             } catch {fail()}
         });

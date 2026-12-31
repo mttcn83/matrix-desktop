@@ -205,14 +205,15 @@ export class Vessel {
         const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const start=Math.clamp(this.startWidth,Math.min(w,40*scale),w);
         const width=w-(w-start)*(1-q)**5;
-        const height=h-(h-Math.min(h,36*scale))*(1-q)**1.45;
-        return {width,height,scale};
+        const pill=this.owner.panelSize.pill*scale;
+        const height=h-(h-Math.min(h,pill))*(1-q)**1.45;
+        return {width,height,scale,pill};
     }
     frame(q) {
         this.amount=q;
         const d=this.drawer;
         const w=this.actor.width, h=this.actor.height;
-        const {width,height,scale}=this.bounds(w,h);
+        const {width,height,scale,pill}=this.bounds(w,h);
         // Wait for geometry during the transition. A reduced-motion open
         // finishes before first allocation and has no later animation frame
         // to reveal the drawer. Its final pose needs no clipping or clones.
@@ -233,9 +234,9 @@ export class Vessel {
         const rise=smoothstep(0,.57,q);
         const mix=smoothstep(.05,.25,q);
         const faceX=d.activity.visible ? d.activity.x+d.switcher.x+d.switcher.width/2-w/2 : this.origin;
-        const faceY=d.activity.visible ? d.activity.y+d.switcher.y+d.switcher.height/2 : 18*scale;
+        const faceY=d.activity.visible ? d.activity.y+d.switcher.y+d.switcher.height/2 : pill/2;
         const x=this.origin+(faceX-this.origin)*travel;
-        const captionY=Math.floor(18*scale-this.owner.panelTime.height/2);
+        const captionY=Math.floor((pill-this.owner.panelTime.height)/2);
         const startY=captionY+this.owner.phase.y+this.owner.phase.height/2;
         const y=startY+(faceY-startY)*rise;
         const size=.28+.72*smoothstep(0,.57,q);
@@ -302,11 +303,12 @@ export class Vessel {
     paint(a) {
         const ctx=a.get_context();
         const [w,h]=a.get_surface_size();
-        const {width,height,scale}=this.bounds(w,h);
+        const {width,height,scale,pill}=this.bounds(w,h);
         const x=(w-width)/2+.5, y=.5;
         const right=w-x, bottom=height-.5;
         const q=this.amount;
-        const r=Math.max(0,Math.min((height-1)/2,(18+16*Math.sqrt(q)+6*Math.sin(q*Math.PI))*scale));
+        const radius=pill/2+(34*scale-pill/2)*Math.sqrt(q)+6*scale*Math.sin(q*Math.PI);
+        const r=Math.max(0,Math.min((height-1)/2,radius));
         ctx.arc(right-r,y+r,r,-tau/4,0);
         ctx.arc(right-r,bottom-r,r,0,tau/4);
         ctx.arc(x+r,bottom-r,r,tau/4,tau/2);

@@ -3,7 +3,23 @@ from typing import NamedTuple
 
 import numpy as np
 
+from singing.align import TOKENS
+
 WIDTH = 16
+
+
+def _phonetic_weights():
+    # Allow nearby sounds as weaker alternatives in sung words. Only
+    # the display cursor uses these scores. Timing still uses raw logits.
+    weights = np.zeros((len(TOKENS), len(TOKENS)), dtype=np.float32)
+    for group in ("AEIOU", "NM", "CKGQ", "BP", "DT", "SZ", "FV", "LR", "IY", "VW"):
+        ids = [TOKENS.index(c) for c in group]
+        weights[np.ix_(ids, ids)] = .5
+    np.fill_diagonal(weights[5:, 5:], 1)
+    return weights
+
+
+_PHONETIC = _phonetic_weights()
 
 
 def encode(sequences):
@@ -66,7 +82,7 @@ def features(scores, tokens, step):
     return _openings(scores, tokens, step)[:3]
 
 
-def _openings(scores, tokens, step):
+def _openings(scores, tokens, step, *, phonetic=False):
     """Find one local path per opening. Return features, onset frames and support.
 
     Work backwards from any observed prefix length. A path may stop before
@@ -79,6 +95,8 @@ def _openings(scores, tokens, step):
     logp = scores - scores.max(axis=1, keepdims=True)
     logp -= np.log(np.exp(logp).sum(axis=1, keepdims=True))
     letters = np.exp(logp[:, 5:]).sum(axis=1)
+    if phonetic:
+        logp = np.log(np.maximum(np.exp(logp) @ _PHONETIC, 1e-7))
     match, take, where = _paths(logp, letters, tokens, step)
     onset = match.argmax(axis=1)
     strength = match[index, onset]
@@ -177,13 +195,26 @@ class VocalRanker:
         self.short = set()
         self.repeated = set()
         self.copies = {}
+        self.contexts = {}
+        self.distinct = set()
+        self.unique_prefixes = set()
+        self.cold_tokens = None
         if len(lines) > 256:
             return
+        if len(lines) >= 2:
+            # Include duplicate rows and near-neighbors as competitors,
+            # even when they cannot independently identify a verse.
+            self.cold_tokens = encode([line[2] for line in lines])
+            self.cold_rows = [line[0] for line in lines]
         parts = [bytes(line[2]) for line in lines]
         song = b'\0'.join(parts)
         for (number, _, seq, _), part in zip(lines, parts):
             if len(seq) < 5:
                 continue
+            # Count internal occurrences too. A word at the end of the
+            # current line cannot independently identify the next line.
+            if song.find(part[:5]) == song.rfind(part[:5]):
+                self.unique_prefixes.add(number)
             if len(seq) < 8:
                 # A unique short line can be heard across a boundary.
                 # It still cannot independently vote on the song clock.
@@ -206,7 +237,18 @@ class VocalRanker:
             if len(seq) >= 5 and parts.count(parts[row]) > 1:
                 rivals = [v for _, _, v, _ in lines[max(0, row-2):row+3] if v != seq]
                 self.copies[n] = encode([seq, *rivals])
+        # Only a known neighboring phrase can disambiguate a refrain.
+        # Adjacent identical lines still require a separate audible attack.
+        apostrophe = TOKENS.index("'")
+        reduced = [(n, [v for v, prior in zip(seq, [0] + seq) if v != prior and v != apostrophe])
+                   for n, _, seq, _ in lines]
+        for pos, (n, seq) in enumerate(reduced):
+            if not pos or len(seq) < 7 or seq == reduced[pos-1][1]:
+                continue
+            rivals = [s for _, s in reduced[max(0, pos-2):pos+3] if s != seq]
+            self.contexts[n] = encode([seq, *rivals])
         if self.rows:
+            self.distinct = {n for n, _ in self.rows}
             self.tokens = encode([seq for _, seq in self.rows])
             # An abrupt transition can have only a few letters on its right.
             # Pair each distinctive opening with the *adjacent* ending only.
@@ -214,10 +256,57 @@ class VocalRanker:
             self.tails = encode([by_number.get(n-1, [])[-10:][::-1] for n, _ in self.rows])[:, :10]
 
     def reset(self):
+        self.cold_vote = None
         self.previous = {}
         self.pending = {}
         self.pickup = None
         self.adjacent = None
+        self.active = None
+        self.interval = None
+        self.transition_votes = {}
+        self.paired = {}
+
+    def cold_prefix(self, heard, onset, end):
+        """Vote for a distinctive row after joining mid-song, never a time.
+
+        Compare the whole heard prefix with all row openings in parallel.
+        Missing sounds cost less than a substitution, and vowels or related
+        consonants receive partial credit. A shared word in the middle of
+        another row cannot by itself win this prefix competition.
+        """
+        prior, self.cold_vote = self.cold_vote, None
+        tokens = self.cold_tokens
+        if tokens is None or not 5 <= len(heard) <= WIDTH or len(set(heard)) < 4:
+            return None
+        gaps = np.arange(WIDTH + 1, dtype=np.float32) * .8
+        cost = np.broadcast_to(gaps, (len(tokens), WIDTH + 1)).copy()
+        for i, letter in enumerate(heard):
+            best = np.minimum(cost[:, 1:] + .8, cost[:, :-1] + 1 - _PHONETIC[letter, tokens])
+            cost[:, 0] = .8 * (i + 1)
+            # Prefix minima allow any number of deleted letters in one step.
+            cost[:, 1:] = np.minimum.accumulate(best - gaps[1:], axis=1) + gaps[1:]
+        errors = np.where(tokens, cost[:, 1:], np.inf)
+        scores = errors.min(axis=1)
+        first, second = scores.argsort()[:2]
+        row = self.cold_rows[first]
+        width = int(errors[first].argmin()) + 1
+        margin = float(scores[second] - scores[first])
+        quality = 1 - float(scores[first]) / len(heard)
+        if row not in self.unique_prefixes or width < 5 or margin < .49 or quality < .59:
+            return None
+        self.cold_vote = row, onset, end, width, margin, quality
+        if (len(heard) < 7 or width < 6 or tokens[first, 0] != heard[0] or
+                width * 3 < 2 * np.count_nonzero(tokens[first])):
+            return None
+        if width >= 11 and quality >= .77 and margin >= 1.8:
+            return row
+        if prior is not None:
+            n, start, stamp, count, lead, score = prior
+            if (n == row and 0 < end - stamp <= .5 and abs(start - onset) <= .08 and
+                    width >= count and lead + margin >= 1.65 and
+                    quality + score >= 1.3 and max(quality, score) >= .68):
+                return row
+        return None
 
     def evaluate(self, scores, step, origin, end, previous=None, edges=()):
         """Return acoustic peak, supported letter count, log odds and agreement."""
@@ -252,6 +341,15 @@ class VocalRanker:
             # heard prefix move only the highlight. Require two overlapping
             # windows at the same position and fresh evidence in the second.
             age = end - peak / 1000
+            # A short row can finish before a second window arrives.
+            # Allow one missing sound only with an isolated attack, near
+            # complete coverage and clear separation from every rival.
+            # This places the cursor, never a measured onset.
+            if (previous is None and n in self.unique_prefixes and score >= -1 and
+                    count >= max(8, len(self.rows[i][1])-1) and .2 <= age <= 1 and
+                    min(x[i, 1], x[i, 2]) >= 2 and x[i, 5] >= .4 and
+                    x[i, 11] >= age - .22 and x[i, 13] >= 4 and x[i, 16] < .5):
+                cursor = True
             if (previous == n - 1 and .08 <= age <= 1.1 and count >= 3 and
                     x[i, 0] >= 2.6 and x[i, 1] >= 1 and x[i, 2] >= 1 and
                     x[i, 5] >= .25 and x[i, 8] >= 3 and x[i, 10] < .4 and
@@ -267,6 +365,16 @@ class VocalRanker:
             expected = n == self.adjacent
             if expected and .07 <= age < .8:
                 clear = any(abs(peak - at) <= 70 for at in edges)
+                # A distinct first word can be clear without an amplitude
+                # spike or a surviving tail from the previous line. Require
+                # all five opening letters in order, no close rival, and
+                # a real boundary before it. This never certifies a time.
+                if (n in self.unique_prefixes and x[i, 8] == 5 and
+                        x[i, 0] >= 3.3 and x[i, 1] >= 1.2 and x[i, 2] >= 1 and
+                        x[i, 5] >= .35 and x[i, 13] >= 2 and x[i, 9] <= .16 and
+                        x[i, 11] >= age - .25 and x[i, 12] < 1.5 and
+                        (x[i, 15] >= .45 or x[i, 16] < .5)):
+                    cursor = True
                 # After a rest the new word can be clear in the posterior
                 # even when the best path only contains two letters. Require
                 # a clean onset, no rival and support for four initial sounds.
@@ -400,6 +508,228 @@ class VocalRanker:
                 current[n] = Reading(peak, int(head_hits[i].sum()), current[n].score,
                                      False, transition=True)
 
+    def continuation(self, previous, scores, origin, end, step):
+        """Recover a masked continuation using only already observed frames.
+
+        Overlapping windows can keep reporting an old line well into a new
+        one. Start looking from the first report of the outgoing line. Never
+        feed these softer readings back into the clock or seek map.
+        """
+        if previous is None:
+            return None
+        row, latest = previous
+        if self.active is None or self.active[0] != row:
+            self.interval = (latest - self.active[1]
+                             if self.active and row == self.active[0] + 1 else None)
+            self.active = previous
+            self.transition_votes.clear()
+        # A missed line before a break must not block the rest of the
+        # song. After the local context expires, allow up to two skipped
+        # phrases. Only a unique, independently corroborated opening may
+        # re-establish position. Votes never cross candidate boundaries.
+        stale = end - latest > 3.84
+        for n in range(row + 1, row + (4 if stale else 2)):
+            if stale and n not in self.distinct:
+                # The first packet can locate a refrain just before context
+                # expires. Let its second packet verify that same entrance.
+                # A new copy still cannot start after the cutoff.
+                vote = self.transition_votes.get(n)
+                if not (n == row + 1 and n in self.copies and vote
+                        and vote[1] <= latest + 3.84 and 0 < end - vote[1] <= .52):
+                    continue
+            if self._transition(n, row, latest, scores, origin, end, step) is not None:
+                return n
+        return None
+
+    def corroborate(self, previous, scores, end, step):
+        """Compare the spelling and sound paths on consecutive packets.
+
+        When the singer is masked, two passes can locate exactly the same
+        opening yet disagree on which letters survived. Score both paths
+        on a short tail so an old word cannot win the entire window. Only
+        accept an extending path, never two sightings of the same fragment.
+        This evidence is for locating text only, never for setting a clock.
+        """
+        prior, self.paired = self.paired, {}
+        row, last = previous
+        tail = scores[-round(.84 / step):]
+        for n in (row + 1, row + 2):
+            tokens = self.contexts.get(n)
+            if tokens is None or n not in self.unique_prefixes:
+                continue
+            # If one whole phrase was lost, require a much stronger new
+            # opening and never step past a recently observed line.
+            skipped = n == row + 2
+            if skipped and (end - last < 1.2 or n not in self.distinct):
+                continue
+            exact, frames, _, _ = _openings(tail, tokens, step)
+            e = exact[0]
+            age = (len(tail) - frames[0]) * step
+            peak = end - age
+            if (not .08 <= age <= .8 or peak < last - .15 or
+                    e[0] < 1.35 or e[1] < .3 or e[2] <= .1 or
+                    e[5] < .05 or e[8] < 3 or e[9] > .2):
+                continue
+            sounds, starts, _, _ = _openings(tail, tokens, step, phonetic=True)
+            p = sounds[0]
+            onset = end - (len(tail) - starts[0]) * step
+            if (abs(peak - onset) > .06 or p[0] < 2.2 or
+                    p[1] < .15 or p[8] < 3 or p[13] < 2):
+                continue
+            self.paired[n] = (peak, onset, end, e, p)
+            if n not in prior:
+                continue
+            first, other, stamp, spelling, phonetic = prior[n]
+            points = (first, other, peak, onset)
+            if (not .08 <= end - stamp <= .4 or max(points) - min(points) > .06
+                    or p[11] < age - .32 or p[11] < phonetic[11] + .05):
+                continue
+            # A strong new word must beat its neighbours in both searches
+            # and add sounds to the previous packet's partial opening.
+            if (p[8] == 5 and p[3] > phonetic[3] and p[0] >= 3.5 and
+                    p[2] >= 2 and e[2] >= 1.5 and phonetic[2] >= .5):
+                return n
+            # With established adjacency the two spellings may disagree.
+            # Both windows need a sustained path through the same word.
+            if (not skipped and min(e[8], spelling[8], p[8], phonetic[8]) >= 4
+                    and min(p[3], phonetic[3]) >= 6
+                    and min(p[3] + e[3], phonetic[3] + spelling[3]) >= 11
+                    and max(p[2] + e[2], phonetic[2] + spelling[2]) >= .5):
+                return n
+        return None
+
+    def _transition(self, n, row, latest, scores, origin, end, step):
+        tokens = self.contexts.get(n)
+        if tokens is None or end - self.active[1] < .8:
+            return None
+        first = max(0, round((max(self.active[1] + .24, end - 1.16) - origin) / step))
+        if len(scores) - first < round(.32 / step):
+            return None
+        copy = n in self.copies
+        # Slow phrases can each be longer than the acoustic window.
+        # Allow phonetic agreement around the expected next entrance,
+        # only for distinct lyrics. The interval cannot trigger a match.
+        regular = (n == row + 1 and n in self.distinct and row in self.distinct and
+                   self.interval is not None and 3.2 <= self.interval <= 6 and
+                   abs(end - self.active[1] - self.interval) <= .85)
+        stale = not copy and (row in self.copies or (end - latest > 3.2 and not regular))
+        soft = not stale and (not copy or row in self.copies)
+        x, starts, counts, _ = _openings(scores[first:], tokens, step, phonetic=soft)
+        peak = origin + (first + starts[0]) * step
+        strength, margin, rival = x[0, :3]
+        age = end - peak
+        if copy and end - latest > 3.84:
+            vote = self.transition_votes.get(n)
+            if not vote or abs(peak - vote[0]) > .08:
+                return None
+        if not (.12 <= age <= 1.18 and age - x[0, 11] <= (.68 if stale else .55) and
+                counts[0] >= 3 and x[0, 8] >= 3 and strength >= 1.1):
+            return None
+        # Don't join a faint first consonant in the outgoing phrase
+        # to unrelated sounds after a gap to manufacture a refrain.
+        if copy and not soft and x[0, 9] > .15 and x[0, 5] < .5:
+            return None
+        # A stronger, older syllable can win the full-window comparison.
+        # Accept a fresh, isolated opening in the local window only beside
+        # a known row. The next line must explain all five initial sounds
+        # decisively better than its neighbours and other possible starts.
+        if (not stale and not copy and n in self.unique_prefixes and
+                age <= .65 and age - x[0, 11] <= .15 and x[0, 8] == 5 and
+                strength >= 3 and margin >= 1.4 and rival >= 1.4 and
+                x[0, 5] >= .4 and x[0, 9] <= .15 and x[0, 12] <= 1.25 and
+                x[0, 16] < .5):
+            return n
+        vote = self.transition_votes.get(n)
+        self.transition_votes[n] = (peak, end, strength, counts[0], rival, soft)
+        # An exact, isolated opening of five sounds can identify the first
+        # copy in one window. Weaker readings need two agreeing windows.
+        if (copy and not soft and strength >= 2.3 and margin >= 1.4 and rival >= 1.2
+                and x[0, 8] >= 5 and x[0, 5] >= .35 and age < .65):
+            return n
+        if not vote:
+            return None
+        prior, stamp, support, count, lead, was_soft = vote
+        # Similar-sounding rivals can win the phonetic competition in
+        # both windows, even when the exact spelling is unambiguous.
+        # Recheck only the expected phrase and require the exact path
+        # to concur with both phonetic onsets.
+        if (soft and was_soft and n in self.unique_prefixes and
+                min(count, counts[0]) >= 7 and min(support, strength) >= 3 and
+                min(lead, rival) < .4 and abs(prior - peak) <= .08 and
+                0 < end - stamp <= .52):
+            exact, positions, lengths, _ = _openings(scores[first:], tokens, step)
+            a = exact[0]
+            if (abs(positions[0] - starts[0]) * step <= .05 and
+                    lengths[0] >= 7 and a[0] >= 4 and min(a[1], a[2]) >= 1.5 and
+                    a[5] >= .5 and a[13] >= 3 and a[12] < 2):
+                return n
+        # Two votes for the same instant are not corroboration when
+        # a different phrase was a substantially better first match.
+        if not copy and lead < -.4 and rival < 1:
+            return None
+        # Two strong sightings can disagree on which repeated syllable
+        # was the first. Resolve the row only, never report either time.
+        close = .16 if soft else .08
+        # A masked consonant can move the second exact path onto the
+        # following syllable. Accept that drift only when both exact
+        # sequences are long, distinctive and strongly preferred.
+        if (stale and min(count, counts[0]) >= 7 and min(support, strength) >= 3.5
+                and min(lead, rival) >= 1 and x[0, 13] >= 3):
+            close = .16
+        if (copy and soft and min(lead, rival) >= .4 and min(strength, support) >= 3 and
+                min(count, counts[0]) >= 6 and x[0, 13] >= 4):
+            close = .32
+        if (was_soft != soft or abs(prior - peak) > close
+                or not 0 < end - stamp <= .52):
+            return None
+        if stale:
+            # A few scattered consonants inside another word can win
+            # the local competition. With no quiet boundary, require
+            # evidence for the rest of the opening syllable as well.
+            if x[0, 16] > 1 and x[0, 6] < .5:
+                return None
+            if (strength >= 3 and support >= 1.8 and counts[0] >= 6 and
+                    margin >= .6 and rival >= .1 and x[0, 5] >= .5 and x[0, 13] >= 2):
+                return n
+            # Both windows independently heard the same opening, but
+            # its exact spelling can stop at a substituted vowel. Only
+            # extend a distinctive exact seed at that same acoustic
+            # instant. Never start a search from phonetic similarity.
+            if (n in self.unique_prefixes and min(support, strength) >= 2.2 and
+                    min(lead, rival) >= .65 and x[0, 5] >= .5 and age < .9):
+                extended, positions, lengths, _ = _openings(
+                    scores[first:], tokens, step, phonetic=True)
+                a = extended[0]
+                if (abs(positions[0] - starts[0]) * step <= .05 and
+                        lengths[0] >= 8 and a[0] >= 4 and a[2] >= .5 and
+                        a[13] >= 4 and a[12] < 2 and age - a[11] <= .25):
+                    return n
+        elif soft:
+            if (regular and min(counts[0], count) >= 5 and min(lead, rival) > .25
+                    and support >= 1.8 and strength >= 2.3 and margin >= .5
+                    and x[0, 8] >= 5 and x[0, 11] >= .3):
+                return n
+            # Re-scoring a cropped window can weaken an already clear
+            # entrance. Let the earlier, stronger vote lead if the second
+            # pass adds letters at the same entrance and beats its rivals.
+            growing = (not copy and support >= 3 and strength >= 2.2 and
+                       counts[0] > count >= 5 and min(lead, rival, margin) >= .8 and
+                       abs(prior - peak) <= .1 and age - x[0, 11] <= .2)
+            # A path stitched across several skipped consonants without
+            # an opening sound usually belongs to the outgoing phrase.
+            if not copy and x[0, 5] < .01 and x[0, 12] > 3:
+                return None
+            if ((growing or (strength >= 3 and support >= 2.4)) and
+                    min(counts[0], count) >= 5 and margin >= .25 and rival >= .4 and x[0, 13] >= 2):
+                return n
+            if (copy and min(count, counts[0]) >= 7 and strength >= 3.1 and
+                    margin >= .9 and rival >= -1 and x[0, 13] >= 3):
+                return n
+        elif (rival > .25 and lead >= .1 and margin >= .3 and
+              x[0, 5] >= .25 and age <= .85):
+            return n
+        return None
+
     def refrain(self, previous, scores, origin, end, step, edges):
         """Resolve an exact repeat by its place after a known phrase.
 
@@ -407,7 +737,7 @@ class VocalRanker:
         Use only the expected next copy and return a display hint, never
         a timestamp. Skip a second identical line until a new attack.
         """
-        if previous is None or end-previous[1] > 9:
+        if previous is None or end-previous[1] > 3.84:
             return None
         n = previous[0]+1
         tokens = self.copies.get(n)
@@ -426,7 +756,11 @@ class VocalRanker:
             return None
         if counts[0] >= 6 and strength >= 5 and x[0, 13] >= 3:
             return n
-        if clear and counts[0] >= 5 and strength >= 3 and x[0, 13] >= 2:
+        # Percussive attacks can coincide with a stray consonant in
+        # the outgoing line. A short refrain needs a real first sound
+        # or an isolated entrance before an edge can corroborate it.
+        if (clear and counts[0] >= 5 and strength >= 3 and x[0, 13] >= 2
+                and (x[0, 5] >= .3 or x[0, 16] < 1)):
             return n
         return None
 
@@ -465,8 +799,16 @@ class VocalRanker:
         # from measurements so a swallowed first letter cannot retime a song.
         if (floor or hit or self.adjacent == floor + 1) and floor + 1 in ranked and ranked[floor + 1].cursor:
             hit = {"line": floor + 1}
-        elif not hit and floor in ranked and ranked[floor].cursor:
-            hit = {"line": floor}
+        elif not hit and not measurements:
+            if self.adjacent is None:
+                # With no previous line, zero is only a search floor. A
+                # unique cursor vote can locate any row after a cold join.
+                # Competing partial readings must wait for more evidence.
+                hints = [n for n, r in ranked.items() if n >= floor and r.cursor]
+                if len(hints) == 1 and ranked[hints[0]].score >= -1:
+                    hit = {"line": hints[0]}
+            elif floor in ranked and ranked[floor].cursor:
+                hit = {"line": floor}
         if not measurements:
             return hit
         if hit and hit['line'] + 1 in measurements:

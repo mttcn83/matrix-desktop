@@ -6,6 +6,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {Urgency} from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 export class Feedback {
     constructor(owner, listen) {
@@ -32,12 +33,18 @@ export class Feedback {
         const changed = () => owner.drawer?.refresh();
         const watch = source => {
             if (!this.sources.has(source))
-                this.sources.set(source,source.connect('notify::count',changed));
+                this.sources.set(source,[
+                    source.connect('notify::count',changed),
+                    source.connect('notification-added',(_source,notification)=>{
+                        if (notification.urgency===Urgency.CRITICAL)
+                            owner.dockVisibility?.attention();
+                    }),
+                ]);
             changed();
         };
         listen(this.tray,'source-added',(_,source)=>watch(source));
         listen(this.tray,'source-removed',(_,source)=>{
-            if (this.sources.has(source)) source.disconnect(this.sources.get(source));
+            for (const id of this.sources.get(source) ?? []) source.disconnect(id);
             this.sources.delete(source);
             changed();
         });
@@ -103,12 +110,12 @@ export class Feedback {
             win._hbox.opacity = this.tray.visible ? 0 : 255;
             // Keep a volume/brightness meter below the live controls.
             // Preserve its position if the user closes the drawer first.
+            const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
             if (!win.visible) state.offset=0;
             else if (drawer?.surface.visible) {
-                const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
                 state.offset=drawer.surface.height+8*scale;
             }
-            win._hbox.translation_y=state.offset || 0;
+            win._hbox.translation_y=this.owner.panelSize.top*scale+(state.offset || 0);
             if (win.visible) {
                 this.busy=true;
                 if (!state.offset) covers=true;
@@ -125,7 +132,7 @@ export class Feedback {
         this.stopPreviews();
         this.restoreCamera?.();
         this.capture.destroy();
-        for (const [s,id] of this.sources) s.disconnect(id);
+        for (const [s,ids] of this.sources) for (const id of ids) s.disconnect(id);
         this.sources.clear();
         for (const win of this.osds.keys()) this.releaseOsd(win);
         this.owner = null;

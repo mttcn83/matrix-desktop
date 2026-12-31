@@ -1,5 +1,5 @@
 // gjs -m desktop/test_calculator.js
-import {calculate} from './tubes@local/calculator.js';
+import {calculate, focusMinutes} from './tubes@local/calculator.js';
 
 const cases = [
     ['  2 + 3 * 4 ', '14'], ['= (2 + 3) × 4', '20'], ['-(3.5 ÷ .5)', '-7'],
@@ -24,4 +24,10 @@ for (const input of ['=1 + (', '=./', '=1 2', '=1+2)', '=1+alert(1)', '=1+2;quit
     '2^1024', '1/(2^1024)', '1kg to km', '1gb to frogs', '=1e999', '=1e999^-2', '=' + '('.repeat(5000)])
     check(calculate(input)?.problem, input);
 check(calculate('= ')?.guide, '=');
+for (const [input, minutes] of [['1',1], ['12m',12], ['1H15m',75], ['1 hour 5 min',65],
+    ['2 hours',120], ['80 minutes',80], [' 25 mins ',25], ['0h15',15], ['120',120]])
+    check(focusMinutes(input) === minutes, input);
+for (const input of ['', '5 seconds', '1h 60m', '121', '0', '2h1m', '1.5h', '5+5',
+    '5 m; cancel', '-3', 'start', '3'.repeat(10000)])
+    check(focusMinutes(input) === null, input);
 print('Calculator precedence, conversions, malformed inputs and query limits passed');

@@ -217,6 +217,22 @@ with patch.object(uninstall, 'write_index', side_effect=OSError('simulated disk 
         self.run_cmd(self.command, '--yes')
         self.assertEqual(target.read_text(), 'my original')
 
+    def test_preserve_other_docks_when_matrix_dock_is_off(self):
+        shell = 'org.gnome.shell'
+        docks = ['ubuntu-dock@ubuntu.com', 'dash-to-dock@micxgx.gmail.com']
+        self.settings('set', shell, 'enabled-extensions', repr(docks))
+        self.code("""
+from unittest.mock import patch
+with patch.object(install.distro, 'dock_present', return_value=True):
+    install.install({'shell'}, print,
+        [('org.gnome.shell.extensions.tubes', 'dock-enabled', None, 'false')])
+    install.install({'shell'}, print)
+""")
+        self.assertEqual(self.settings('get', shell, 'enabled-extensions'), repr(docks+['tubes@local']))
+        self.assertNotIn(docks[0], self.settings('get', shell, 'disabled-extensions'))
+        self.run_cmd(self.command, '--yes')
+        self.assertEqual(self.settings('get', shell, 'enabled-extensions'), repr(docks))
+
     def test_ubuntu_extension_lists_and_tour(self):
         shell = 'org.gnome.shell'
         extensions = ['ubuntu-dock@ubuntu.com','another@local']

@@ -146,7 +146,7 @@ class Setup(TourWindow):
         group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
         for key, name, summary in OPTIONS:
             if key == 'shell' and distro.dock_present():
-                summary = 'Replaces Ubuntu Dock for this account. Includes the panel, launcher, settings, fonts and Bibata cursor.'
+                summary = 'Replaces Ubuntu Dock if the Matrix dock is on. Includes the panel, launcher, settings, fonts and Bibata cursor.'
             if key == 'timing' and not self.prefs.can_stage_model:
                 summary = 'Check Python 3.12 or 3.14 and PipeWire tools. Regular lyrics still work.'
             row = Adw.ActionRow(title=name, subtitle=summary, use_markup=False)

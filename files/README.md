@@ -41,6 +41,7 @@ Each bar and percentage shows the item's share of the entire scan. Measurements 
 | Shortcut | Action |
 |---|---|
 | Ctrl + T / Ctrl + W | Open or close a tab |
+| Ctrl + Shift + T | Reopen the last closed tab |
 | Ctrl + N | Open another window |
 | Alt + Left / Right / Up | Back, forward, parent |
 | Ctrl + 1 / Ctrl + 2 | Grid or list |
@@ -53,6 +54,8 @@ Each bar and percentage shows the item's share of the entire scan. Measurements 
 | Ctrl + Shift + C | Copy selected paths |
 | Delete | Confirm a move to Trash |
 | F5 / F9 | Refresh or toggle sidebar |
+
+Closed the wrong tab? Press **Ctrl + Shift + T** or choose **Reopen Closed Tab** from the **…** menu. Each window remembers its last eight closed tabs in memory, newest first. Reopening a tab restores its position, search, sort order, scroll position and Back and Forward history. Selections share a budget of 512 paths per closed tab. Larger selections are cleared. Disk Usage releases its index when closed and takes a fresh measurement when reopened. Closing the window clears the history.
 
 Drag and drop copies. Use Cut and Paste inside Matrix Files to move. Existing destinations are never silently overwritten. Pasting a copy into its original folder makes a duplicate. Transfers commit one item at a time. Stopping a batch leaves completed items in place. Cross-drive moves publish the copy before removing the original. A failed move can leave copies in both places. Check the error and both locations before retrying.
 

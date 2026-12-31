@@ -58,7 +58,7 @@
 }
 .osd-window.matrix-osd {
     background-color: #060606; border: 1px solid #303030; color: #f7f6f1; border-radius: 24px;
-    margin: 9px 0 0; padding: 11px 17px; box-shadow: 0 3px 10px rgba(0,0,0,.35); spacing: 13px;
+    margin: 0; padding: 11px 17px; box-shadow: 0 3px 10px rgba(0,0,0,.35); spacing: 13px;
 }
 .osd-window.matrix-osd StIcon { icon-size: 22px; }
 .osd-window.matrix-osd .level { -barlevel-height: 10px; min-width: 142px; }

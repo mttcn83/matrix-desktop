@@ -1,4 +1,4 @@
-import {describeBuild, latestTag, localBuild, newerVersion, releases, runningBuild} from './updates.js';
+import {describeBuild, latestTag, localBuild, newerVersion, releaseLabel, releases, runningBuild} from './updates.js';
 import Adw from 'gi://Adw?version=1';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -74,6 +74,99 @@ function iconPicker(page,settings) {
     }
 }
 
+function dockRows(group, window, settings, toggle) {
+    const enabled=toggle(group,'dock-enabled','Show Matrix dock',
+        'Turning this off keeps your launcher and pins.');
+    const options=new Adw.ExpanderRow({title:'Intelligent autohide'});
+    group.add(options);
+    const modes=[
+        ['desktop','Desktop only','Hide when an app is visible on the main display.'],
+        ['all','All windows','Hide when any window overlaps the dock.'],
+        ['focused','Focused app','Hide for overlapping windows of the focused app.'],
+        ['maximized','Maximized windows','Hide for maximized windows on the main display.'],
+        ['always','Always on top','Keep visible outside fullscreen apps.'],
+        ['edge','Edge only','Stay hidden until revealed at the bottom edge.'],
+    ];
+    const mode=new Adw.ComboRow({title:'Dodge windows',
+        model:Gtk.StringList.new(modes.map(([,name])=>name))});
+    options.add_row(mode);
+    const reveal=toggle(options,'dock-autohide','Reveal at bottom edge',
+        'Move the pointer to the bottom center of the main display.');
+    const fullscreen=toggle(options,'dock-fullscreen','Allow in fullscreen');
+    const pressure=toggle(options,'dock-pressure','Push to show',
+        'Press against the edge instead of hovering.');
+    const spin=(key,title,step=.05)=>{
+        const [min,max]=settings.settings_schema.get_key(key).get_range().deep_unpack()[1].deep_unpack();
+        const row=Adw.SpinRow.new_with_range(min,max,step);
+        row.title=title;
+        settings.bind(key,row,'value',Gio.SettingsBindFlags.NO_SENSITIVITY);
+        options.add_row(row);
+        return row;
+    };
+    const threshold=spin('dock-pressure-threshold','Pressure threshold',1);
+    toggle(options,'dock-urgent','Show for urgent notifications',
+        'Briefly reveal the dock when an app requests attention.');
+    spin('dock-animation','Animation duration (s)');
+    spin('dock-hide-delay','Hide delay (s)');
+    const delay=spin('dock-show-delay','Show delay (s)');
+    const refresh=()=>{
+        options.sensitive=enabled.active;
+        fullscreen.sensitive=pressure.sensitive=delay.sensitive=reveal.active;
+        threshold.sensitive=reveal.active && pressure.active;
+        const [key,name,description]=modes[mode.selected];
+        options.subtitle=name;
+        mode.subtitle=key==='edge' && !reveal.active ?
+            'Turn on edge reveal to hide the dock.' : description;
+    };
+    const read=()=>{
+        const value=settings.get_string('dock-dodge');
+        mode.selected=modes.findIndex(([key])=>key===value);
+    };
+    settings.bind_writable('dock-dodge',mode,'sensitive',false);
+    read();
+    const id=settings.connect('changed::dock-dodge',read);
+    window.connect('close-request',()=>{
+        settings.disconnect(id);
+        return false;
+    });
+    mode.connect('notify::selected',()=>{
+        // Never echo a change from a different Settings window back to
+        // the backend. Its next selection may already be in flight.
+        const key=modes[mode.selected][0];
+        if (settings.get_string('dock-dodge')!==key) settings.set_string('dock-dodge',key);
+        refresh();
+    });
+    for (const row of [enabled,reveal,pressure]) row.connect('notify::active',refresh);
+    refresh();
+}
+
+function panelHeight(group,settings) {
+    const key='island-panel-height';
+    const [lower,upper]=settings.settings_schema.get_key(key).get_range().deep_unpack()[1].deep_unpack();
+    const normal=settings.get_default_value(key).get_int32();
+    const row=new Adw.ActionRow({title:'Panel height'});
+    const adjustment=new Gtk.Adjustment({lower,upper,step_increment:1,page_increment:4});
+    const slider=new Gtk.Scale({adjustment,round_digits:0,digits:0,width_request:170,
+        valign:Gtk.Align.CENTER,tooltip_text:'Panel height in pixels'});
+    slider.add_mark(normal,Gtk.PositionType.BOTTOM,null);
+    const reset=new Gtk.Button({icon_name:'edit-undo-symbolic',css_classes:['flat','circular'],
+        valign:Gtk.Align.CENTER,tooltip_text:'Reset panel height to '+normal+' px'});
+    reset.connect('clicked',()=>settings.reset(key));
+    const refresh=()=>{
+        row.subtitle=adjustment.value+' px';
+        reset.sensitive=adjustment.value!==normal && slider.sensitive;
+    };
+    adjustment.connect('value-changed',refresh);
+    slider.connect('notify::sensitive',refresh);
+    settings.bind(key,adjustment,'value',Gio.SettingsBindFlags.NO_SENSITIVITY);
+    settings.bind_writable(key,slider,'sensitive',false);
+    refresh();
+    row.add_suffix(slider);
+    row.add_suffix(reset);
+    row.activatable_widget=slider;
+    group.add(row);
+}
+
 export function fillWindow(window,settings) {
     const provider=new Gtk.CssProvider();
     provider.load_from_string(css);
@@ -81,7 +174,13 @@ export function fillWindow(window,settings) {
     Gtk.StyleContext.add_provider_for_display(display,provider,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
     window.add_css_class('matrix-preferences');
     window.title='Matrix Settings';
-    window.set_default_size(610,730);
+    // Leave room for the floating panel above a centered window on
+    // small laptop displays, even at the tallest panel setting.
+    const monitors=display.get_monitors();
+    let height=730;
+    for (let i=0;i<monitors.get_n_items();i++)
+        height=Math.min(height,monitors.get_item(i).get_geometry().height-132);
+    window.set_default_size(610,Math.max(460,height));
     window.search_enabled=false;
     const icon='io.github.mttcn83.MatrixSettings';
     const page=new Adw.PreferencesPage({title:'Matrix',
@@ -95,11 +194,14 @@ export function fillWindow(window,settings) {
     const toggle=(parent,key,title,subtitle='',available=true)=>{
         const row=new Adw.SwitchRow({title,subtitle,use_markup:false,sensitive:available});
         if (available) settings.bind(key,row,'active',Gio.SettingsBindFlags.DEFAULT);
-        parent.add(row);
+        if (parent instanceof Adw.ExpanderRow) parent.add_row(row);
+        else parent.add(row);
         return row;
     };
     iconPicker(page,settings);
+    dockRows(group('Dock'),window,settings,toggle);
     const island=group('Island');
+    panelHeight(island,settings);
     toggle(island,'island-hide-maximized','Hide over maximized windows',
         'Reveal at the top edge. The island never resizes windows.');
     toggle(island,'island-full-redraw','Reduce island flicker',
@@ -146,12 +248,21 @@ function buildRows(group, window) {
         cancel.cancel();
         return false;
     });
-    const status = new Adw.ActionRow({title: 'Matrix Desktop ' + local['version-name'],
+    const status = new Adw.ActionRow({title: 'Matrix Desktop ' + releaseLabel(local),
         subtitle: 'Checking GNOME Shell…', use_markup: false});
     group.add(status);
     runningBuild(local.uuid, cancel).catch(() => null).then(info => {
         if (!cancel.is_cancelled()) status.subtitle = describeBuild(local, info);
     });
+
+    const highlights=new Adw.ExpanderRow({title:'What’s new in '+releaseLabel(local)});
+    for (const [title,subtitle] of [
+        ['Make room on a laptop','Try 42 px under Island → Panel height. Reset brings you back to 54 px.'],
+        ['Give windows the right of way','Under Dock → Intelligent autohide, try All windows and Reveal at bottom edge.'],
+        ['Start a timer from the launcher','Type timer 15m and press Enter. Type timer again to pause or cancel it.'],
+        ['Play that line again','Ctrl + click a timed lyric to loop it. Click A–B × to stop.'],
+    ]) highlights.add_row(new Adw.ActionRow({title,subtitle,use_markup:false}));
+    group.add(highlights);
 
     const updates = new Adw.ActionRow({title: 'Check for updates', use_markup: false,
         subtitle: 'Contact GitHub only when you choose Check.'});
@@ -177,7 +288,7 @@ function buildRows(group, window) {
             const tag = await latestTag(cancel);
             if (cancel.is_cancelled()) return;
             available = newerVersion(local['version-name'], tag);
-            updates.subtitle = available ? available + ' is available. Review changes and downloads.' :
+            updates.subtitle = available ? releaseLabel(local, available) + ' is available. Review changes and downloads.' :
                 'No newer release available.';
             check.label = available ? 'View release' : 'Check again';
         } catch {

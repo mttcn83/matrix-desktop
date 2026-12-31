@@ -1,4 +1,16 @@
 // Pure, bounded input. Never hand launcher text to a JS engine or a shell.
+// The island's focus control accepts whole minutes between 1 and 120.
+export function focusMinutes(input) {
+    if (input.length > 48) return null;
+    const duration = /^(?:(\d{1,2})\s*(?:h|hrs?|hours?))?(?:\s*(\d{1,3})(?:\s*(?:m|mins?|minutes?))?)?$/i.exec(input.trim());
+    if (!duration) return null;
+    const hours = Number(duration[1] ?? 0);
+    const minutes = Number(duration[2] ?? 0);
+    if (duration[1] && minutes >= 60) return null;
+    const total = hours * 60 + minutes;
+    return total >= 1 && total <= 120 ? total : null;
+}
+
 const units = new Map();
 function unit(group, label, scale, aliases = '', offset = 0) {
     for (const name of [label, ...aliases.split(' ').filter(Boolean)])

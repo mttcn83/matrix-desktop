@@ -17,6 +17,7 @@ export class Passage {
     clear() {
         this.scheduler.cancel('loop-end');
         this.scheduler.cancel('loop-ack');
+        this.armed = false;
         this.start = this.end = this.session = null;
         this.pending = false;
         this.changed();
@@ -42,10 +43,33 @@ export class Passage {
         }
     }
 
+    // Use adjacent, seekable timestamps only. A sub-second line gets
+    // one companion line so the player has time to acknowledge the seek.
+    lyric(session, start, next, after) {
+        if (!this.available || session !== this.player.selected.session ||
+            !Number.isFinite(start) || start < 0 || !Number.isFinite(next) || next <= start)
+            return false;
+        const end = next - start < 1 ? after : next;
+        if (!Number.isFinite(end) || end - start < 1 || end > this.player.length) return false;
+        if (this.session === session && this.start === start && this.end === end) {
+            this.clear();
+            return true;
+        }
+        if (this.pending) return false;
+        this.scheduler.cancel('loop-end');
+        this.session = session;
+        this.start = start;
+        this.end = end;
+        this.changed();
+        this.rewind();
+        return this.start !== null;
+    }
+
     rewind() {
         const p = this.player;
         if (!this.available || this.session !== p.selected.session) return this.clear();
         if (this.pending || this.end === null) return;
+        this.armed = false;
         this.pending = true;
         this.revision = p.selected.seekRevision;
         // A browser may advertise seeking but ignore SetPosition. Never retry
@@ -62,15 +86,22 @@ export class Passage {
         if (this.end === null) return;
         this.scheduler.cancel('loop-end');
         const t = p.position;
+        // An ordinary player update can win the race with the timer at B.
+        // A real seek increments the revision and must still exit the loop.
+        const crossing = this.armed && p.selected.seekRevision === this.armedRevision;
+        this.armed = false;
         if (this.pending) {
             if (p.selected.seekRevision === this.revision) return;
             this.pending = false;
             this.scheduler.cancel('loop-ack');
         }
         // Seeking outside the range is an explicit exit, including from Lyrics.
-        if (!Number.isFinite(t) || t < this.start - .25 || t >= this.end) return this.clear();
+        if (!Number.isFinite(t) || t < this.start - .25) return this.clear();
+        if (t >= this.end) return crossing && p.playing ? this.rewind() : this.clear();
         const rate = p.selected.rate;
         if (!p.playing || !Number.isFinite(rate) || rate <= 0) return;
+        this.armedRevision = p.selected.seekRevision;
+        this.armed = true;
         const delay = Math.ceil((this.end - t) * 1000 / rate);
         this.scheduler.after('loop-end', Math.min(delay, 2147483647), () => {
             if (!p.playing || p.position < this.end) this.update();

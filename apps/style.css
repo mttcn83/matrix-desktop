@@ -28,6 +28,7 @@
   }
   .signal { color: #ff5547; }
   .writing text { color: #e0dfdb; }
+  .writing.finding text selection { background-color: #b1261b; color: white; }
   .subtle { color: #adadaa; }
   .clocks scale trough { background-color: #303030; }
   .clocks scale highlight { background-color: #666; }

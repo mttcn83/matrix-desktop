@@ -17,9 +17,8 @@
 }
 #overviewGroup { background-color: #101010; }
 
-#panel, #panel:overview { background-color: transparent; font-family: Geist; font-weight: 600; height: 54px; box-shadow: none; }
+#panel, #panel:overview { background-color: transparent; font-family: Geist; font-weight: 600; box-shadow: none; }
 #panel .alpine-group {
-    margin: 9px 14px; padding: 0 5px; border-radius: 20px;
     border: 1px solid transparent;
 }
 #panel .matrix-center, #panel .over-app {
@@ -27,10 +26,9 @@
     border: 1px solid #373737;
     box-shadow: 0 3px 10px rgba(0,0,0,0.45);
 }
-#panel .ridge-clock { spacing: 11px; color: #ff4438; padding: 0 2px; }
-#panel .ridge-time, #panel .ridge-calendar { font-family: Doto; font-size: 18px; font-weight: 900; color: white; }
-#panel .ridge-calendar { max-width: 218px; }
-#panel .ridge-calendar.track { font-family: Geist; font-weight: 500; font-size: 14px; }
+#panel .ridge-clock { color: #ff4438; }
+#panel .ridge-time, #panel .ridge-calendar { font-family: Doto; font-weight: 900; color: white; }
+#panel .ridge-calendar.track { font-size: 1.056em; }
 .matrix-widget { spacing: 28px; }
 .matrix-date { color: #f4f4f1; font-family: Doto; font-size: 23px; font-weight: 900; padding-top: 10px; height: 28px; }
 .matrix-date.hint { color: #ddd; font-family: Geist; font-size: 13px; font-weight: 500; }
@@ -45,11 +43,10 @@
 .matrix-grid { background-color: #242424; }
 .matrix-target:hover .matrix-grid, .matrix-target:focus .matrix-grid { background-color: #444; }
 .alpine-divider { height: 30px; width: 1px; margin: 0 5px; background-color: #515151; }
-.peak-launch { padding: 0 9px; }
 
 .peak-rail { spacing: 0; }
-.peak-workspace { width: 26px; height: 32px; border-radius: 10px; }
-.ridge-dot { width: 11px; height: 11px; border-radius: 9px; background-color: #878787; transition-duration: 150ms; }
+.peak-workspace { width: 26px; border-radius: 10px; }
+.ridge-dot { width: 1em; height: 1em; border-radius: 9px; background-color: #878787; transition-duration: 150ms; }
 .peak-selected .ridge-dot { background-color: #ff4438; }
 .peak-workspace:hover .ridge-dot, .peak-workspace:focus .ridge-dot { background-color: white; }
 .peak-control:hover, .peak-launch:hover { background-color: #363636; border-radius: 12px; }
@@ -57,15 +54,13 @@
 .peak-player { spacing: 4px; }
 .peak-control { width: 35px; height: 40px; color: #e3e3e4; }
 .peak-play { width: 44px; height: 44px; border-radius: 22px; }
-#panel .matrix-center { border: none; background-color: transparent; padding: 0; box-shadow: none; spacing: 8px; }
+#panel .matrix-center { border: none; background-color: transparent; padding: 0; box-shadow: none; }
 #panel .matrix-center .panel-button.clock-display { -minimum-hpadding: 0; -natural-hpadding: 0; }
 #panel .matrix-primary .messages-indicator { icon-size: 0; width: 0; }
 #panel .matrix-primary, #panel .matrix-side {
-    background-color: #060606; border-radius: 20px; border: 1px solid #303030;
+    background-color: #060606; border: 1px solid #303030;
 }
-#panel .matrix-primary { padding: 0 14px; height: 34px; }
-#panel .matrix-side { width: 34px; height: 34px; color: #fff; }
-#panel .ridge-calendar.track { font-family: Doto; font-size: 19px; font-weight: 900; color: white; }
+#panel .matrix-side { color: #fff; }
 #notification-container .notification-banner.message.matrix-banner,
 #notification-container .notification-banner.message.matrix-banner:hover {
     background-color: transparent; box-shadow: none; border-color: transparent;

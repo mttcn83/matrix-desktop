@@ -16,6 +16,8 @@ from singing.audio import emissions
 from singing.sync import _check_model, _prepare
 from singing.align import _characters, align, NoPathError
 
+MAX_PICKUP_GAP = 5.0  # Seconds of context retained for a neighboring phrase.
+
 
 def network():
     path = ASSETS / PACKED
@@ -96,6 +98,12 @@ def attacks(pcm, end):
     return [round(end * 1000) - (count - int(i)) * 8 for i in indices]
 
 
+def confident_letters(scores, frames, minimum=.4):
+    logits = scores[frames]
+    confidence = 1 / np.exp(logits - logits.max(axis=1, keepdims=True)).sum(axis=1)
+    return bool(confidence.min() >= minimum and confidence.mean() >= .72)
+
+
 class Follower:
     """Use distinctive CTC runs to select a line, then refine its first phoneme."""
     def __init__(self, model, lines, *, peaks=False):
@@ -112,9 +120,11 @@ class Follower:
         # phrase. Bound the joint search, keeping the per-line matcher as a
         # fallback for unusually long text.
         self.tokens = None
+        self.spelling = b""
         lengths = [len(seq) for _, _, seq, _ in self.lines]
         if lengths and sum(lengths) <= 16384:
             self.tokens = np.concatenate([seq for _, _, seq, _ in self.lines], dtype=np.int32)
+            self.spelling = b"\0".join(bytes(seq) for _, _, seq, _ in self.lines)
             self.begins = np.r_[0, np.cumsum(lengths[:-1], dtype=np.intp)]
             self.steps = np.arange(len(self.tokens), dtype=np.int32)
         # Index distinctive openings separately from the live cursor. A fast
@@ -189,6 +199,7 @@ class Follower:
         self.attack_samples = 0
         self.resume_edge = None
         self.resume_attempts = 0
+        self.pending_jump = None
 
     def activity(self, voiced, samples):
         # A fine pass trades context for resolution. Re-arm after 1.44 s
@@ -202,6 +213,94 @@ class Follower:
             if self.quiet_samples >= span:
                 self.attack_samples = span
 
+    def immediate_opening(self, heard, frames, scores, hop, end):
+        """Confirm a cold-start preview from the very first voiced sounds.
+
+        At the beginning of playback there's just one candidate. Insist on
+        an exact distinctive prefix, with no preceding letters or edits.
+        This is cursor evidence only, never a measurement for the timeline.
+        """
+        seq = self.opening_tokens.get(0)
+        if not seq or end > 1.25 or len(heard) < 3:
+            return False
+        count = 3 if self.trigrams[tuple(seq[:3])] == 1 and len(set(seq[:3])) == 3 else 5
+        if len(seq) < count or heard[:count] != seq[:count]:
+            return False
+        if count == 5 and self.prefix_counts[tuple(seq[:5])] != 1:
+            return False
+        start = end - (len(self.pcm) - frames[0] * hop) / SR
+        if not 0 <= start <= .5 or not .04*SR <= (frames[count-1]-frames[0])*hop <= .6*SR:
+            return False
+        return confident_letters(scores, frames[:count])
+
+    def conflicting_prefix(self, frames, hop, end, reading):
+        """Check whether the candidate would discard an audible prefix."""
+        start = end - len(self.pcm) / SR
+        before = np.searchsorted(frames, (reading.peak / 1000 - start - .04) * SR / hop)
+        if before < 2 or before >= len(frames):
+            return False
+        # In a dense burst a complete preceding phrase can fit inside
+        # this same window. Do not discard the second row in that case.
+        if before >= 8 and self.dense_until is not None and end < self.dense_until:
+            return False
+        return ((frames[before] - frames[0]) * hop >= .1 * SR and
+                (frames[before] - frames[before-1]) * hop <= .22 * SR)
+
+    def cold_fragment(self, heard, frames, scores, hop):
+        """Locate an exact, distinctive word even halfway through a line.
+
+        A short cold window can lack both the opening and the eight letters
+        needed for local alignment. Require a recent, uninterrupted run of
+        confident letters, unique even within a row. Never infer its onset.
+        """
+        if not self.spelling or len(heard) < 6:
+            return None
+        for stop in (len(heard), len(heard) - 1):
+            if stop < 6 or (len(scores) - frames[stop-1]) * hop > .18 * SR:
+                break
+            fragment = bytes(heard[stop-6:stop])
+            if len(set(fragment)) < 4:
+                continue
+            at = self.spelling.find(fragment)
+            if at < 0 or self.spelling.find(fragment, at + 1) >= 0:
+                continue
+            run = frames[stop-6:stop]
+            if (run[-1] - run[0]) * hop > .55 * SR or np.diff(run).max() * hop > .18 * SR:
+                continue
+            if confident_letters(scores, run, minimum=.35):
+                return self.lines[self.spelling.count(b"\0", 0, at)][0]
+        return None
+
+    def duplicate_fragment(self, heard, frames, scores, hop):
+        """Offer display text when the words are clear but their occurrence isn't."""
+        if not self.ranker.copies or not self.spelling or len(heard) < 8:
+            return None
+        run = frames[-8:]
+        if ((len(scores) - run[-1]) * hop > .18 * SR or
+                (run[-1] - run[0]) * hop > .8 * SR or np.diff(run).max() * hop > .18 * SR):
+            return None
+        fragment = bytes(heard[-8:])
+        if len(set(fragment)) < 4 or self.spelling.count(fragment) < 2:
+            return None
+        if not confident_letters(scores, run):
+            return None
+        # Preserve word boundaries. Two rows can have identical CTC spellings
+        # yet say different things. Veto near ties sharing either seven-letter run.
+        representative = None
+        for n, text, seq, _ in self.lines:
+            part = bytes(seq)
+            if fragment in part:
+                if n not in self.ranker.copies:
+                    return None
+                key = text.casefold().split()
+                if representative is None:
+                    representative, phrase = n, key
+                elif key != phrase:
+                    return None
+            elif fragment[:7] in part or fragment[1:] in part:
+                return None
+        return representative
+
     def pickup(self, heard, frames, hop, end, previous, edges):
         """Reacquire the next short phrase on its first distinct consonants.
 
@@ -209,7 +308,7 @@ class Follower:
         only the expected next opening, never search the whole lyric sheet
         on three or four phonemes. This can move the cursor, never the clock.
         """
-        if not previous or end - previous[1] < .9 or end - previous[1] > 5:
+        if not previous or not .9 <= end - previous[1] <= MAX_PICKUP_GAP:
             return None
         n = previous[0] + 1
         seq = self.opening_tokens.get(n)
@@ -240,7 +339,7 @@ class Follower:
         capture packet cuts through the stride. Retry only the fresh fragment
         on onset-relative grids, with no future samples or invented timing.
         """
-        if not self.recent or not 1 <= end - self.recent[1] <= 5 or not self.adjustable:
+        if not self.recent or not 1 <= end - self.recent[1] <= MAX_PICKUP_GAP or not self.adjustable:
             return None
         n = self.recent[0] + 1
         seq = self.opening_tokens.get(n)
@@ -297,20 +396,22 @@ class Follower:
         if silent and not self.pcm.size:
             self.activity(False, len(pcm))
             return None
-        # The first three windows are short enough to sample at 10 ms without
-        # sacrificing context. At 20 ms rapid consonants can disappear,
-        # delaying the first match and hiding the very density we need to
-        # measure. Keep to one inference per block, including after seeks.
+        # Start at 10 ms so rapid consonants don't disappear. If the first
+        # window found a distinctive but incomplete prefix, check it at the
+        # model's native stride on the next block. This changes the acoustic
+        # evidence without another inference or a change to the sample clock.
         probe = self.adjustable and (self.attack_samples > 0 or (self.windows < 3 and self.recent is None))
         rapid = probe or (self.dense_until is not None and end < self.dense_until)
-        hop = 160 if rapid else HOP
+        verify_prefix = self.windows == 1 and self.recent is None and self.ranker.cold_vote is not None
+        hop = 160 if rapid and not verify_prefix else HOP
         window = 1.92 if rapid else 2.88
-        # A fast transition can fit in a short window. Keep the surrounding
-        # words for drawn-out vowels and sparse singing even after a match.
-        # Under CPU pressure bound the next pass regardless of density.
+        # Keep full context while pickup or resume can still use it, even
+        # after the decoder's shorter adjacency window closes. Beyond that
+        # point trim old backing sound until a fresh match restores context.
+        rejoining = self.recent is not None and end - self.recent[1] > MAX_PICKUP_GAP
         tracking = self.recent and end - self.recent[1] <= .72
         dense = self.compact_until is not None and end < self.compact_until
-        if compact or (dense and tracking and len(pcm) < .4 * SR):
+        if compact or rejoining or (dense and tracking and len(pcm) < .4 * SR):
             window = 1.12 if rapid else 1.68
         self.pcm = np.concatenate((self.pcm, pcm))[-round(SR*window):]
         if silent:
@@ -362,6 +463,27 @@ class Follower:
                 self.peaks = self.prefix_peaks(heard, frames, hop, end)
         self.interior = None
         hit = self._cursor(heard, frames, scores, hop, end) if len(frames) >= 6 else None
+        # Several overlapping windows can repeat the *same* bad match.
+        # Reject impossible jumps before they set the decoder's search
+        # floor. Allow two lost lines plus fast speech since the last hit.
+        # A seek resets context and permits joining at the new position.
+        row, stamp = previous or (0, 0)
+        limit = row + 2 + int(max(0, end - stamp) / .22)
+        if context is None and self.tokens is not None:
+            # A cold match several long verses ahead can pass the row
+            # count guard on a coincidental word. Budget one letter per
+            # native CTC frame since playback began, still allowing two
+            # missing rows. A mid-song join uses the full player position.
+            budget = max(0, end) * SR / HOP
+            reachable = int(self.begins.searchsorted(budget, side='right')) + 1
+            if reachable < len(self.lines):
+                limit = min(limit, self.lines[reachable][0])
+        if hit and hit["line"] > limit:
+            self.recent = context
+            anchor = hit.get("anchor")
+            hit = {"line": anchor[0], "start": anchor[1]} if anchor and row <= anchor[0] <= limit else None
+        if self.lines and self.lines[-1][0] > limit:
+            ranked = {n: r for n, r in ranked.items() if n <= limit}
         if hit:
             n = hit["line"]
             # A weak, isolated word cannot establish a new cursor. With
@@ -379,7 +501,10 @@ class Follower:
                 self.opening_tokens.get(k) == self.opening_tokens.get(n)
                 for k in range(max(0, previous[0]-3), previous[0]+1))
             if weak or repeated or (previous and n > previous[0] + 1 and n in self.ranker.ambiguous):
-                self.recent = previous
+                # Rejecting a weak guess must not erase the last known
+                # verse. It can guide a new search even after its short
+                # adjacency window has closed.
+                self.recent = context
                 if weak and "anchor" in hit and (not previous or hit["anchor"][0] == previous[0]):
                     n, onset = hit["anchor"]
                     self.recent = (n, end)
@@ -387,21 +512,79 @@ class Follower:
                 else:
                     hit = None
         floor = self.recent[0] if self.recent and end - self.recent[1] < 3.84 else 0
+        # A sharp drum attack after a gap can still win the adjacent
+        # short-prefix check. Don't promote that weak vote on its own.
+        if previous and end - previous[1] > 1.2:
+            next_row = previous[0] + 1
+            next_reading = ranked.get(next_row)
+            if (next_reading and next_reading.cursor and next_reading.count < 5
+                    and next_reading.score < -3 and not next_reading.confirmed):
+                ranked[next_row] = next_reading._replace(cursor=False)
         result = self.ranker.refine(hit, ranked, end, floor)
+        if result is None and previous is None:
+            row = self.cold_fragment(heard, frames, scores, hop)
+            if row is not None and row <= limit and (not context or row > context[0]):
+                result = {"line": row}
+        if result is not None and context is None and "start" not in result and "anchor" not in result:
+            index = result["line"]
+            reading = ranked.get(index)
+            if (reading and index != self.interior and not reading.confirmed and
+                    self.conflicting_prefix(frames, hop, end, reading)):
+                result = None
+                self.recent = None
+        if result is None and context is None and (len(scores) - frames[-1]) * hop <= .32 * SR:
+            # A cold join may have a missing consonant or two before an
+            # exact word appears. Compare only a continuous recent burst.
+            gaps = np.flatnonzero(np.diff(frames) * hop > .36 * SR)
+            first = int(gaps[-1] + 1) if gaps.size else 0
+            onset = end - (len(self.pcm) - frames[first] * hop) / SR
+            if end - onset <= 1.3:
+                row = self.ranker.cold_prefix(heard[first:first+WIDTH], onset, end)
+                if row is not None and row <= limit:
+                    result = {"line": row}
+        if result is None and context is None and self.immediate_opening(heard, frames, scores, hop, end):
+            # Keep the fine startup probes running until a full match.
+            return {"line": 0}
         if result is None:
             pickup = self.pickup(heard, frames, hop, end, self.recent, edges)
             if pickup is not None:
                 result = {"line": pickup}
         if context and (result is None or result["line"] == context[0]):
-            copy = self.ranker.refrain(context, scores, end-len(self.pcm)/SR, end, hop/SR, edges)
-            if copy is not None:
-                result = {"line": copy}
+            origin = end - len(self.pcm) / SR
+            following = self.ranker.refrain(context, scores, origin, end, hop / SR, edges)
+            # After losing the verse, overlapping windows can assign the
+            # same instrumental sound to two successive words. Require a
+            # recent burst of letters before using a soft continuation.
+            # Independent word matches above can still find a quiet singer.
+            if following is None and (not rejoining or self.quiet_samples < .48 * SR):
+                following = self.ranker.continuation(context, scores, origin, end, hop / SR)
+            if following is None and end - context[1] <= MAX_PICKUP_GAP:
+                following = self.ranker.corroborate(context, scores, end, hop / SR)
+            if following is not None:
+                result = {"line": following}
         if result and "start" in result:
             result["start"] = attack_time(self.pcm, end, result["start"])
         if result and "anchor" in result:
             n, onset = result["anchor"]
             result["anchor"] = [n, attack_time(self.pcm, end, onset)]
-        if result and (not hit or result["line"] > floor):
+        if result is None and context is None and self.recent is None:
+            provisional = self.duplicate_fragment(heard, frames, scores, hop)
+            if provisional is not None and provisional <= limit:
+                return {"provisional": provisional}
+        # When returning from a long break, a lone cursor guess can
+        # otherwise move the search floor several rows into the future.
+        # Keep the last actual position until another block agrees.
+        if result and context and not previous and "start" not in result and "anchor" not in result:
+            row = result["line"]
+            if row != context[0] + 1 and row != context[0]:
+                prior = self.pending_jump
+                if prior is None or prior[0] != row or not 0 < end - prior[1] <= .72:
+                    self.pending_jump = (row, end)
+                    self.recent = context
+                    return None
+        if result:
+            self.pending_jump = None
+        if result and (not hit or self.recent is None or result["line"] > floor):
             self.recent = (result["line"], end)
         return result if result or compact else self.resume(end)
 

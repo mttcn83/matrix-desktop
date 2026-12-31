@@ -1,13 +1,16 @@
 """Exercise the stream guard with synthetic messages, without opening PipeWire."""
-from contextlib import redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import selectors
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from playback import AudioBlocks, VocalBreaks, BLOCK, STEADY, QUICK, RAPID, BYTES_PER_SECOND, Graph, LINK, NODE, PLAYERS, emit
+from playback import AudioBlocks, VocalBreaks, BLOCK, STEADY, QUICK, RAPID, BYTES_PER_SECOND, Graph, LINK, NODE, PLAYERS, capture, emit
 
 
 def packet(*objects):
@@ -33,6 +36,179 @@ def route():
 def recorder(graph, target=123):
     return {"id": 3, "type": NODE, "info": {"props": {
         "media.class": "Stream/Input/Audio", "node.name": graph.label, "target.object": target}}}
+
+
+class TestCapture(unittest.TestCase):
+    """Use ordinary local pipes and feed one synthetic event per select."""
+
+    @contextmanager
+    def script(self, *events):
+        pending = iter(events)
+        writers = {}
+        self.targets = []
+        self.monitors = 0
+
+        @contextmanager
+        def spawn(args):
+            if args[0] == "/usr/bin/pw-dump":
+                self.assertFalse(writers)
+                self.monitors += 1
+                name = "graph"
+            else:
+                self.assertEqual(args[0], "/usr/bin/pw-record")
+                self.targets.append(args[args.index("--target")+1])
+                name = "audio"
+            self.assertNotIn(name, writers)
+            reader, writers[name] = os.pipe()
+            with os.fdopen(reader, "rb") as stream:
+                try:
+                    yield stream
+                finally:
+                    if name in writers:
+                        os.close(writers.pop(name))
+
+        class ScriptedSelector(selectors.DefaultSelector):
+            def select(inner, timeout=None):
+                self.assertGreater(timeout, 0)
+                self.assertLessEqual(timeout, 6)
+                event = next(pending, None)
+                if event is None:
+                    return []
+                for name, data in zip(("graph", "audio"), event):
+                    if data is None:
+                        continue
+                    if data:
+                        os.write(writers[name], data)
+                    else:
+                        os.close(writers.pop(name))
+                # Deliberately offer audio first when the graph changes.
+                ready = super().select(0)
+                self.assertTrue(ready)
+                return sorted(ready, key=lambda e: e[0].fd, reverse=True)
+
+        with patch("playback.pipe", spawn), patch("playback.selectors.DefaultSelector", ScriptedSelector):
+            try:
+                with closing(capture("spotify")) as stream:
+                    yield stream
+            finally:
+                self.assertFalse(writers)
+
+    def test_replacement_waits_for_fresh_route_and_links(self):
+        first, second = Graph("spotify"), Graph("spotify", 1)
+        with self.script(
+            (packet(playback(), route()),),
+            (packet(recorder(first), link()), b"before"),
+            (packet({"id": 2}), b"stale"),
+            (packet(playback(serial=456, state="idle"), route()),),
+            (packet(playback(serial=456)),),
+            (packet(recorder(second, 456)), b"unlinked"),
+            (packet(link()), b"after"),
+        ) as stream:
+            self.assertEqual([raw for raw, _ in stream], [b"before", None, None, b"after"])
+        self.assertEqual(self.targets, ["123", "456"])
+        self.assertEqual(self.monitors, 2)
+
+    def test_no_tap_while_ambiguous_then_recover_without_stale_audio(self):
+        first, second = Graph("spotify"), Graph("spotify", 1)
+        duplicate = playback(5, 124)
+        ambiguous = packet(playback(), route(), duplicate)
+        with self.script(
+            (ambiguous,),
+            (packet({"id": 5}),),
+            (packet(recorder(first), link()), b"before"),
+            (packet(duplicate)[:20], b"fragment"),
+            (packet(duplicate)[20:], b"stale"),
+            (ambiguous,),
+            (packet({"id": 5}),),
+            (packet(recorder(second), link()), b"after"),
+        ) as stream:
+            self.assertEqual([raw for raw, _ in stream], [b"before", None, None, b"after"])
+        self.assertEqual(self.targets, ["123", "123"])
+        self.assertEqual(self.monitors, 2)
+
+    def test_no_route_from_own_tap_or_previous_tap(self):
+        for epoch in (0, 1):
+            graph = Graph("spotify", epoch)
+            graph.update(packet(playback(), recorder(Graph("spotify")), link()))
+            self.assertIsNone(graph.serial)
+            self.assertFalse(graph.active)
+            if epoch:
+                graph.update(packet({"id": 3}))
+                self.assertIsNone(graph.serial)
+
+    def test_other_tab_cannot_inherit_capture_after_overlap(self):
+        other_route = route()
+        other_route["info"]["output-node-id"] = 5
+        other = playback(5, 124)
+        with self.script(
+            (packet(playback(), route()),),
+            (packet(recorder(Graph("spotify")), link()), b"before"),
+            (packet(other), b"stale"),
+            (packet(other, other_route),),
+        ) as stream:
+            self.assertEqual([raw for raw, _ in stream], [b"before", None])
+        self.assertEqual(self.targets, ["123"])
+
+    def test_original_stream_still_checks_serial_after_reattachment(self):
+        with self.script(
+            (packet(playback(), route()),),
+            (packet(recorder(Graph("spotify")), link()), b"before"),
+            (packet(playback(5, 124)), b"stale"),
+            (packet(playback(), route()),),
+            (packet(recorder(Graph("spotify", 1)), link()), b"after"),
+            (packet(playback(serial=456)), b"switched"),
+        ) as stream:
+            self.assertEqual(next(stream)[0], b"before")
+            self.assertIsNone(next(stream)[0])
+            self.assertEqual(next(stream)[0], b"after")
+            with self.assertRaisesRegex(ValueError, "Playback stream changed"):
+                next(stream)
+
+    def test_recorder_eof_before_graph_loss_waits_for_actual_removal(self):
+        with self.script(
+            (packet(playback(), route()),),
+            (packet(recorder(Graph("spotify")), link()), b"before"),
+            (None, b""),
+            (packet({"id": 3}),),
+            (packet(playback(), route()),),
+            (packet(recorder(Graph("spotify", 1)), link()), b"after"),
+        ) as stream:
+            self.assertEqual([raw for raw, _ in stream if raw], [b"before", b"after"])
+        self.assertEqual(self.targets, ["123", "123"])
+
+    def test_bad_retarget_and_in_place_identity_change_are_terminal(self):
+        first = Graph("spotify")
+        for change in (link(source=7), playback(serial=456), playback(name="Other"),
+                       recorder(first, 456), playback(**{"media.role": "Phone"})):
+            with self.subTest(change=change), self.script(
+                (packet(playback(), route()),),
+                (packet(recorder(first), link()), b"before"),
+                (packet(change), b"stale"),
+            ) as stream:
+                self.assertEqual(next(stream)[0], b"before")
+                with self.assertRaises(ValueError):
+                    next(stream)
+                self.assertEqual(self.monitors, 1)
+
+    def test_stop_and_cancellation_reap_children_without_retry(self):
+        events = [(packet(playback(), route()),),
+                  (packet(recorder(Graph("spotify")), link()), b"before")]
+        with self.script(*events, (None, b"")) as stream:
+            self.assertEqual([raw for raw, _ in stream], [b"before", None])
+        self.assertEqual(self.monitors, 1)
+        with self.script(*events, (packet({"id": 9}), b"stale"),
+                         (packet(playback(state="idle")),)) as stream:
+            self.assertEqual([raw for raw, _ in stream], [b"before", None])
+        self.assertEqual(self.targets, ["123"])
+        with self.script(*events) as stream:
+            self.assertEqual(next(stream)[0], b"before")
+
+    def test_constant_graph_churn_is_bounded(self):
+        events = [(packet(playback(), route()),), (packet({"id": 2}),)]
+        with self.script(*(events * 12)) as stream:
+            self.assertFalse(any(raw for raw, _ in stream))
+        self.assertEqual(self.monitors, 4)
+        self.assertEqual(len(self.targets), 4)
 
 
 class TestVocalBreaks(unittest.TestCase):

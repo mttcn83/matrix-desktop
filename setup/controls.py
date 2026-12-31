@@ -76,6 +76,13 @@ class Preferences:
         installed = data/'gnome-shell/extensions'
         self.preview_only = preview or (not guided and not (installed/'tubes@local/schemas/gschemas.compiled').is_file())
         roots = Path(__file__).resolve().parents[1]/'desktop' if guided or self.preview_only else installed
+        self.codename = ''
+        try:
+            metadata = json.loads((roots/'tubes@local/metadata.json').read_text())
+            major = int(metadata['version-name'].removeprefix('v').split('.')[0])
+            self.codename = metadata['matrix-codenames'][major]
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            pass  # Tours can run alongside a previous installation.
         self.shell = extension_settings(roots/'tubes@local', SHELL)
         shortcuts = extension_settings(roots/'shortcuts@matrix.local', SHORTCUTS)
         self.prefix = 'matrix'
@@ -191,6 +198,8 @@ class Preferences:
                    lambda s, k: s.set_string(k, ICON_STYLES[row.get_selected()]))
         self.switch(group, 'island-hide-maximized', 'Hide over maximized windows',
                     'Move the pointer to the top edge to bring it back.')
+        self.switch(group, 'dock-enabled', 'Matrix dock',
+                    'Turn off to use another dock. Adjust hiding and panel height in Matrix Settings.')
         self.switch(group, 'island-full-redraw', 'Reduce island flicker',
                     'Redrawing the full screen can use more power while the island is visible over apps.')
         return group

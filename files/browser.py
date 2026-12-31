@@ -17,6 +17,16 @@ class Step:
     largest: bool
 
 
+@dataclass
+class ClosedTab:
+    position: int
+    current: Step
+    back: list[Step]
+    forward: list[Step]
+    sort_key: str
+    reverse: bool
+
+
 def modified(stamp):
     try:
         return datetime.fromtimestamp(stamp).strftime('%b %-d, %Y   %H:%M')
@@ -85,6 +95,30 @@ class Browser(Gtk.Box):
 
     def snapshot(self):
         return Step(self.loc, {i.uri for i in self.selected()}, self.scroller.get_vadjustment().get_value(), self.largest)
+
+    def closed_tab(self, position):
+        # Keep navigation data only. A closed tab must not retain a monitor,
+        # a disk-usage index, or a whole directory's worth of selected paths.
+        remaining = 512
+
+        def keep(step):
+            nonlocal remaining
+            if len(step.selected) > remaining:
+                return Step(step.location, set(), step.offset, step.largest)
+            remaining -= len(step.selected)
+            return step
+
+        def history(steps):
+            return [keep(step) for step in reversed(steps)][::-1]
+
+        if self.loading:
+            current = self.restore
+        elif self.selection.get_selection().get_size() > remaining:
+            current = Step(self.loc, set(), self.scroller.get_vadjustment().get_value(), self.largest)
+        else:
+            current = self.snapshot()
+        return ClosedTab(position, keep(current), history(self.back), history(self.forward),
+                         self.sort_key, self.reverse)
 
     def navigate(self, loc, select=None):
         if isinstance(loc, (os.PathLike, str)):
@@ -316,13 +350,21 @@ class Browser(Gtk.Box):
                     if target is None:
                         target = pos
             self.selection.set_selection(selection, selection)
-        def position(*_):
+        def position(_, clock):
             if self.serial != serial or self.view is not view:
                 return False
             if self.reveal and target is not None:
                 view.scroll_to(target, Gtk.ListScrollFlags.FOCUS, None)
+            elif not step.offset:
+                self.scroller.get_vadjustment().set_value(0)
             else:
-                self.scroller.get_vadjustment().set_value(step.offset)
+                # A virtual grid's first adjustment still reflects a tentative
+                # column count. Restore its pixel offset after this layout.
+                def laid_out(frame):
+                    frame.disconnect(handler)
+                    if self.serial == serial and self.view is view:
+                        self.scroller.get_vadjustment().set_value(step.offset)
+                handler = clock.connect('after-paint', laid_out)
             return False
         view.add_tick_callback(position)
 

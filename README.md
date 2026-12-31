@@ -2,11 +2,15 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME. Full adds Notes, Clock, Files, a GTK theme and a koi for your terminal. Shell Only fits into your existing setup.
 
-**[v1.0.1 · Rolling](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.1)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
+**[v1.1.0 · Aurora](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.1.0)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
 
-[v1.0.1 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v1.1.0 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
+
+**New in Aurora** · Shrink the panel, let the dock dodge windows, type `timer 15m` in the launcher or Ctrl + click a timed lyric to hear it again. [See what’s new](CHANGELOG.md)
+
+Each major version keeps one name across rolling updates. The 0.x previews were **Prelude**. The 1.x series is **Aurora**. Matrix Tour and **About Matrix** show the name, and updates still use the version number.
 
 ## Install everything
 
@@ -51,6 +55,10 @@ For a full installation, follow the [quick install instructions](#install-everyt
 
 ## Try it out
 
+- Type `timer` for presets or `focus 1h 15m` for a custom session. Try `timer pause`, `timer resume` or `timer cancel` while it runs.
+- Press **Ctrl + Shift + T** in Matrix Files to reopen a closed tab. In Notes, **Ctrl + G** finds text inside the current note.
+- **Ctrl + click** a timed lyric to repeat it on a seekable player. Choose **A–B ×** to stop.
+
 - Open the launcher and press **Ctrl + K** for Tools. Type `18 * 7` or `2 GiB to MB` and press Enter to copy the result. A single `:` reveals a few visitors.
 - On a seekable track, press **Loop**, wait at least a second and press **Set B**. Watch the red dots on the player ribbon. Press **A–B ×** to clear the loop.
 - Open **Matrix Notes** and press **Ctrl + Enter** to turn a line into a checklist item. Try the time slider in **Matrix Clock** or double-click its big digits.
@@ -79,6 +87,11 @@ For a full installation, follow the [quick install instructions](#install-everyt
 
 <p align="center">
   <a href="docs/screenshots/picofetch.png"><img width="49%" src="docs/screenshots/picofetch.png" alt="PicoFetch koi and sample system readings in a Fish terminal"></a>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/aurora-timer.png"><img width="49%" src="docs/screenshots/aurora-timer.png" alt="Dot dials for four focus timer presets"></a>
+  <a href="docs/screenshots/aurora-find.png"><img width="49%" src="docs/screenshots/aurora-find.png" alt="Finding the second match in a listening party checklist"></a>
 </p>
 
 Select any screenshot to see it at full size. Files and PicoFetch show sample data. [Wallpaper by Jakub Steiner](desktop/wallpaper/CREDITS.md).
@@ -133,6 +146,16 @@ If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 
 ### Choose what stays in the dock
 
 Your default browser and file manager start pinned. The [dock](desktop/tubes@local/NOTES.md#dock) fills the remaining spots using GNOME’s local app ranking when **Remember App Usage** is on. Right-click to pin, unpin or hide an app. Select it in the launcher and press **Ctrl + P** to bring it back.
+
+### Fit the panel and dock to your screen
+
+Open **Matrix Settings → Island → Panel height**. Try 42 px on a small laptop. The clock, side controls and text scale together. Reset restores 54 px.
+
+[See the panel on a 1366×768 display](docs/screenshots/aurora-panel.png) · [Explore the dock controls](docs/screenshots/aurora-dock.png)
+
+Already using Dash to Dock? Turn off **Show Matrix dock** under **Dock**. The launcher and your pins stay available. You can also turn off **Matrix dock** during guided setup or in Matrix Tour.
+
+Under **Dock → Intelligent autohide**, choose which windows the dock should dodge. For example, choose **All windows** and enable **Reveal at bottom edge** to hide the dock when a window covers it and bring it back at the bottom center. [More dock options](desktop/tubes@local/NOTES.md#dock)
 
 ### Pick your shortcuts
 

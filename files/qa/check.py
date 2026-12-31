@@ -199,6 +199,47 @@ def suite():
     shot(w,'tabs')
     w.close_tab()
     yield from until(lambda:w.current is b and w.tabs.get_n_pages()==1,'close tab')
+    def reopen():
+        assert w.key(None, Gdk.KEY_T, 0, Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)
+    reopen()
+    yield from until(lambda:w.current is not b and not w.current.loading,'reopen with Ctrl+Shift+T')
+    restored = w.current
+    assert restored.loc.path == HOME/'Pictures' and not w.closed_tabs
+    restored.navigate(Location('search',HOME,'Notes.txt'))
+    yield from until(lambda:not restored.loading and restored.store.get_n_items()==1,'search before close')
+    restored.change_sort('size')
+    restored.selection.select_item(0, True)
+    restored.navigate(HOME/'Downloads')
+    yield from until(lambda:not restored.loading,'navigate before close')
+    restored.travel(-1)
+    yield from until(lambda:not restored.loading and restored.selected(),'back to prior selection')
+    other = w.new_tab(HOME/'Music')
+    yield from until(lambda:not other.loading,'third tab')
+    w.tabs.close_page(restored.page)
+    assert restored.disposed and restored.watch is None
+    w.close_tab()
+    assert len(w.closed_tabs)==2
+    reopen()
+    yield from until(lambda:w.current.loc.path==HOME/'Music' and not w.current.loading,'latest tab first')
+    reopen()
+    yield from until(lambda:w.current.loc.kind=='search' and not w.current.loading,'reopen a search')
+    recovered = w.current
+    assert w.pages()[1] is recovered and w.pages()[2].loc.path == HOME/'Music'
+    assert recovered.sort_key=='size' and recovered.reverse
+    assert recovered.selected()[0].name=='Notes.txt' and recovered.loc.query=='Notes.txt'
+    assert recovered.back[-1].location.path==HOME/'Pictures'
+    recovered.travel(1)
+    yield from until(lambda:not recovered.loading and recovered.loc.path==HOME/'Downloads','restored forward history')
+    recovered.analyze()
+    yield from until(lambda:recovered.scan, 'usage before close')
+    recovered.show_usage(True)
+    w.close_tab()
+    assert recovered.usage is None
+    reopen()
+    yield from until(lambda:w.current.scan and w.current.largest, 'reopen largest files with fresh scan')
+    w.close_tab()
+    w.tabs.close_page(w.pages()[1].page)
+    yield from until(lambda:w.current is b and w.tabs.get_n_pages()==1,'original tab intact')
     w.disks()
     yield from until(done,'disks again')
     w.set_default_size(714,540)
@@ -209,10 +250,14 @@ def suite():
     w.more()
     yield 320
     shot(w,'menu')
-    yield 70
-    for ch in [w.menu_btn.get_first_child(),w.menu_btn.get_last_child()]:
-        if isinstance(ch,Gtk.Popover):
-            ch.popdown()
+    pop = w.menu_btn.get_last_child()
+    assert isinstance(pop, Gtk.Popover)
+    restore_button = pop.get_child().get_first_child().get_next_sibling()
+    assert restore_button.get_child().get_first_child().get_text()=='Reopen Closed Tab'
+    restore_button.emit('clicked')
+    yield from until(lambda:w.current is not b and not w.current.loading,'reopen from menu')
+    w.close_tab()
+    yield from until(lambda:w.current is b,'back after reopen from menu')
     yield 200
     w.set_grid(False)
     yield from until(done,'list again')
@@ -238,6 +283,19 @@ def suite():
     b.view.scroll_to(7910,Gtk.ListScrollFlags.FOCUS,None)
     yield 240
     shot(w,'large-grid')
+    b.selection.select_all()
+    assert not b.closed_tab(0).current.selected
+    b.selection.select_item(7910, True)
+    offset=b.scroller.get_vadjustment().get_value()
+    assert offset > 500
+    spare=w.new_tab(HOME/'Music')
+    w.tabs.close_page(b.page)
+    reopen()
+    b=w.current
+    yield from until(lambda:not b.loading and b.store.get_n_items()==8000,'restore large directory',10)
+    yield from until(lambda:abs(b.scroller.get_vadjustment().get_value()-offset)<2,'restore scroll position')
+    assert b.selection.is_selected(7910)
+    w.tabs.close_page(spare.page)
     # Verify the system actually opens an existing directory in the same instance.
     external=HOME/'External folder'
     external.mkdir()

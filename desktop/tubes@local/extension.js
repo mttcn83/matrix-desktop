@@ -7,6 +7,7 @@ import {Launcher} from './launcher.js';
 import {installOverviewChord} from './overviewChord.js';
 import {Feedback} from './feedback.js';
 import {Island} from './island.js';
+import {installPanelSize} from './panelSize.js';
 import {ClockPlacement, matrixClock} from './matrix.js';
 import Gio from 'gi://Gio';
 import {Player} from './player.js';
@@ -15,6 +16,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {DockApps} from './dock.js';
+import {DockVisibility} from './dockVisibility.js';
 import St from 'gi://St';
 import Shell from 'gi://Shell';
 import GLib from 'gi://GLib';
@@ -44,7 +46,7 @@ export default class Tubes extends Extension {
                 file:this.dir.get_child('summit.svg')}),icon_size:21})});
         this.launch.connect('clicked',()=>this.toggleLauncher());
         this.groups[0].insert_child_at_index(this.launch,0);
-        this.rail = new St.BoxLayout({style_class:'peak-rail',y_align:center});
+        this.rail = new St.BoxLayout({style_class:'peak-rail'});
         this.groups[0].insert_child_at_index(this.rail,1);
         const manager = global.workspace_manager;
         listen(manager,'active-workspace-changed',()=>this.workspaces());
@@ -94,6 +96,7 @@ export default class Tubes extends Extension {
         this.island.add_style_class_name('matrix-center');
         this.primaryPill=this.nativeClock.get_parent();
         this.primaryPill.add_style_class_name('matrix-primary');
+        this.restorePanelSize=installPanelSize(this,Main.panel,St.ThemeContext.get_for_stage(global.stage),listen);
         this.oldPillOpacity=this.primaryPill.opacity;
         this.oldPanelX=this.island.translation_x;
         // GNOME normally centres *all* the children, including the inbox.
@@ -243,9 +246,10 @@ export default class Tubes extends Extension {
         // Display restacks can still arrive in GNOME's shutdown main loop
         // after the stage and the entire panel have been destroyed.
         this.dock.connect('destroy',()=>{this.dock=null;});
-        Main.layoutManager.addChrome(this.dock, {affectsStruts:false});
+        Main.layoutManager.addChrome(this.dock, {affectsStruts:false,trackFullscreen:false});
         listen(this.dock,'notify::visible',()=>{if (!this.dock.visible) this.hideTip(true);});
         this.dockMenus = new PopupMenu.PopupMenuManager(this.dock);
+        this.dockVisibility = new DockVisibility(this,listen);
         const rank=()=>this.queueDock();
         listen(this.apps,'app-state-changed',rank);
         listen(this.apps,'installed-changed',rank);
@@ -253,7 +257,7 @@ export default class Tubes extends Extension {
         listen(this.dockApps.privacy,'changed::remember-app-usage',()=>this.queueDock(true));
         for (const key of ['dock-pins','dock-excluded'])
             listen(this.config,'changed::'+key,()=>this.queueDock(true));
-        listen(this.dock,'notify::allocation',()=>this.placeDock());
+        listen(this.dock,'notify::allocation',this.dockVisibility.recheck);
         listen(this.dock,'notify::hover',()=>{
             if (!this.dock.hover && this.dockPending) this.queueDock();
         });
@@ -291,7 +295,8 @@ export default class Tubes extends Extension {
             const icons=area(), m=layout.primaryMonitor;
             if (!icons?.setMarginsForExtension || !m || !this.dock) return;
             const top=Math.ceil(this.box.height);
-            const bottom=Math.max(0,Math.ceil(m.y+m.height-this.dock.y));
+            const bottom=this.config.get_boolean('dock-enabled') ?
+                Math.max(0,Math.ceil(m.y+m.height-this.dock.y)) : 0;
             icons.setMarginsForExtension(this.uuid,{[m.index]:{top,bottom,left:0,right:0}});
         };
         const update=()=>{
@@ -317,6 +322,7 @@ export default class Tubes extends Extension {
         listen(layout,'monitors-changed',sync);
         listen(this.box,'notify::height',sync);
         listen(this.dock,'notify::y',sync);
+        listen(this.config,'changed::dock-enabled',sync);
         update();
         this.removeIconMargins=()=>area()?.setMarginsForExtension?.(this.uuid,null);
     }
@@ -343,45 +349,29 @@ export default class Tubes extends Extension {
         }
         this.slide();
         this.occupied=occupied;
-        this.showDesktop(!this.launcher.isOpen);
+        this.showDesktop(!this.launcher.isOpen,windows);
         this.compact();
     }
 
-    showDesktop(available) {
+    showDesktop(available,windows=null) {
         if (!this.dock) return;
-        const show=available && !this.occupied && !Main.overview.visibleTarget;
-        if (!show) this.hideTip();
+        this.dockVisibility?.sync(windows);
+        const item=this.desktopClock;
+        const on=available && !this.occupied && !Main.overview.visibleTarget && this.clockRoom;
+        if (item.matrixShown===on) return;
+        const first=item.matrixShown===undefined;
+        item.matrixShown=on;
         const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        for (const item of [this.dock,this.desktopClock]) {
-            const dock=item===this.dock;
-            const on=show && (dock || this.clockRoom);
-            if (item.matrixShown===on) continue;
-            const first=item.matrixShown===undefined;
-            item.matrixShown=on;
-            if (dock) {
-                if (on) this.syncDock();
-                else this.dockMenu?.close();
-            }
-            const offset=scale*(dock ? 18 : -10);
-            if (!dock) {
-                // Release input immediately while fading over a new window.
-                if (item.get_parent()===Main.uiGroup)
-                    this.glyph.actor.reactive=item.reactive=on;
-                this.glyph.covered=!on;
-                this.glyph.motion();
-            }
-            if (first) {
-                item.opacity=on ? 255 : 0;
-                item.translation_y=on ? 0 : offset;
-                item.visible=on;
-                continue;
-            }
-            if (on) item.show();
-            item.ease({opacity:on ? 255 : 0,translation_y:on ? 0 : offset,
-                duration:on ? (dock ? 300 : 350) : 174,
-                mode:on ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_IN_QUAD,
-                onComplete:()=>{if (!item.matrixShown) item.hide();}});
-        }
+        // Release input immediately while fading over a new window.
+        if (item.get_parent()===Main.uiGroup)
+            this.glyph.actor.reactive=item.reactive=on;
+        this.glyph.covered=!on;
+        this.glyph.motion();
+        if (on) item.show();
+        item.ease({opacity:on ? 255 : 0,translation_y:on ? 0 : -10*scale,
+            duration:first ? 0 : on ? 350 : 174,
+            mode:on ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_IN_QUAD,
+            onComplete:()=>{if (!item.matrixShown) item.hide();}});
     }
 
     openOverview() {
@@ -640,8 +630,15 @@ export default class Tubes extends Extension {
             this.drawer?.syncTarget();
             return;
         }
+        // Keep an already hidden panel flush with the edge when resizing.
+        const resizedHidden=hide && this.target<0;
         this.target = target;
         this.syncPanelMotion();
+        if (resizedHidden) {
+            this.box.remove_transition('translation-y');
+            this.box.translation_y=target;
+            return;
+        }
         const distance=Math.min(1,Math.abs(this.box.translation_y-target)/Math.max(1,this.box.height));
         this.box.ease({translation_y:target,duration:Math.round((hide?165:170)*Math.sqrt(distance)),
             mode:hide?Clutter.AnimationMode.EASE_IN_OUT_CUBIC:Clutter.AnimationMode.EASE_OUT_CUBIC});
@@ -784,18 +781,20 @@ export default class Tubes extends Extension {
         this.rail.visible = w >= 850;
 
         this.dockLimit = Math.max(1,Math.floor((w-91)/64));
-        this.syncVisibility();
         this.syncDock(true);
-        this.placeDock();
+        this.syncVisibility();
     }
 
-    placeDock() {
-        const m=Main.layoutManager.primaryMonitor;
-        if (!m || !this.dock?.get_stage()) return;
+    placeDock(m) {
+        // Hidden docks have no reliable allocation. Measure the same
+        // resting rectangle for placement, collision tests and edge input.
         const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const x=m.x+Math.round((m.width-this.dock.width)/2);
-        const y=m.y+m.height-this.dock.height-12*scale;
+        const width=Math.min(m.width,Math.ceil(this.dock.get_preferred_width(-1)[1]));
+        const height=Math.ceil(this.dock.get_preferred_height(width)[1]);
+        const x=m.x+Math.round((m.width-width)/2);
+        const y=m.y+m.height-height-12*scale;
         if (this.dock.x!==x || this.dock.y!==y) this.dock.set_position(x,y);
+        return {x,y,width,height};
     }
 
     queueDock(explicit=false) {
@@ -823,13 +822,23 @@ export default class Tubes extends Extension {
         if (!pinned)
             menu.addAction('Hide from dock',()=>this.dockApps.setPinned(app,false));
         menu.connect('menu-closed',()=>{
+            this.dockVisibility?.recheck();
             if (this.dockPending || this.dockEdit) this.queueDock();
         });
         menu.open();
     }
 
+    clearDock() {
+        this.dockOrder=null;
+        this.dockMenu?.destroy();
+        this.dockMenu=null;
+        this.hideTip(true);
+        this.discs=[];
+        this.dock.destroy_all_children();
+    }
+
     syncDock(layout=false) {
-        if (!this.dock?.get_stage() || !this.dockLimit) return;
+        if (!this.dock?.get_stage() || !this.dockLimit || !this.dockVisibility?.enabled) return;
         // Don't change a target under a pointer or an open context menu.
         const focus=global.stage.get_key_focus();
         if (!layout && (this.dockMenu?.actor.visible || (!this.dockEdit &&
@@ -848,12 +857,8 @@ export default class Tubes extends Extension {
             });
             return;
         }
+        this.clearDock();
         this.dockOrder=all;
-        this.dockMenu?.destroy();
-        this.dockMenu=null;
-        this.hideTip(true);
-        this.discs=[];
-        this.dock.destroy_all_children();
         const add = (icon, name, action, app=null) => {
             const disc=new St.Bin({style_class:'alpine-icon',child:icon,x_align:center,y_align:center});
             const btn = new St.Button({style_class:'matrix-target',accessible_name:name,
@@ -897,7 +902,8 @@ export default class Tubes extends Extension {
             },app);
         if (all.length) this.dock.add_child(new St.Widget({style_class:'alpine-divider',y_align:center}));
         add(appGrid(),'Applications',()=>this.toggleLauncher());
-        this.placeDock();
+        const monitor=Main.layoutManager.primaryMonitor;
+        if (monitor) this.placeDock(monitor);
     }
 
     disable() {
@@ -911,6 +917,8 @@ export default class Tubes extends Extension {
         this.removeSettings?.();
         this.removeSettings=null;
         for (const [obj,id] of this.signals) obj.disconnect(id);
+        this.dockVisibility?.destroy();
+        this.dockVisibility=null;
         this.removeIconMargins?.();
         this.removeIconMargins=null;
         for (const key of this.bindings) Main.wm.removeKeybinding(key);
@@ -925,6 +933,8 @@ export default class Tubes extends Extension {
         this.drawer.destroy();
         this.launcher = this.placement = this.drawer = this.feedback = this.config = null;
         this.removeEdge();
+        this.restorePanelSize();
+        this.restorePanelSize=null;
         this.island.remove_transition('opacity');
         this.island.remove_transition('translation-y');
         this.island.translation_y=0;

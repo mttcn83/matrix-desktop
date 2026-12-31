@@ -1,6 +1,6 @@
 import {allowLauncherKeys} from './capture.js';
 import {calculate} from './calculator.js';
-import {getTools, runTool, toolIcon} from './launcherTools.js';
+import {focusTools, getTools, runFocus, runTool, toolIcon} from './launcherTools.js';
 import {scene} from './visitors.js';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -117,6 +117,8 @@ export class Launcher {
         if (!resume) {
             this.root = new St.Widget({reactive: true, style_class: 'tube-launch-shade',
                 width: global.stage.width, height: global.stage.height});
+            // Shell can tear down the stage during the exit animation.
+            this.root.connect('destroy', () => this.motion?.stop());
             Main.layoutManager.addTopChrome(this.root);
             // The sheet outlives the keyboard grab during its exit.
             St.Settings.get().connectObject('notify::enable-animations', settings => {
@@ -374,12 +376,16 @@ export class Launcher {
         const all = this.answer ? [] : visitors || this.mode === toolsMode ?
             getTools(this.owner, visitors) : this.mode === 2 ? this.windows() : this.mode === 1 ?
             this.pins.map(app => this.apps.find(item => item.app === app)).filter(Boolean) : this.apps;
+        const timers = !visitors && (this.mode === toolsMode || this.mode === 0) &&
+            focusTools(this.owner.drawer, term);
         this.items = all.map(item => ({...item, score: rank(item, term, words)}))
             .filter(item => item.score < 3).sort((a, b) => a.score - b.score);
+        if (timers && (this.mode === toolsMode || !this.items.some(item => item.name === term)))
+            this.items = [...timers, ...this.items.filter(item => item.symbol !== 'timer')];
         this.secret = visitors && this.items.find(item => item.symbol === term);
         if (this.secret) this.items = [];
         const same = current ? this.items.findIndex(item =>
-            current.symbol ? item.symbol === current.symbol :
+            current.symbol ? item.symbol === current.symbol && item.minutes === current.minutes :
             current.win ? item.win === current.win : item.app === current.app) : -1;
         this.selected = same >= 0 ? same : current ? Math.max(0, Math.min(this.selected, this.items.length - 1)) : 0;
         this.paint(direction);
@@ -446,10 +452,11 @@ export class Launcher {
                 x_align: center, y_align: center, y_expand: true}));
         }
         let row;
-        const guests = this.items[0]?.visitor && this.items.length <= this.cols;
+        const centered = this.items.length <= this.cols && (this.items[0]?.visitor ||
+            this.items[0]?.timerVerb || this.items[0]?.symbol === 'timer' && this.items.some(item => item.timerVerb));
         if (!reuse) this.items.slice(start, start + this.capacity).forEach((item, offset) => {
             if (offset % this.cols === 0) {
-                row = new St.BoxLayout(guests ? {x_align: center, y_align: center, y_expand: true} : {});
+                row = new St.BoxLayout(centered ? {x_align: center, y_align: center, y_expand: true} : {});
                 layer.add_child(row);
             }
             const body = new St.BoxLayout({orientation: vertical, style_class: 'tl-body'});
@@ -480,7 +487,7 @@ export class Launcher {
             this.cols === 6 && this.rows === 3) {
             const hints = new St.BoxLayout({style_class: 'tl-tips', x_align: center, y_align: center,
                 y_expand: true});
-            for (const [key, hint] of [['Ctrl + K', 'Toggle tools'], ['=', 'Calculate'], [':', 'Find visitors']]) {
+            for (const [key, hint] of [['timer 15m', 'Start focus'], ['=', 'Calculate'], [':', 'Find visitors']]) {
                 hints.add_child(new St.Label({text: key, style_class: 'tl-key'}));
                 hints.add_child(new St.Label({text: hint, style_class: 'tl-tip'}));
             }
@@ -632,6 +639,11 @@ export class Launcher {
         const item = this.items[this.selected];
         if (!item) return;
         if (item.visitor) return this.query(':' + item.symbol);
+        if (item.timerVerb) {
+            if (runFocus(this.owner.drawer, item)) this.close();
+            else this.search();
+            return;
+        }
         if (item.symbol === 'visitors') return this.query(':');
         if (item.symbol === 'calculator') return this.query('= ');
         if (item.symbol === 'units') {

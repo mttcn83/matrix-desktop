@@ -2,6 +2,7 @@
 """Matrix Files, a native GTK4 file manager for GNOME."""
 import os
 import sys
+from collections import deque
 from pathlib import Path
 
 # -I ignores PYTHONPATH, the current directory and site packages in the home folder.
@@ -47,6 +48,7 @@ class Window(Adw.ApplicationWindow, FileActions):
         self.volume_ids = [self.volumes.connect(signal, self.volume_changed)
                            for signal in ('mount-added','mount-removed','mount-changed')]
         self.tabs = Adw.TabView(vexpand=True)
+        self.closed_tabs = deque(maxlen=8)
         self.tabs.connect('notify::selected-page', self.tab_changed)
         self.tabs.connect('page-detached', self.detach)
         self.bar = Adw.TabBar(view=self.tabs, autohide=True, expand_tabs=False)
@@ -294,9 +296,11 @@ class Window(Adw.ApplicationWindow, FileActions):
 
     def more(self):
         loc = self.current.loc
-        entries = [('New Tab', lambda: self.new_tab(loc.path), 'Ctrl+T'),
-                   ('New Window', lambda: self.get_application().window(loc.path), 'Ctrl+N'),
-                   ('Refresh', self.current.reload, 'F5'), None, ('Disks', self.disks, 'Ctrl+Shift+D')]
+        entries = [('New Tab', lambda: self.new_tab(loc.path), 'Ctrl+T')]
+        if self.closed_tabs:
+            entries.append(('Reopen Closed Tab', self.reopen_tab, 'Ctrl+Shift+T'))
+        entries.extend([('New Window', lambda: self.get_application().window(loc.path), 'Ctrl+N'),
+                        ('Refresh', self.current.reload, 'F5'), None, ('Disks', self.disks, 'Ctrl+Shift+D')])
         if loc.kind != 'disks':
             entries.extend([('Disk Usage', self.current.analyze, 'Ctrl+U'),
                  ('Remove Bookmark' if loc.path in self.bookmarks else 'Bookmark Folder', self.bookmark, 'Ctrl+D'),
@@ -309,7 +313,8 @@ class Window(Adw.ApplicationWindow, FileActions):
     def shortcuts(self):
         alert(self, 'Keyboard Shortcuts', 'Ctrl+L    Edit path\nCtrl+F    Search this folder\nCtrl+U    Disk usage\n'
               'Ctrl+Shift+D    Disks\nCtrl+D    Bookmark folder\nCtrl+H    Hidden files\nCtrl+1 / 2    Grid / list\n'
-              'Ctrl+T / W    New / close tab\nAlt+← / →    Back / forward\nAlt+↑    Parent folder\n'
+              'Ctrl+T / W    New / close tab\nCtrl+Shift+T    Reopen closed tab\n'
+              'Alt+← / →    Back / forward\nAlt+↑    Parent folder\n'
               'Ctrl+Shift+N    New folder\nCtrl+C / X / V    Copy / cut / paste\nCtrl+Shift+C    Copy path\n'
               'F2    Rename\nSpace    Properties\nDelete    Move to Trash\nF9    Toggle sidebar')
 
@@ -329,13 +334,25 @@ class Window(Adw.ApplicationWindow, FileActions):
             if tab.loc.kind == 'folder':
                 tab.reload()
 
-    def new_tab(self, path=HOME):
+    def reopen_tab(self):
+        if not self.closed_tabs:
+            self.toast('No closed tabs in this window')
+            return
+        self.new_tab(restore=self.closed_tabs.pop())
+
+    def new_tab(self, path=HOME, *, restore=None):
         tab = Browser(self)
-        page = tab.page = self.tabs.append(tab)
+        if restore:
+            tab.back, tab.forward = restore.back, restore.forward
+            tab.sort_key, tab.reverse = restore.sort_key, restore.reverse
+            page = self.tabs.insert(tab, min(restore.position, self.tabs.get_n_pages()))
+        else:
+            page = self.tabs.append(tab)
+        tab.page = page
         self.tabs.set_selected_page(page)
         right_click(tab.scroller, lambda x,y: self.context(tab, x,y))
         self.drop_target(tab.scroller, lambda: tab.loc.path if tab.loc.kind == 'folder' else None)
-        tab.load(Step(Location('folder', path), set(), 0, False))
+        tab.load(restore.current if restore else Step(Location('folder', path), set(), 0, False))
         return tab
 
     def tab_changed(self, *_):
@@ -345,7 +362,10 @@ class Window(Adw.ApplicationWindow, FileActions):
             tab.refresh_dirty()
 
     def detach(self, _, page, pos):
-        page.get_child().close()
+        tab = page.get_child()
+        if self.tabs.get_n_pages() and not tab.disposed:
+            self.closed_tabs.append(tab.closed_tab(pos))
+        tab.close()
         if not self.tabs.get_n_pages():
             self.close()
 
@@ -362,6 +382,7 @@ class Window(Adw.ApplicationWindow, FileActions):
         for sig in self.volume_ids:
             self.volumes.disconnect(sig)
         self.volume_ids.clear()
+        self.closed_tabs.clear()
         for tab in self.pages():
             tab.close()
         return False
@@ -386,7 +407,8 @@ class Window(Adw.ApplicationWindow, FileActions):
             return False
         tab = self.current
         if ctrl:
-            actions = {Gdk.KEY_t:lambda: self.new_tab(tab.loc.path), Gdk.KEY_w:self.close_tab,
+            actions = {Gdk.KEY_t:self.reopen_tab if shift else lambda: self.new_tab(tab.loc.path),
+                       Gdk.KEY_w:self.close_tab,
                        Gdk.KEY_n:lambda: self.ask_name('mkdir') if shift else self.get_application().window(tab.loc.path),
                        Gdk.KEY_h:self.toggle_hidden, Gdk.KEY_d:self.disks if shift else self.bookmark,
                        Gdk.KEY_u:tab.analyze, Gdk.KEY_r:tab.reload, Gdk.KEY_1:lambda: self.set_grid(True),

@@ -43,7 +43,11 @@ export class Island {
         this.surface = new St.Widget({visible:false,reactive:true,track_hover:true,
             layout_manager:new Clutter.BinLayout(),clip_to_allocation:true,accessible_name:'Matrix controls'});
         // A compositor shutdown can destroy the stage before disable().
-        this.surface.connect('destroy',()=>this.stopTimers());
+        this.surface.connect('destroy',()=>{
+            this.stopTimers();
+            this.pageMotion?.stop();
+            this.incomingParts=this.pageParts=this.nextPage=null;
+        });
         this.content = column('tube-content');
         this.content.y_expand=true;
         this.content.y_align = Clutter.ActorAlign.START;
@@ -293,7 +297,8 @@ export class Island {
         const expanded=(this.opened || this.autoClosing) && this.surface.visible;
         const width=expanded ? this.surface.width : o.primaryPill.width;
         const x=expanded ? this.surface.x : Math.round(o.primaryPill.get_transformed_position()[0]);
-        const height=Math.ceil((o.box.height+o.primaryPill.height)/2);
+        const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const height=o.panelSize.top*scale+o.primaryPill.height;
         if (this.target.x!==x || this.target.y!==m.y) this.target.set_position(x,m.y);
         if (this.target.width!==width || this.target.height!==height) this.target.set_size(width,height);
         this.target.show();
@@ -313,7 +318,7 @@ export class Island {
         if (!a.visible || x<a.x || x>=a.x+a.width || y<a.y+a.height) return false;
         const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const [,height]=this.content.get_preferred_height(this.bodyWidth(scale));
-        return y<a.y+9*scale+height;
+        return y<a.y+this.owner.panelSize.top*scale+height;
     }
 
     overBody() {
@@ -654,10 +659,11 @@ export class Island {
 
     place() {
         const m = Main.layoutManager.primaryMonitor;
+        if (!m) return;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const width = this.bodyWidth(scale);
         this.surface.set_width(width);
-        this.surface.set_position(m.x+Math.floor((m.width-width)/2),m.y+9*scale);
+        this.surface.set_position(m.x+Math.floor((m.width-width)/2),m.y+this.owner.panelSize.top*scale);
         this.fit();
     }
 

@@ -95,6 +95,26 @@ def check_fast_phrases(live, network):
         assert not hit or ("start" not in hit and "anchor" not in hit), hit
 
 
+def check_duplicate_fragment(live, network):
+    """A clear repeated passage can show a preview, never force a position."""
+    from unittest.mock import patch
+    import numpy as np
+    first, other = "The blue folder is on the desk.", "Plants are green today."
+    f = live.Follower(network, [(row, None) for row in [other, first, other, first]])
+    labels = f.lines[1][2][:14]
+    frames = np.arange(16, 43, 2)
+    raw = np.full((47, 32), -8., dtype=np.float32)
+    raw[:, 0] = 0
+    raw[frames, labels] = 8
+    with patch.object(live, 'emissions', return_value=raw):
+        result = f.push(np.full(15360, .01, dtype=np.float32), 16000, 22.96)
+        assert result == {'provisional': 1}, result
+        assert f.recent is None and not f.history and not f.probes
+    tied = live.Follower(network, [(s, None) for s in (first, first, first.replace('desk', 'table'))])
+    assert tied.duplicate_fragment(labels, frames, raw, 320) is None
+    assert f.duplicate_fragment(labels, frames, np.zeros_like(raw), 320) is None
+
+
 def check_cold_join(live, network):
     # A live reader can open after the first several words. The part heard
     # is enough to locate the line, but cannot supply its missing onset.
@@ -117,6 +137,107 @@ def check_cold_join(live, network):
     tied = live.Follower(network, [(s, None) for s in (rows[1], twin)])
     assert tied.recent_line(tied.lines[0][2][-15:]) is None
     assert tied.interior is None
+
+    # Six clear letters can locate an interior before a full alignment.
+    # A rival, low confidence or a long unsupported gap blocks the hint.
+    import numpy as np
+    from unittest.mock import patch
+    rows = ["Modern jazz", "Open curtains", "Look at thunder clouds"]
+    follower = live.Follower(network, [(s, None) for s in rows])
+    from acoustic import Reading
+    follower.pcm = np.ones(16000, dtype=np.float32)
+    reading = Reading(22300, 7, -3., False)
+    assert follower.conflicting_prefix(np.array([5, 15, 22, 30, 35]), 160, 23., reading)
+    assert not follower.conflicting_prefix(np.array([3, 6, 30, 35]), 160, 23., reading)
+    assert not follower.conflicting_prefix(np.array([25, 30, 35]), 160, 23., reading)
+    follower.reset()
+    fragment = follower.opening_tokens[2][6:12]
+    frames = np.arange(18, 42, 4)
+    scores = np.full((46, 32), -10., dtype=np.float32)
+    scores[:, 0] = 0
+    scores[frames, fragment] = 10.
+    assert follower.cold_fragment(fragment, frames, scores, 160) == 2
+    assert follower.cold_fragment(fragment, frames, np.zeros_like(scores), 160) is None
+    assert follower.cold_fragment(fragment, np.r_[1, frames[1:]], scores, 160) is None
+    tied = live.Follower(network, [(s, None) for s in rows + ["Rolling thunder"]])
+    assert tied.cold_fragment(fragment, frames, scores, 160) is None
+    # During a long musical gap a mistaken cursor can also move the
+    # decoder's search floor. A second adjacent phrase must still work.
+    after = live.Follower(network, [(s, None) for s in rows])
+    def cursor(row, end):
+        after.recent = (row, end)
+        return {"line": row}
+
+    block = np.ones(7680, dtype=np.float32)
+    with patch.object(live, 'emissions', return_value=scores), \
+            patch.object(after.ranker, 'evaluate', return_value={}), \
+            patch.object(after, '_cursor', side_effect=lambda *args: cursor(target, args[-1])):
+        after.recent = (0, 1.)
+        target = 2
+        assert after.push(block, 16000, 10.) is None
+        assert after.push(block, 16000, 10.48) is None and after.recent == (0, 1.)
+        target = 1
+        assert after.push(block, 16000, 10.96) == {"line": 1}
+        assert after.pending_jump is None
+        after.reset()
+        after.recent = (0, 1.)
+        target = 2
+        after.push(block, 16000, 10.)
+        assert after.push(block, 16000, 10.48) is None
+        assert after.push(block, 16000, 10.96) == {"line": 2}
+        assert after.recent == (2, 10.96)
+    # A soft continuation across a long instrumental must see a fresh
+    # burst. The old three letters are still in the overlapping window.
+    after.reset()
+    after.recent = (0, 1.)
+    stale = np.full((96, 32), -10., dtype=np.float32)
+    stale[:, 0] = 0
+    stale[[3, 6, 9], [7, 8, 9]] = 10
+    with patch.object(live, 'emissions', return_value=stale), \
+            patch.object(after.ranker, 'evaluate', return_value={}), \
+            patch.object(after.ranker, 'continuation', return_value=1) as soft:
+        assert after.push(block, 16000, 10.) is None
+        assert after.push(block, 16000, 10.48) is None
+        assert after.recent == (0, 1.) and not soft.called
+        stale[[85, 88, 91], [7, 8, 9]] = 10
+        assert after.push(block, 16000, 10.96) == {"line": 1}
+        assert soft.called
+    with patch.object(live, 'emissions', return_value=scores):
+        packet = np.ones(3840, dtype=np.float32)
+        assert follower.push(packet, 16000, 22.24) is None
+        assert follower.push(packet, 16000, 22.48) == {"line": 2}
+        assert follower.recent == (2, 22.48)
+        assert not follower.history
+    # A weak first prefix gets a different view of the next block. A
+    # discontinuity must discard that vote, including the stride choice.
+    follower.reset()
+    follower.adjustable = True
+    blank = np.full_like(scores, -10.)
+    blank[:, 0] = 0.
+    with patch.object(live, 'emissions', return_value=blank) as probe:
+        assert follower.push(packet, 16000, 22.24) is None
+        assert follower.push(packet, 16000, 22.48) is None
+        follower.ranker.cold_vote = (2, 22.04, 22.48, 6, 1., .75)
+        assert follower.push(packet, 16000, 22.72) is None
+        assert follower.push(packet, 16000, 12.24) is None
+        assert follower.ranker.cold_vote is None
+        assert follower.push(packet, 16000, 12.48) is None
+        assert follower.push(packet, 16000, 12.72) is None
+        assert [call.kwargs['hop'] for call in probe.call_args_list] == [160, live.HOP, 160, 160]
+    # Discard old backing audio when the previous phrase no longer guides
+    # alignment, then allow the next word to accumulate normal context.
+    follower.reset()
+    follower.windows = 20
+    follower.recent = (0, 20. - live.MAX_PICKUP_GAP)
+    follower.pcm = np.ones(2 * live.SR, dtype=np.float32)
+    with patch.object(live, 'emissions', return_value=blank):
+        assert follower.push(packet, live.SR, 20.) is None
+        assert len(follower.pcm) == round(2.24 * live.SR)
+        assert follower.push(packet, live.SR, 20.24) is None
+        assert len(follower.pcm) == round(1.68 * live.SR)
+        follower.recent = (1, 20.24)
+        assert follower.push(packet, live.SR, 20.48) is None
+        assert len(follower.pcm) == round(1.92 * live.SR)
 
 
 def check_dense_recovery(live, network):
@@ -256,6 +377,19 @@ def check_acoustic_openings(live):
 
     ids = list(range(5, 21))
     lines = [(0, "", ids, []), (1, "", ids[::-1], [])]
+    short = [(2, "", ids[:9], []), (7, "", ids[::-1], [])]
+    cold = VocalRanker(short)
+    masked = ids[:3] + ids[4:9]
+    assert cold.cold_prefix(masked[:5], 22.04, 22.48) is None
+    assert cold.cold_prefix(masked, 22.06, 22.72) == 2
+    cold.reset()
+    assert cold.cold_prefix(masked, 22.06, 22.72) is None
+    assert cold.cold_prefix(masked, 22.36, 22.96) is None
+    assert cold.cold_prefix(masked, 22.36, 24.00) is None
+    ambiguous = VocalRanker(short + [(8, "", ids[:9], [])])
+    for t in (22.48, 22.72):
+        assert ambiguous.cold_prefix(masked, 22.03, t) is None
+    assert VocalRanker(short * 129).cold_prefix(ids, 22.1, 22.9) is None
     for step in (.01, .02):
         ranker = VocalRanker(lines)
         scores = np.full((round(1.92 / step), 32), -8, dtype=np.float32)
@@ -297,6 +431,14 @@ def check_acoustic_openings(live):
     assert copies.refrain((1, 10.8), clip, 10, 10.9, .01, [10400]) is None
     assert copies.refrain((0, 9.), clip, 10, 10.9, .01, [10400]) is None
     assert not copies.evaluate(clip, .01, 10., 10.9).get(2)
+    # A drum hit over a low-probability first consonant within another
+    # word must not promote a five-letter snatch to the next chorus.
+    short = clip[:82].copy()
+    short[60:, 5:] = -10.
+    short[40, 0] = 12.
+    assert copies.refrain((1, 9.), short, 10, 10.82, .01, [10400]) == 2
+    short[28:36:2, 30] = 10.
+    assert copies.refrain((1, 9.), short, 10, 10.82, .01, [10400]) is None
 
     # A contradictory opening may locate the cursor, but cannot retime it.
     ranker = VocalRanker(lines)
@@ -305,6 +447,144 @@ def check_acoustic_openings(live):
     ranker.reset()
     assert ranker.refine(None, {0: Reading(1230, 10, 1, False)}, 2.48, 0) is None
     assert not ranker.pending
+
+    # At a cold join there is no evidence favouring row zero. A single
+    # distinctive hint is enough anywhere, but ties must remain unresolved.
+    hint = Reading(21740, 10, 3.35, False, cursor=True)
+    for row in (0, 2):
+        assert ranker.refine(None, {row: hint}, 22.48, 0) == {"line": row}
+    assert ranker.refine(None, {0: hint, 2: hint}, 22.48, 0) is None
+    assert ranker.refine(None, {2: hint._replace(score=-1.3)}, 22.48, 0) is None
+    certain = Reading(21500, 10, 4, False)
+    assert ranker.refine(None, {0: hint, 2: certain}, 22.48, 0) == {"line": 2, "start": 21500}
+
+
+def check_continuation():
+    """Recover a masked continuation without manufacturing a seek target."""
+    import numpy as np
+    from acoustic import VocalRanker
+    from singing.align import TOKENS
+
+    seq = list(range(5, 21))
+    rows = [(0, "", seq[::-1], []), (1, "", seq, [])]
+    ranker = VocalRanker(rows)
+    clip = np.full((106, 32), -10., dtype=np.float32)
+    clip[:, 0] = 0
+    for i, token in enumerate(seq[:9]):
+        clip[40 + 4*i, token] = 10.
+    # Both paths need the same opening and new evidence in the later
+    # packet. Replaying an old word or seeking cannot complete a vote.
+    assert ranker.corroborate((0, 29.), clip[:58], 30.58, .01) is None
+    assert ranker.corroborate((0, 29.), clip[:80], 30.8, .01) == 1
+    ranker.reset()
+    assert ranker.corroborate((0, 29.), clip[:80], 30.8, .01) is None
+    assert ranker.corroborate((0, 29.), clip, 31.06, .01) is None
+    ranker.reset()
+    assert ranker.corroborate((0, 29.), clip[:58], 30.58, .01) is None
+    assert ranker.corroborate((0, 29.), clip[:80], 30.96, .01) is None
+    ranker.reset()
+    # The outgoing phrase was heard thirty seconds ago. Require agreeing
+    # evidence, and never remember a vote across a seek.
+    assert ranker.continuation((0, 1.), clip[:90], 30., 30.9, .01) is None
+    ranker.reset()
+    assert ranker.continuation((0, 1.), clip, 30., 31.06, .01) is None
+    ranker.reset()
+    assert ranker.continuation((0, 1.), clip[:90], 30., 30.9, .01) is None
+    assert ranker.continuation((0, 1.), clip, 30., 31.06, .01) == 1
+
+    # Cropping the context may lower the score of the second observation.
+    # It can still corroborate a strong entrance by adding a new letter.
+    from unittest.mock import patch
+
+    def vote(strength, count, span):
+        features = np.zeros((1, 21))
+        features[0, [0, 1, 2, 8, 11, 13]] = [strength, 1.2, 1., 4, span, 3]
+        return features, np.array([40]), np.array([count]), None
+
+    for count, expected in ((6, None), (7, 1)):
+        ranker.reset()
+        with patch("acoustic._openings", side_effect=[vote(3.2, 6, .4), vote(2.3, count, .56)]):
+            assert ranker.continuation((0, 29.), clip[:90], 30., 30.9, .01) is None
+            assert ranker.continuation((0, 30.9), clip, 30., 31.06, .01) == expected
+
+    # An old word can win several windows, even after a recognizable
+    # entrance. Follow the expected copy of a repeated pair, never the
+    # other occurrence or a second copy of the exact same line.
+    copies = VocalRanker([*rows, (2, "", seq[::-1], []), (3, "", seq, [])])
+    for packet in (58, 80):
+        assert copies.corroborate((0, 29.), clip[:packet], 30 + packet*.01, .01) is None
+    assert copies.continuation((0, 1.), clip, 30., 31.06, .01) is None
+    for count in (90, 106):
+        assert copies.continuation((0, 24.), clip[:count], 30., 30+count*.01, .01) is None
+    # Losing the last pair before a break must not strand the detector.
+    # The first unique phrase after that pair needs both of its own votes.
+    missed = VocalRanker([(i, "", seq[::-1], []) for i in range(3)] + [(3, "", seq, [])])
+    assert missed.continuation((0, 1.), clip[:90], 30., 30.9, .01) is None
+    assert missed.continuation((0, 1.), clip, 30., 31.06, .01) == 3
+    missed.reset()
+    for count in (90, 106):
+        assert missed.continuation((0, 29.), clip[:count], 30., 30+count*.01, .01) is None
+    for i in (0, 2):
+        assert copies.continuation((i, 29.), clip[:90], 30., 30.9, .01) is None
+        assert copies.continuation((i, 30.9), clip, 30., 31.06, .01) == i+1
+    # The second packet crosses the context boundary. Only an onset
+    # already heard inside the window can carry across the cutoff.
+    for drift, expected in ((0, 1), (.16, None)):
+        copies.reset()
+        assert copies.continuation((0, 27.2), clip[:90], 30., 30.9, .01) is None
+        assert copies.continuation((0, 27.2), clip, 30.+drift, 31.06+drift, .01) == expected
+    adjacent = VocalRanker([*rows, (2, "", seq, [])])
+    for count in (90, 106):
+        assert adjacent.continuation((1, 29.), clip[:count], 30., 30+count*.01, .01) is None
+
+    # Ambiguous vowels and consonants may corroborate an established run
+    # but cannot acquire a new one after a break.
+    for i, token in enumerate("EDEOMEHZL"):
+        clip[40 + 4*i, seq[i]] = -10.
+        clip[40 + 4*i, TOKENS.index(token)] = 10.
+    for stamp, expected in ((29., 1), (1., None)):
+        ranker.reset()
+        assert ranker.continuation((0, stamp), clip[:90], 30., 30.9, .01) is None
+        assert ranker.continuation((0, stamp), clip, 30., 31.06, .01) == expected
+
+    # A regular slow passage can outlast the local window. Spacing
+    # alone, silence and a stale interval after reset must not advance.
+    slow = VocalRanker([(0, "", list(range(21, 32)), []), (1, "", seq[::-1], []), (2, "", seq, [])])
+    quiet = np.zeros_like(clip)
+    quiet[:, 0] = 10
+    assert slow.continuation((0, 22.9), quiet, 22., 23.06, .01) is None
+    assert slow.continuation((1, 26.9), quiet, 29.8, 30.86, .01) is None
+    assert slow.continuation((1, 26.9), clip[:90], 30., 30.9, .01) is None
+    assert slow.continuation((1, 26.9), clip, 30., 31.06, .01) == 2
+    slow.reset()
+    for count in (90, 106):
+        assert slow.continuation((1, 26.9), clip[:count], 30., 30+count*.01, .01) is None
+
+    # A masked vowel can truncate the exact match after three letters.
+    # Strong phonetic continuations can extend that seed, but a weak
+    # splice inside another word cannot establish position after a rest.
+    def rejoin(heard, *, rival="RUNNINGLATE", stamp=1., noise=False, shift=0):
+        lines = [(i, "", [TOKENS.index(c) for c in word], [])
+                 for i, word in enumerate((rival, "PLAYINGDEEP"))]
+        decoder = VocalRanker(lines)
+        for size, offset in ((82, 0), (96, shift)):
+            scores = np.full((size, len(TOKENS)), -10., dtype=np.float32)
+            scores[:, 0] = 0.
+            for j, letter in enumerate(heard):
+                scores[40 + offset + 4*j, TOKENS.index(letter)] = 10.
+            if noise:
+                scores[28:36:2, TOKENS.index("M")] = 10.
+                scores[44:56:4, 0] = 12.
+            result = decoder.continuation((0, stamp), scores, 30., 30. + size*.01, .01)
+            if size == 82:
+                assert result is None
+        return result
+
+    assert rejoin("PLAIOMKTIP") == 1
+    assert rejoin("PLAIOMKTIP", shift=10) is None
+    assert rejoin("PLAYINGDEP", shift=14) == 1
+    assert rejoin("PLAYINGDEEP", noise=True) is None
+    assert rejoin("PLAYINGDEEP", rival="PLAYUNGDEEP", stamp=29.) == 1
 
 
 def check_transitions(live):
@@ -394,6 +674,19 @@ def check_transitions(live):
         assert not ranker.evaluate(sparse, step, 0, 1.56, 0)[1].cursor
         assert not ranker.evaluate(sparse, step, .04, 1.60, 0)[1].cursor
 
+        # An isolated, unique five-letter word can arrive between waveform
+        # attacks. It is only a display hint beside an established row.
+        isolated = np.full((round(1.2 / step), 32), -10., dtype=np.float32)
+        isolated[:, 0] = 0
+        for k, token in enumerate(second[:5]):
+            isolated[round((.9 + k * .05) / step), token] = 10
+        ranker.reset()
+        assert not ranker.evaluate(isolated, step, 0, 1.2)[1].cursor
+        ranked = ranker.evaluate(isolated, step, 0, 1.2, 0)
+        assert ranker.refine(None, ranked, 1.2, 0) == {"line": 1}
+        embedded = VocalRanker([(0, "", first + second[:5], []), rows[1]])
+        assert not embedded.evaluate(isolated, step, 0, 1.2, 0)[1].cursor
+
     embedded = VocalRanker([(0, "", first, []), (1, "", first[3:12] + second, [])])
     assert 1 in embedded.ambiguous
     assert embedded.refine({"line": 1, "start": 960}, {}, 1.44, 0) == {"line": 1}
@@ -433,9 +726,59 @@ def check_matches(target):
     mix[8000:] = .1
     assert any(abs(t - 3500) <= 8 for t in live.attacks(mix, 4))
     check_acoustic_openings(live)
+    check_continuation()
     check_transitions(live)
     blocks = synthetic()
     network = live.network()
+
+    # A confident first word can confirm the preview. The same fragment
+    # on a mid-track join, in noise or with a competing prefix cannot.
+    cold = live.Follower(network, [("Bright glass", None), ("Open wide", None)])
+    cold.pcm = np.zeros(7680, dtype=np.float32)
+    prefix = cold.opening_tokens[0][:3]
+    at = np.array([10, 21, 34])
+    scores = np.zeros((48, 32), dtype=np.float32)
+    assert not cold.immediate_opening(prefix, at, scores, 160, .48)
+    scores[at, prefix] = 10
+    assert cold.immediate_opening(prefix, at, scores, 160, .48)
+    assert not cold.immediate_opening(prefix[::-1], at, scores, 160, .48)
+    assert not cold.immediate_opening(prefix, at, scores, 160, 12.48)
+    shared = live.Follower(network, [("Bright glass", None), ("Bright sky", None)])
+    shared.pcm = cold.pcm
+    assert not shared.immediate_opening(prefix, at, scores, 160, .48)
+
+    # One mistaken phrase may win several overlapping reads. It must
+    # never advance the search floor past a still-usable earlier anchor.
+    skip = live.Follower(network, [(s, None) for s in FAST])
+    skip.recent = (0, 1.2)
+    def distant(*_):
+        skip.recent = (7, 1.6)
+        return {"line": 7, "start": 1090, "anchor": [0, 140]}
+
+    with patch.object(live, 'emissions', return_value=np.eye(16, 32, dtype=np.float32)), \
+            patch.object(skip, '_cursor', side_effect=distant), \
+            patch.object(skip.ranker, 'evaluate', return_value={}):
+        assert skip.push(np.ones(16000, dtype=np.float32), 16000, 1.6) == {"line": 0, "start": 140}
+        assert skip.recent[0] == 0
+        skip.reset()
+        # Within two seconds eight short rows could be plausible. These
+        # long rows cannot fit even at one letter per native frame.
+        assert skip.push(np.ones(16000, dtype=np.float32), 16000, 2.) == {"line": 0, "start": 140}
+        assert skip.recent == (0, 2.)
+        skip.reset()
+        assert skip.push(np.ones(16000, dtype=np.float32), 16000, 21.6)["line"] == 7
+
+    # A weak four-letter pickup is useful in rapid speech. After a gap
+    # a drum attack produced exactly this kind of isolated cursor vote.
+    from acoustic import Reading
+    for last, expected in ((1., None), (3.6, {"line": 2})):
+        skip.reset()
+        skip.recent = (1, last)
+        weak = Reading(3720, 4, -3.4, False, cursor=True)
+        with patch.object(live, 'emissions', return_value=np.eye(16, 32, dtype=np.float32)), \
+                patch.object(skip, '_cursor', return_value=None), \
+                patch.object(skip.ranker, 'evaluate', return_value={2: weak}):
+            assert skip.push(np.ones(16000, dtype=np.float32), 16000, 4.) == expected
 
     # A complete phrase must not tie with the following row just because
     # the two are adjacent in the decoder's flat token array.
@@ -546,6 +889,7 @@ def check_matches(target):
     check_shifted_phrases(live, network)
     check_fast_phrases(live, network)
     check_cold_join(live, network)
+    check_duplicate_fragment(live, network)
     check_dense_recovery(live, network)
 
 

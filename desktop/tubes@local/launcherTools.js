@@ -2,13 +2,14 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {led} from './display.js';
+import {focusMinutes} from './calculator.js';
 
 // Local actions only. The text in the search field never becomes a command.
 const tools = [
     ['calculator', 'Calculate', 'Quick calculator', 'calculator math percent ='],
     ['units', 'Convert', 'Unit converter', 'units temperature mass speed'],
     ['system', 'System', 'System monitor', 'monitor cpu gpu memory ram temperature'],
-    ['timer', 'Focus timer', 'Open the focus timer', 'pomodoro clock countdown'],
+    ['timer', 'Focus timer', 'Open timer or type “timer 15m”', 'pomodoro clock countdown'],
     ['mail', 'Inbox', 'Notification inbox', 'messages history'],
     ['calendar', 'Calendar', 'Open the calendar', 'date month week'],
     ['music', 'Player', 'Media controls', 'music audio'],
@@ -38,6 +39,58 @@ export function getTools(owner, visitors = false) {
             key: [name, symbol, detail, tags].join(' ').toLowerCase(),
             action: visitors ? tags : symbol === 'quiet' ? (active ? 'Allow' : 'Mute') : 'Open'};
     });
+}
+
+// A typed duration is a preview. Only activation changes the island timer.
+export function focusTools(drawer, term) {
+    const match = /^(?:timer|focus)(?:\s+(.+))?$/.exec(term);
+    if (!match) return null;
+    const arg = match[1] ?? '';
+    const open = {symbol: 'timer', title: 'Focus timer', action: 'Open',
+        detail: 'Open timer or type “timer 15m”'};
+    const minutes = focusMinutes(arg);
+    const request = ['pause', 'resume', 'cancel'].includes(arg);
+    if (arg && !minutes && !request && !/^\d/.test(arg)) return null;
+    if (arg && !minutes && !request)
+        return [{...open, detail: 'Use 1–120 whole minutes'}];
+    if (drawer.remaining || drawer.deadline) {
+        const running = !!drawer.deadline;
+        const toggle = running ? 'Pause' : 'Resume';
+        const controls = [
+            {symbol: running ? 'pause' : 'play', title: toggle, action: toggle,
+                timerVerb: toggle.toLowerCase(), detail: toggle + ' focus timer'},
+            {symbol: 'stop', title: 'Cancel', action: 'Cancel',
+                timerVerb: 'cancel', detail: 'Cancel focus timer'},
+        ];
+        const control = controls.find(item => item.timerVerb === arg);
+        if (control) return [control];
+        open.detail = running ? 'Focus timer already running' : 'Focus timer paused';
+        return [open, ...controls];
+    }
+    if (request) return [{...open, detail: 'No active focus timer'}];
+    const canStart = n => drawer.clock.is_writable('timer-minutes') || n === drawer.clock.get_int('timer-minutes');
+    const start = n => ({symbol: 'timer', title: n + ' min', detail: 'Set and start a ' + n + ' min focus timer',
+        action: 'Start', timerVerb: 'start', minutes: n});
+    if (minutes) return canStart(minutes) ? [start(minutes)] : [{...open, detail: 'Timer length is locked'}];
+    return [open, ...[5, 15, 25, 50].filter(canStart).map(start)];
+}
+
+export function runFocus(drawer, item) {
+    // A timer can expire while the launcher is open. Never turn a stale
+    // pause or resume into a fresh countdown, or overwrite a running one.
+    const {timerVerb, minutes} = item;
+    if (timerVerb === 'start') {
+        if (drawer.deadline || drawer.remaining) return false;
+        if (drawer.clock.get_int('timer-minutes') !== minutes &&
+            !drawer.clock.set_int('timer-minutes', minutes)) return false;
+        drawer.toggleTimer();
+    } else if (timerVerb === 'cancel' && (drawer.deadline || drawer.remaining)) {
+        drawer.stopTimer();
+    } else if ((timerVerb === 'pause' && drawer.deadline) ||
+        (timerVerb === 'resume' && !drawer.deadline && drawer.remaining)) {
+        drawer.toggleTimer();
+    } else return false;
+    return true;
 }
 
 export function runTool(owner, symbol) {
@@ -88,6 +141,7 @@ const masks = {
 };
 
 export function toolIcon(item) {
+    if (item.minutes) return timerDial(item.minutes);
     const rows = masks[item.symbol];
     if (!rows) return led(item.symbol, 30, item.active);
     const node = new St.DrawingArea({x_align: Clutter.ActorAlign.CENTER,
@@ -104,6 +158,35 @@ export function toolIcon(item) {
                 }
             });
             cr.fill();
+        } finally {
+            cr.$dispose();
+        }
+    });
+    return node;
+}
+
+// One turn per hour. The hand and lit dots distinguish the presets
+// before reading a label, without another clock or animation source.
+function timerDial(minutes) {
+    const node = new St.DrawingArea({x_align: Clutter.ActorAlign.CENTER,
+        y_align: Clutter.ActorAlign.CENTER, style: 'width: 36px; height: 36px;'});
+    node.connect('repaint', () => {
+        const cr = node.get_context();
+        try {
+            const [w, h] = node.get_surface_size();
+            cr.translate(w / 2, h / 2);
+            cr.scale(w / 36, h / 36);
+            const dot = (angle, distance, radius) => {
+                cr.arc(Math.sin(angle) * distance, -Math.cos(angle) * distance, radius, 0, 2 * Math.PI);
+                cr.fill();
+            };
+            const step = Math.PI / 30;
+            for (let i = 0; i < 60; i += 3) {
+                cr.setSourceRGBA(.97, .96, .93, i < minutes ? 1 : .34);
+                dot(i * step, 15, i % 15 ? 1.2 : 1.65);
+            }
+            cr.setSourceRGB(1, .28, .24);
+            for (let r = 0; r <= 12; r += 4) dot(minutes * step, r, r ? 1.35 : 2);
         } finally {
             cr.$dispose();
         }

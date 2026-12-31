@@ -129,15 +129,16 @@ export class BannerMotion {
         try {
             const [w,h]=a.get_surface_size();
             const s=St.ThemeContext.get_for_stage(global.stage).scale_factor;
-            const top=9*s;
+            const top=this.owner.panelSize.top*s;
+            const pill=this.owner.panelSize.pill*s;
             if (w<2 || h<top+2) return;
             const q=this.q;
             const spread=ease(q,.04,.64);
             const grow=ease(q,.08,.77);
             const width=Math.min(w,this.startWidth+(w-this.startWidth)*spread);
-            const height=Math.min(h-top,36*s+(h-top-36*s)*grow);
+            const height=Math.min(h-top,pill+(h-top-pill)*grow);
             const l=(w-width)/2+.5,r=w-l,y=top+.5,b=top+height-.5;
-            const radius=Math.min((height-1)/2,(18+11*spread)*s);
+            const radius=Math.min((height-1)/2,pill/2+(29*s-pill/2)*spread);
             const pi=Math.PI;
             cr.arc(r-radius,y+radius,radius,-pi/2,0);
             cr.arc(r-radius,b-radius,radius,0,pi/2);
@@ -161,7 +162,7 @@ export class BannerMotion {
             }
             const travel=ease(q,.14,.61);
             const cx=w/2+(destX-w/2)*travel;
-            const cy=top+18*s+(destY-top-18*s)*travel;
+            const cy=top+pill/2+(destY-top-pill/2)*travel;
             const pitch=(2.25+.48*Math.sin(pi*travel))*s;
             for (let x=-4;x<=4;x++) {
                 const step=Math.abs(x);

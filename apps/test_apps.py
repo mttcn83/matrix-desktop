@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clock import Stopwatch, duration, get_zones, offset
-from notes import Notebook, next_task, note_title
+from notes import Gtk, Notebook, next_task, note_title, text_matches
 
 
 class NotebookTests(unittest.TestCase):
@@ -54,6 +54,19 @@ class NotebookTests(unittest.TestCase):
         self.assertEqual(next_task('    [X] go'), '    [ ] go')
         self.assertEqual(next_task(next_task('    [ ] go')), '    [ ] go')
         self.assertEqual(note_title('', '\nFirst line\nSecond'), 'First line')
+
+    def test_find_offsets_and_literal_terms(self):
+        body = Gtk.TextBuffer()
+        body.set_text('Straße + STRASSE\n☐ Straße\n100% [x] .*')
+        self.assertEqual(list(text_matches(body, 'strasse')), [(0, 6), (9, 16), (19, 25)])
+        self.assertEqual(list(text_matches(body, '.*')), [(35, 37)])
+        self.assertFalse(list(text_matches(body, '')))
+        self.assertFalse(list(text_matches(body, 'missing')))
+        body.set_text('aAaAa')
+        self.assertEqual(list(text_matches(body, 'aa')), [(0, 2), (2, 4)])
+        body.set_text('sß')
+        self.assertEqual(list(text_matches(body, 's')), [(0, 1)])
+        self.assertEqual(list(text_matches(body, 'ss')), [(1, 2)])
 
 
 class ClockTests(unittest.TestCase):
