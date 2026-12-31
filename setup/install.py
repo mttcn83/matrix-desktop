@@ -89,6 +89,7 @@ class Plan:
         if profile == 'shell' and ('shell' not in self.selected or not self.selected <= SHELL_COMPONENTS):
             raise ValueError('Shell Only requires the Matrix desktop and excludes standalone apps.')
         self.setup_profile = profile
+        self.updating = False
         self.home = Path.home()
         self.data = Path(os.getenv('XDG_DATA_HOME') or self.home/'.local/share')
         self.config = Path(os.getenv('XDG_CONFIG_HOME') or self.home/'.config')
@@ -500,11 +501,19 @@ def install_extensions(plan, tx, progress, edits=()):
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'gschemas.compiled'))
         shutil.copyfile(DESKTOP/'COPYING', target/'COPYING')
         run('glib-compile-schemas', '--strict', target/'schemas')
+    if plan.updating:
+        return
     # Ubuntu enables its dock in the session mode even on a new profile.
     # Keep the other session extensions and back up both lists for rollback.
     matrix_dock = False
     if 'shell' in plan.selected:
         shell = 'org.gnome.shell.extensions.tubes'
+        folder = plan.extensions/EXTENSIONS['shell']
+        if (not tx.paths[folder] and (other := distro.active_dock()) and
+                local_settings(folder).get_user_value('dock-enabled') is None and
+                not any(s == shell and k == 'dock-enabled' for s, k, _, _ in edits)):
+            progress(f'Kept {other}. Enable the Matrix dock later in Matrix Settings.')
+            tx.set(shell, 'dock-enabled', 'false')
         matrix_dock = tx.gsettings('get', shell, 'dock-enabled') == 'true'
         # The tour is staged until the new schemas exist. Honor an explicit
         # opt-out before changing the session's enabled extension lists.
@@ -523,8 +532,7 @@ def install_extensions(plan, tx, progress, edits=()):
             disabled = set(after)
         else:
             if matrix_dock:
-                docks = {'dash-to-dock@micxgx.gmail.com': 'Dash to Dock',
-                         'dash-to-panel@jderose9.github.com': 'Dash to Panel'}
+                docks = distro.DOCKS
                 for addon in set(before).difference(disabled):
                     if addon in docks:
                         progress(f'Kept {docks[addon]} enabled. To use it alone, switch off Matrix dock in Matrix Settings.')
@@ -565,6 +573,56 @@ def install(selected: set[str], progress, edits=(), *, profile='full') -> str | 
     plan.manifest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with uninstall.exclusive(plan.manifest.parent):
         return _install(plan, progress, edits)
+
+
+def upgrade(current, progress):
+    """Refresh only tools managed by Setup. Leave GNOME preferences alone."""
+    if os.geteuid() == 0:
+        raise ValueError('Update from your desktop account.')
+    plan = Plan({'shell'})
+    root = plan.manifest.parent
+    uninstall.safe(root)
+    if not (root/uninstall.INDEX).is_file():
+        raise ValueError('This copy needs Matrix Setup. Run the installer once before updating here.')
+    with uninstall.exclusive(root):
+        records = uninstall.read_index(root)['files']
+        shell = plan.extensions/EXTENSIONS['shell']
+        uninstall.safe(plan.tour_profile)
+        profile = plan.tour_profile.read_text().strip()
+        if profile not in ('full', 'shell') or str(plan.tour_profile) not in records or str(shell) not in records:
+            raise ValueError('Unknown installation. Open Matrix Setup to choose your edition.')
+        version = json.loads((shell/'metadata.json').read_text())['version-name']
+        target = json.loads((DESKTOP/EXTENSIONS['shell']/'metadata.json').read_text())['version-name']
+        if version != current or version_number(target) <= version_number(current):
+            raise ValueError('Matrix has changed. Reopen Settings to check the installed version.')
+        progress('Checking your installed components')
+        paths = {
+            'shell': shell, 'shortcuts': plan.extensions/EXTENSIONS['shortcuts'], 'timing': plan.pico,
+            'wallpaper': plan.data/'backgrounds/Matrix/tubes-d.jxl',
+            'gtk': plan.config/'gtk-4.0/matrix.css', 'terminal': plan.bin/'picofetch',
+            'files': plan.runtime, 'notes': plan.data/'matrix-apps/notes.py',
+            'clock': plan.data/'matrix-apps/clock.py',
+        }
+        selected = set()
+        for name, path in paths.items():
+            if profile == 'shell' and name not in SHELL_COMPONENTS:
+                continue
+            if str(path) not in records or not path.exists():
+                continue
+            uninstall.safe(path)
+            expected = records[str(path)].get('installed')
+            if expected != uninstall.fingerprint(path, ignore_app_cache=(name == 'files')):
+                raise ValueError(f'Local changes in {path.name}. Back them up and use Matrix Setup to continue.')
+            selected.add(name)
+        plan = Plan(selected, profile=profile)
+        plan.updating = True
+        return _install(plan, progress, ())
+
+
+def version_number(tag):
+    if not re.fullmatch(r'v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}', tag):
+        raise ValueError('Unknown Matrix version.')
+    return tuple(map(int, tag[1:].split('.')))
 
 
 def folder_default_available(record):
@@ -610,7 +668,7 @@ def _install(plan, progress, edits):
                 progress('Installing Matrix Files')
                 install_files(plan, tx, tmp)
             install_extensions(plan, tx, progress, edits)
-            if 'timing' in selected and not existing_worker:
+            if 'timing' in selected and not existing_worker and not plan.updating:
                 shell = local_settings(plan.extensions/EXTENSIONS['shell'])
                 if shell.get_user_value('lyrics-local-worker') is None:
                     tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
@@ -630,7 +688,7 @@ def _install(plan, progress, edits):
                 progress('Kept the existing Fastfetch configuration')
             if any(p.parent == plan.fonts for p in plan.changes) and shutil.which('fc-cache'):
                 run('fc-cache', plan.fonts)
-            if 'wallpaper' in selected:
+            if 'wallpaper' in selected and not plan.updating:
                 uri = (plan.data/'backgrounds/Matrix/tubes-d.jxl').as_uri()
                 for key in ('picture-uri', 'picture-uri-dark'):
                     tx.set('org.gnome.desktop.background', key, repr(uri))

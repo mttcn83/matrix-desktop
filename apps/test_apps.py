@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clock import Stopwatch, duration, get_zones, offset
-from notes import Gtk, Notebook, next_task, note_title, text_matches
+from notes import Gtk, Notebook, match_position, next_task, note_title, text_matches
 
 
 class NotebookTests(unittest.TestCase):
@@ -54,6 +54,15 @@ class NotebookTests(unittest.TestCase):
         self.assertEqual(next_task('    [X] go'), '    [ ] go')
         self.assertEqual(next_task(next_task('    [ ] go')), '    [ ] go')
         self.assertEqual(note_title('', '\nFirst line\nSecond'), 'First line')
+
+    def test_find_follows_the_live_cursor_and_wraps(self):
+        matches = [(0, 4), (7, 11), (13, 17)]
+        self.assertEqual(match_position(matches, 7, (7, 11), 0), 1)
+        self.assertEqual(match_position(matches, 7, (7, 11), 1), 2)
+        self.assertEqual(match_position(matches, 7, (), 1), 1)
+        self.assertEqual(match_position(matches, 12, (), -1), 1)
+        self.assertEqual(match_position(matches, 0, (), -1), 2)
+        self.assertEqual(match_position(matches, 13, (13, 17), 1), 0)
 
     def test_find_offsets_and_literal_terms(self):
         body = Gtk.TextBuffer()

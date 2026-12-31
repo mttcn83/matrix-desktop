@@ -442,6 +442,10 @@ export class Lyrics {
             if (!this.phrases.plausible(index,now)) return;
             if (anchor && this.phrases.measure(...anchor)) this.painted=null;
             if (this.phrases.measure(index,start)) this.painted=null;
+            if (this.phrases.earlyReport(index,now)) {
+                this.tick();
+                return;
+            }
             this.phrases.heardLine(index,now);
         } else if (start!==undefined && this.liveTimes.get(index)!==start) {
             this.liveTimes.set(index,start);

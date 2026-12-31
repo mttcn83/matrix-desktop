@@ -113,6 +113,10 @@ class Preferences:
         weights = roots.parent/'lyrics/Pico-Scribe-Song/dist/song/song-v1.zst'
         self.has_bundle = self.can_stage_model and (guided or self.preview_only) and weights.is_file()
 
+        self.other_dock = distro.active_dock()
+        if (guided and self.other_dock and self.shell and not (installed/'tubes@local').exists() and
+                self.shell.get_user_value('dock-enabled') is None):
+            self.shell.set_boolean('dock-enabled', False)
         # Match the first-install default without changing a running profile.
         if guided and self.shell:
             if self.has_bundle and not self.model_available and self.shell.get_user_value('lyrics-local-worker') is None:
@@ -199,7 +203,8 @@ class Preferences:
         self.switch(group, 'island-hide-maximized', 'Hide over maximized windows',
                     'Move the pointer to the top edge to bring it back.')
         self.switch(group, 'dock-enabled', 'Matrix dock',
-                    'Turn off to use another dock. Adjust hiding and panel height in Matrix Settings.')
+                    f'{self.other_dock} is enabled. Leave this off to keep a single dock.'
+                    if self.other_dock else 'Turn off to use another dock. Adjust hiding and panel height in Matrix Settings.')
         self.switch(group, 'island-full-redraw', 'Reduce island flicker',
                     'Redrawing the full screen can use more power while the island is visible over apps.')
         return group

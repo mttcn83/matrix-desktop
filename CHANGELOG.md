@@ -1,46 +1,33 @@
 # Matrix Desktop release notes
 
-## [v1.1.0](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.1.0) · Dill Seed
+## Matrix Desktop v1.1.0 — Dill Seed
 
-**Give that chorus another spin 🎧**
+### New features
 
-Open Lyrics and **Ctrl + click a timed line**. Matrix jumps back and loops it. If the line lasts less than a second, the next line comes along for the ride. Click **A–B ×** when you’ve finally got it.
+- **Matrix Settings → Updates** checks for stable releases, shows release notes and installs verified downloads. You choose when to sign out.
+- **Panel height** adjusts the island, clock and side controls from 36 to 64 px.
+- **Intelligent autohide** adds window dodging, edge pressure, fullscreen and urgency options, and adjustable animation and reveal delays.
+- **Launcher timers** support presets, custom durations, pause, resume and cancellation. Type `timer 15m` to start a 15-minute timer.
+- **Lyrics** can repeat a timed line with Ctrl + click or Ctrl + Enter.
+- **Full edition** adds Ctrl + Shift + T to reopen closed tabs in Files and Ctrl + G to find text in the current note.
 
-We’ve opened the spice drawer. 🌶️ After **Allspice** (0.1), **Black Pepper** (0.2) and **Cardamom** (1.0), say hello to **Dill Seed**. Every 1.1.x patch keeps that name. You’ll spot it in the tour and in **About Matrix**.
+### Improvements
 
-### A little more room for your windows
+- The lyric reader checks the first audio block for an opening word and uses vocal cues to follow repeated lines after a break. Fast vocals and first plays can still drift.
+- Fresh installs keep an active Dash to Dock or Dash to Panel and leave the Matrix dock off by default.
+- Each minor series has a spice codename. All 1.1.x releases use Dill Seed.
 
-Two requests from people running Matrix on 1366×768 laptops made it into both editions. Thank you for spelling out exactly what got in the way.
+### Bug fixes
 
-- **Slide the panel down to 42 px.** The clock, buttons and text shrink together. Find **Panel height** under **Island**. You can go from 36 to 64 px or reset to 54.
-- **Let the dock dodge windows.** Try **Dock → Intelligent autohide → All windows**. Drag a window over the dock and watch it step aside. Push against the bottom edge to bring it back, or use a simple hover. You can tune the pressure, delays and animation, choose which windows count, and allow fullscreen or urgent reveals.
-- **Already happy with Dash to Dock?** Turn off **Show Matrix dock**. The island, launcher and pins stay right where you left them.
+- Fading icons no longer bypass the dock pressure setting or stay raised after a context menu closes.
+- Attached dialogs now count when the dock checks for overlapping windows.
+- Files restores closed tabs even when the location field has focus. Notes search wraps in both directions.
 
-[See the smaller panel](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/docs/screenshots/dill-seed-panel.png) · [See all the dock controls](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/docs/screenshots/dill-seed-dock.png)
+### Installation
 
-### The quickest way to give yourself a break
+[Install or upgrade to v1.1.0](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/README.md#update-matrix) · GNOME 50 and 51 · Shell build 29
 
-Type `timer 15m` in the launcher and hit Enter. The island starts counting. Try `focus 1h 15m` for a longer stretch, or type `timer` for the little dot dials. Pause, resume or cancel from the same search box. A running timer is safe from an accidental second start.
-
-![Timer presets in the launcher](https://raw.githubusercontent.com/mttcn83/matrix-desktop/rolling-v1.1.0/docs/screenshots/dill-seed-timer.png)
-
-### Two small rescues in Full
-
-**Closed the wrong Files tab?** Press **Ctrl + Shift + T**. It comes back in its old spot, with its search, navigation history, selection and scroll position. Each window remembers the last eight closed tabs until you close it.
-
-**Lost one sentence in a very long note?** Select a word and press **Ctrl + G** in Notes. Enter jumps to the next match, Shift + Enter goes back and Esc gets you writing again.
-
-### Behind the lyrics
-
-The reader now checks overlapping snippets when a syllable gets buried in the mix. It listens for a fresh vocal entrance before following a repeating pattern out of an instrumental break. Automatic timing can also correct a change in the middle of a track.
-
-There’s still work to do on quick vocals and first listens. For the best results with a matching recording, turn on **Start with matching timestamps**. The reader checks those times against the vocals. Playback stays local and the song keeps moving.
-
-### Grab Dill Seed
-
-[Install or update Matrix](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/README.md#install-everything) · Full and Shell Only · GNOME 50 and 51 · Shell build 29
-
-Choose your current edition to update, then sign out and back in. Ubuntu GNOME support remains experimental.
+Use Matrix Setup to move from an earlier release to 1.1.0. Subsequent updates are available in Matrix Settings. Ubuntu GNOME support remains experimental.
 
 ## [v1.0.1](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.0.1) · Live lyrics
 

@@ -217,6 +217,80 @@ with patch.object(uninstall, 'write_index', side_effect=OSError('simulated disk 
         self.run_cmd(self.command, '--yes')
         self.assertEqual(target.read_text(), 'my original')
 
+    def test_first_install_keeps_an_active_dock(self):
+        shell = 'org.gnome.shell'
+        before = ['dash-to-dock@micxgx.gmail.com']
+        self.settings('set',shell,'enabled-extensions',repr(before))
+        self.code("install.install({'shell'}, print)")
+        # Read with a separate process, just like Settings after the installer exits.
+        self.code("""
+cfg=install.local_settings(install.Plan({'shell'}).extensions/'tubes@local')
+assert not cfg.get_boolean('dock-enabled')
+assert cfg.set_boolean('dock-enabled',True)
+cfg.sync()
+""")
+        self.code("install.install({'shell'}, print)")
+        self.code("assert install.local_settings(install.Plan({'shell'}).extensions/'tubes@local').get_boolean('dock-enabled')")
+        self.assertEqual(self.settings('get',shell,'enabled-extensions'),repr(before+['tubes@local']))
+        self.run_cmd(self.command,'--yes')
+        self.assertEqual(self.settings('get',shell,'enabled-extensions'),repr(before))
+
+    def test_files_update_recognizes_only_generated_bytecode(self):
+        self.code("""
+from pathlib import Path
+base=Path.home()/'app'
+base.mkdir()
+(base/'browser.py').write_text('unchanged')
+expected=uninstall.fingerprint(base)
+cache=base/'__pycache__'
+cache.mkdir()
+file=cache/'browser.cpython-315.pyc'
+file.write_bytes(b'cache')
+assert uninstall.fingerprint(base,ignore_app_cache=True)==expected
+assert uninstall.fingerprint(base)!=expected
+extra=cache/'unknown.cpython-315.pyc'
+extra.write_bytes(b'private')
+assert uninstall.fingerprint(base,ignore_app_cache=True)!=expected
+extra.unlink()
+file.unlink()
+file.symlink_to(base/'browser.py')
+assert uninstall.fingerprint(base,ignore_app_cache=True)!=expected
+""")
+
+    def test_gui_update_preserves_profile_and_rolls_back(self):
+        self.code("""
+from unittest.mock import patch
+from pathlib import Path
+import shutil, json
+plan=install.Plan({'shell'})
+previous=plan.home/'previous'
+shutil.copytree(install.DESKTOP,previous)
+info=previous/'tubes@local/metadata.json'
+meta=json.loads(info.read_text())
+meta['version-name']='v0.1.0'
+info.write_text(json.dumps(meta))
+with patch.object(install,'DESKTOP',previous):
+    install.install({'shell'},print,profile='shell')
+shell=plan.extensions/'tubes@local'
+before=uninstall.fingerprint(shell)
+install.run('gsettings','set','org.gnome.desktop.interface','color-scheme','default')
+install.run('gsettings','set','org.gnome.shell','disabled-extensions',"['tubes@local']")
+for current,reason in [('v0.1.1','has changed'),('v0.1.0','restored')]:
+    with patch.object(uninstall,'write_index',side_effect=OSError('disk error')):
+        try: install.upgrade(current,print)
+        except (ValueError,RuntimeError) as err: assert reason in str(err),err
+        else: raise AssertionError('expected failure')
+        assert uninstall.fingerprint(shell)==before
+install.upgrade('v0.1.0',print)
+assert uninstall.fingerprint(shell)!=before
+assert plan.tour_profile.read_text().strip()=='shell'
+assert not plan.pico.exists() and not plan.runtime.exists() and not (plan.extensions/'shortcuts@matrix.local').exists()
+assert 'default' in install.run('gsettings','get','org.gnome.desktop.interface','color-scheme')
+assert 'tubes@local' in install.run('gsettings','get','org.gnome.shell','disabled-extensions')
+""")
+        self.run_cmd(self.command,'--yes')
+        self.assertFalse((self.data/'gnome-shell/extensions/tubes@local').exists())
+
     def test_preserve_other_docks_when_matrix_dock_is_off(self):
         shell = 'org.gnome.shell'
         docks = ['ubuntu-dock@ubuntu.com', 'dash-to-dock@micxgx.gmail.com']

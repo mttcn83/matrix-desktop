@@ -159,6 +159,20 @@ export class Launcher {
             };
             watch(this.owner.feedback.settings, 'changed::show-banners', toolsChanged);
             watch(this.owner.config, 'changed::lyrics-enabled', toolsChanged);
+            // Reuse the island's tick. Changing the footer alone keeps the
+            // current tile, keyboard focus and pointer target steady.
+            const timerChanged = () => {
+                const {drawer} = this.owner;
+                if (!drawer.remaining && this.items.some(item => item.liveTimer))
+                    this.search();
+                else if (this.items[this.selected]?.liveTimer)
+                    this.detail.text = this.timerDetail(this.items[this.selected]);
+            };
+            watch(this.owner.drawer.timerText, 'notify::text', timerChanged);
+            // A quick reopen can reverse the exit animation after an action.
+            // Rebuild the controls in case Start became Pause, or vice versa.
+            if (resume && this.items.some(item => item.timerVerb || item.liveTimer))
+                this.search();
             watch(global.display, 'window-created', () => this.deferRefresh());
             watch(global.window_manager, 'destroy', () => this.deferRefresh());
         } catch (e) {
@@ -570,6 +584,10 @@ export class Launcher {
         tile.disc.ease({translation_y: on ? -3 * this.scale : 0, duration, mode: glide});
     }
 
+    timerDetail(item) {
+        return this.owner.drawer.timerText.text + ' left · ' + item.detail;
+    }
+
     update() {
         const active = this.cells[this.selected % this.capacity];
         if (active && active !== this.active) {
@@ -590,8 +608,9 @@ export class Launcher {
         this.run.visible = !!item || !!this.friend || !!this.answer?.answer;
         this.newWindow.visible = !!app?.can_open_new_window() && this.cols > 3;
         const name = this.secret?.detail ?? (this.answer ? 'Calculator' : item?.detail ?? item?.title ?? '');
-        if (name !== this.detail.text) {
-            this.detail.text = name;
+        const detail = item?.liveTimer ? this.timerDetail(item) : name;
+        if (detail !== this.detail.text) {
+            this.detail.text = detail;
             if (this.progress === 1 && name && St.Settings.get().enable_animations) {
                 this.detail.opacity = 100;
                 this.detail.translation_y = 4 * this.scale;

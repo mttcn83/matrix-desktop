@@ -201,10 +201,12 @@ def suite():
     yield from until(lambda:w.current is b and w.tabs.get_n_pages()==1,'close tab')
     def reopen():
         assert w.key(None, Gdk.KEY_T, 0, Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK)
+    w.edit()
+    assert w.mode == 'path' and isinstance(w.get_focus(), Gtk.Editable)
     reopen()
     yield from until(lambda:w.current is not b and not w.current.loading,'reopen with Ctrl+Shift+T')
     restored = w.current
-    assert restored.loc.path == HOME/'Pictures' and not w.closed_tabs
+    assert restored.loc.path == HOME/'Pictures' and not w.closed_tabs and not w.mode
     restored.navigate(Location('search',HOME,'Notes.txt'))
     yield from until(lambda:not restored.loading and restored.store.get_n_items()==1,'search before close')
     restored.change_sort('size')

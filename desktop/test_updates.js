@@ -27,3 +27,25 @@ for (const tag of ['rolling-v1.3.0-rc1', 'https://example.invalid', 'v2.1.0suffi
     expect(rejected, tag);
 }
 print('PASS: version comparison, active, pending and disabled builds');
+
+const {releaseInfo} = await import('./tubes@local/updates.js');
+const asset = {state:'uploaded', name:'Matrix-Setup-Fedora-x86_64.tar.gz', size:62914560,
+    digest:'sha256:'+'a'.repeat(64), browser_download_url:'https://example.invalid'};
+const stable = {tag_name:'rolling-v1.1.1', draft:false, prerelease:false, assets:[asset]};
+const from = {'version-name':'v1.1.0'};
+const offered = releaseInfo(stable, from, 'fedora');
+expect(offered.digest === 'a'.repeat(64) && offered.size === asset.size, 'verified asset');
+expect(!offered.url.includes('example.invalid'), 'fixed GitHub destination');
+expect(!releaseInfo(stable, from, 'ubuntu').digest, 'missing experimental bundle');
+const experiment = {...asset, name:asset.name.replace('Fedora', 'Experimental')};
+expect(releaseInfo({...stable, assets:[asset,experiment]}, from, 'ubuntu').bundle === experiment.name, 'Ubuntu');
+for (const broken of [{size:0}, {size:300e6}, {digest:'sha256:abc'}, {state:'new'}])
+    expect(!releaseInfo({...stable,assets:[{...asset,...broken}]}, from, 'fedora').digest, 'no invalid downloads');
+expect(!releaseInfo({...stable, assets:[asset,asset]}, from, 'fedora').digest, 'ambiguous asset');
+expect(!releaseInfo(stable, {'version-name':'v1.1.1'}), 'no reinstall');
+for (const bad of [{draft:true},{prerelease:true},{tag_name:'../v2.0.0'}]) {
+    let rejected=false;
+    try { releaseInfo({...stable,...bad},from); } catch { rejected=true; }
+    expect(rejected, 'unstable or malformed release');
+}
+print('PASS: stable feeds, distro selection and update download checks');

@@ -190,6 +190,15 @@ pattern.measure(3,3120);
 check(pattern.patternBoundary(5)===Infinity,'disagreeing periods cannot establish a rhythm');
 pattern.reset();
 check(pattern.patternBoundary(4)===Infinity,'seek resets the pattern');
+const verse=new PhraseClock([4,4,3,5,4,3,4].map((n,i)=>({text:(i+' ').repeat(n)})));
+for (const [i,t] of [[0,200],[1,1600],[2,2600],[4,5800]]) verse.measure(i,t);
+verse.heardLine(5,7100);
+verse.accept(5,7100);
+check(verse.earlyReport(6,8200),'a cursor-only vote conflicting with both fits waits');
+check(!verse.earlyReport(6,8500),'a vote near the boundary is immediate');
+check(!verse.earlyReport(6,7650),'an unexpected change to a faster rhythm is immediate');
+verse.measure(6,8110);
+check(!verse.earlyReport(6,8200),'measured opening wins over both estimates');
 const section=new PhraseClock([3,3,3,6].map(n=>({text:'unit '.repeat(n)})));
 for (const [i,t] of [100,1400,2700].entries()) section.measure(i,t);
 section.accept(2,3000);
@@ -267,6 +276,27 @@ for (let t=24300;t<=27180;t+=240) slowVerse.activity(t);
 check(!slowVerse.forecast(27180,5),'a sustained syllable is not a new vocal attack');
 slowVerse.reset();
 check(!slowVerse.period && !slowVerse.entrances.size,'clear the acoustic cycle across a seek');
+const response=new PhraseClock(['Take the road','Follow the stars','A different town',
+    'One more street','Take the road','Follow the stars','The lights fade'].map(text=>({text})));
+response.period=3800;
+for (const [i,t] of [400,2250,7500,11300].entries()) {
+    response.activity(t);
+    response.heardLine(i,t+220);
+}
+response.accept(3,11520);
+response.activity(15000);
+check(response.forecast(15100,3)===4,'a supported cycle starts the returning refrain');
+response.accept(4,15100);
+for (let t=15200;t<16300;t+=300) response.activity(t);
+check(!response.forecast(17000,4),'no automatic response from the beat');
+response.activity(17080);
+check(response.forecast(17100,4)===5 && !response.times.size,
+    'only a separate vocal pickup lights the exact response');
+response.accept(5,17100);
+response.activity(18900);
+check(!response.forecast(18950,5),'the response cannot advance by itself');
+response.reset();
+check(!response.forecast(17100,4),'a seek clears every repeat cue');
 const mixed=new PhraseClock(lines);
 mixed.period=3600;
 mixed.activity(1000);

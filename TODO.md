@@ -14,6 +14,9 @@
 
 ## Dill Seed · 1.1.0
 
+- [x] Add on-demand updates to both editions. Verify the release, preserve installed components, back up replaced files and test an interrupted install.
+- [x] Recognize active third-party docks on first installation and restore default timing and pressure independently of the reveal mode.
+
 - [x] Scale the island and side controls together. Make the dock optional and support window dodging and bottom-edge reveal.
 - [x] Add launcher timers and repeat a timed lyric. Handle masked words, changed edits and re-entry after instrumental sections.
 - [x] Reopen closed tabs in Files and find text in the current note.

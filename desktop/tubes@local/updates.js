@@ -59,8 +59,29 @@ export function newerVersion(current, tag) {
     return null;
 }
 
-// This is the sole network call, made on an explicit press in Settings.
-export async function latestTag(cancel) {
+export function releaseInfo(data, local, os = GLib.get_os_info('ID')) {
+    if (!data || data.draft !== false || data.prerelease !== false || typeof data.tag_name !== 'string')
+        throw Error('No stable release');
+    const tag = data.tag_name;
+    const version = newerVersion(local['version-name'], tag);
+    if (!version) return null;
+    const bundle = 'Matrix-Setup-' + (os === 'fedora' ? 'Fedora' : 'Experimental') + '-x86_64.tar.gz';
+    const assets = data.assets?.filter(a => a.name === bundle && a.state === 'uploaded') ?? [];
+    const [asset] = assets;
+    const supported = tag === 'rolling-' + version && assets.length === 1 &&
+        Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= 256 * 1024 ** 2 &&
+        /^sha256:[0-9a-f]{64}$/.test(asset.digest);
+    return {
+        tag, version, bundle, digest: supported ? asset.digest.slice(7) : null,
+        size: supported ? asset.size : 0,
+        // A release's text is for display only. Never follow supplied URLs.
+        notes: typeof data.body === 'string' ? data.body.slice(0, 12000) : '',
+        url: 'https://github.com/' + repository + '/releases/tag/' + tag,
+    };
+}
+
+// Checking fetches metadata only. No timers and no automatic downloads.
+export async function latestRelease(local, cancel) {
     const {default: Soup} = await import('gi://Soup?version=3.0');
     const session = new Soup.Session({timeout: 10, user_agent: 'Matrix-Desktop-Update-Check'});
     const message = Soup.Message.new('GET', 'https://api.github.com/repos/' + repository + '/releases/latest');
@@ -72,6 +93,5 @@ export async function latestTag(cancel) {
     });
     if (message.status_code !== 200) throw Error('Release check failed');
     const data = JSON.parse(new TextDecoder().decode(response.get_data()));
-    if (data.draft || data.prerelease || typeof data.tag_name !== 'string') throw Error('No stable release');
-    return data.tag_name;
+    return releaseInfo(data, local);
 }

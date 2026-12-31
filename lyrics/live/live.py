@@ -417,17 +417,31 @@ class Follower:
         if silent:
             self.activity(False, len(pcm))
             return None
-        # With small blocks, hear a second 240 ms packet immediately.
-        # Keep the first coarse packet for context after a seek.
-        if len(self.pcm) < SR * (.44 if len(pcm) < .4 * SR else .6):
-            return None
+        # A full-size first packet can already contain the opening word.
+        # Only try it at the start of playback after a clean attack. Keep
+        # this cursor-only probe out of the stride schedule, since changing
+        # the next window can erase the first measured consonant.
+        short = len(self.pcm) < SR * (.44 if len(pcm) < .4 * SR else .6)
+        if short:
+            if (not self.adjustable or len(pcm) < .4 * SR or end > .75
+                    or self.windows or not self.opening_tokens.get(0)):
+                return None
+            edges = attacks(self.pcm, end)
+            if not edges:
+                return None
         try:
             scores = emissions(self.model, self.pcm, hop=hop)
-            self.windows += 1
         except ValueError:
             return None
         labels = scores.argmax(axis=1)
         frames = np.flatnonzero((labels >= 5) & (labels != np.r_[-1, labels[:-1]]))
+        if short:
+            if self.immediate_opening(labels[frames].tolist(), frames, scores, hop, end):
+                onset = 1000 * (end - (len(self.pcm) - frames[0] * hop) / SR)
+                if any(abs(edge - onset) <= 65 for edge in edges):
+                    return {"line": 0}
+            return None
+        self.windows += 1
         # Activity depends on the recent audio, independent of packet size.
         self.activity(np.count_nonzero(frames >= len(labels)-round(.48*SR/hop)) >= 3, len(pcm))
         # A very dense passage can arrive while the last slow line is

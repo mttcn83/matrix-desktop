@@ -217,6 +217,19 @@ def install_command(packages, *, interactive=False):
             *(['--no-remove'] if kind == 'apt-get' else []), 'install', *packages]
 
 
+DOCKS = {'dash-to-dock@micxgx.gmail.com': 'Dash to Dock',
+         'dash-to-panel@jderose9.github.com': 'Dash to Panel'}
+
+
+def active_dock():
+    from gi.repository import Gio
+    shell = Gio.Settings.new('org.gnome.shell')
+    if shell.get_boolean('disable-user-extensions'):
+        return None
+    enabled = set(shell.get_strv('enabled-extensions')) - set(shell.get_strv('disabled-extensions'))
+    return next((label for uuid, label in DOCKS.items() if uuid in enabled), None)
+
+
 def dock_present():
     return UBUNTU and (Path('/usr/share/gnome-shell/extensions')/UBUNTU_DOCK/'metadata.json').is_file()
 

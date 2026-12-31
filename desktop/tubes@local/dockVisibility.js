@@ -175,6 +175,10 @@ export class DockVisibility {
         const first = dock.matrixShown === undefined;
         if (dock.matrixShown === show && (!immediate || dock.visible === show)) return;
         dock.matrixShown = show;
+        // A fading dock can still pick the pointer above a window. Release
+        // the whole subtree at once so brushing a departing icon cannot
+        // bypass edge pressure or restart the reveal without an edge hit.
+        Shell.util_set_hidden_from_pick(dock, !show);
         if (show) {
             this.owner.syncDock();
             dock.show();
@@ -183,8 +187,12 @@ export class DockVisibility {
             this.owner.dockMenu?.close();
         }
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        dock.ease({opacity: show ? 255 : 0, translation_y: show ? 0 : 18 * scale,
-            duration: immediate || first ? 0 : this.animation,
+        // Reverse in place on a fast return to the edge. A two-pixel
+        // correction should not take as long as the entire reveal.
+        const opacity = show ? 255 : 0;
+        const remaining = Math.abs(dock.opacity - opacity) / 255;
+        dock.ease({opacity, translation_y: show ? 0 : 18 * scale,
+            duration: immediate || first ? 0 : Math.round(this.animation * Math.sqrt(remaining)),
             mode: show ? Clutter.AnimationMode.EASE_OUT_CUBIC : Clutter.AnimationMode.EASE_IN_QUAD,
             onComplete: () => { if (!dock.matrixShown) dock.hide(); }});
         this.recheck();

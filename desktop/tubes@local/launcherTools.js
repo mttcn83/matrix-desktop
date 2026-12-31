@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {led} from './display.js';
@@ -45,7 +46,7 @@ export function getTools(owner, visitors = false) {
 export function focusTools(drawer, term) {
     const match = /^(?:timer|focus)(?:\s+(.+))?$/.exec(term);
     if (!match) return null;
-    const arg = match[1] ?? '';
+    const arg = match[1] === 'stop' ? 'cancel' : (match[1] ?? '');
     const open = {symbol: 'timer', title: 'Focus timer', action: 'Open',
         detail: 'Open timer or type “timer 15m”'};
     const minutes = focusMinutes(arg);
@@ -57,14 +58,15 @@ export function focusTools(drawer, term) {
         const running = !!drawer.deadline;
         const toggle = running ? 'Pause' : 'Resume';
         const controls = [
-            {symbol: running ? 'pause' : 'play', title: toggle, action: toggle,
+            {symbol: running ? 'pause' : 'play', title: toggle, action: toggle, liveTimer: true,
                 timerVerb: toggle.toLowerCase(), detail: toggle + ' focus timer'},
-            {symbol: 'stop', title: 'Cancel', action: 'Cancel',
+            {symbol: 'stop', title: 'Cancel', action: 'Cancel', liveTimer: true,
                 timerVerb: 'cancel', detail: 'Cancel focus timer'},
         ];
         const control = controls.find(item => item.timerVerb === arg);
         if (control) return [control];
-        open.detail = running ? 'Focus timer already running' : 'Focus timer paused';
+        open.liveTimer = true;
+        open.detail = running ? (minutes ? 'Focus timer already running' : 'Focus timer') : 'Timer paused';
         return [open, ...controls];
     }
     if (request) return [{...open, detail: 'No active focus timer'}];
@@ -79,6 +81,10 @@ export function runFocus(drawer, item) {
     // A timer can expire while the launcher is open. Never turn a stale
     // pause or resume into a fresh countdown, or overwrite a running one.
     const {timerVerb, minutes} = item;
+    if (drawer.deadline && drawer.deadline <= GLib.get_monotonic_time()) {
+        drawer.updateTimer();
+        return false;
+    }
     if (timerVerb === 'start') {
         if (drawer.deadline || drawer.remaining) return false;
         if (drawer.clock.get_int('timer-minutes') !== minutes &&

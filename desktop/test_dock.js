@@ -59,9 +59,10 @@ print('Dock ranking, pin persistence, exclusions, privacy and limits passed');
 
 const monitor = {index: 1};
 const rect = {x: 520, y: 684, width: 326, height: 72};
-const focus = {app: 'editor'};
+const focus = {app: 'editor', get_transient_for: () => null};
 const window = (overrides = {}) => ({
     app: 'browser', get_monitor: () => 1, showing_on_its_workspace: () => true,
+    get_transient_for: () => null, is_attached_dialog: () => false,
     get_frame_rect: () => ({x: 520, y: 600, width: 500, height: 85}), ...overrides,
 });
 function dodge(mode, windows, expected, focused = focus) {
@@ -77,6 +78,12 @@ dodge('all', [crossing], true);
 dodge('focused', [window()], false);
 dodge('focused', [window({app: focus.app})], true);
 dodge('focused', [window({app: null})], false, null);
+const dialog = window({skip_taskbar: true, app: null, is_attached_dialog: () => true,
+    get_transient_for: () => focus});
+dodge('all', [dialog], true);
+dodge('focused', [dialog], true);
+dodge('focused', [dialog], false, window());
+dodge('focused', [window({app: focus.app})], true, dialog);
 dodge('maximized', [window({maximized_vertically: true})], false);
 dodge('maximized', [window({maximized_vertically: true, maximized_horizontally: true})], true);
 dodge('all', [window({minimized: true}), window({skip_taskbar: true}),

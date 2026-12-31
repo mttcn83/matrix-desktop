@@ -8,7 +8,7 @@ Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
-**New in Dill Seed** · Shrink the panel, let the dock dodge windows, type `timer 15m` in the launcher or Ctrl + click a timed lyric to hear it again. [See what’s new](CHANGELOG.md)
+**New in Dill Seed** · In-app updates, adjustable panel height, window dodging, launcher timers and lyric loops. [See what’s new](CHANGELOG.md)
 
 Each minor series gets a spice, in alphabetical order. Patches keep the same name. Look for yours in Matrix Tour and **About Matrix**.
 
@@ -49,13 +49,19 @@ Use the [same installation command](#install-everything). Setup checks dependenc
 
 Shell Only skips the file manager and terminal dependencies. On a minimal desktop with no previous folder handler to restore, Full installs Matrix Files and leaves folder preferences alone. On Tumbleweed, setup can install Python 3.14 alongside the system interpreter for audio matching. Where no compatible Python 3.12 or 3.14 environment is available, regular lyrics still work.
 
-Selecting **Matrix desktop** switches off Ubuntu Dock for your account and saves the previous extension lists in the recovery folder. To switch back, disable **Matrix · Tubes** and enable **Ubuntu Dock** in Extensions.
+Installing with **Matrix dock** enabled switches off Ubuntu Dock for your account and saves the previous extension lists in the recovery folder. To switch back, disable **Matrix · Tubes** and enable **Ubuntu Dock** in Extensions.
 
 ## Update Matrix
 
-Open **Matrix Settings → About Matrix** to compare the installed build with the active GNOME extension. Choose **Check** to look up the latest public release. Updates are manual.
+**Coming from 1.0.x or earlier?** Use the [installation command](#install-everything) once and choose your current edition. For a custom install, select the same components in [guided setup](#guided-setup). Sign out and back in to load v1.1.0.
 
-For a full installation, follow the [quick install instructions](#install-everything) again. If you installed only some components, open the matching setup archive and select them again. Setup backs up the files it replaces. Sign out and back in to load the updated GNOME extensions.
+**On v1.1.0 or later**, open **Matrix Settings → Updates**. Choose **Check** to contact GitHub. Review the release notes and size, then choose **Download & install**. You can cancel before installation begins.
+
+Matrix checks the download against the release asset’s SHA-256 digest and confirms its version. Setup backs up the files it replaces and restores them if installation fails. It keeps your edition, components and preferences. Save your work and sign out when you’re ready. The **About Matrix** section shows which build GNOME is running.
+
+The updater needs a Matrix Setup installation. If you installed a standalone extension ZIP or edited installed files, back up your edits and use the [release downloads](https://github.com/mttcn83/matrix-desktop/releases/latest) instead.
+
+[View the Updates tab](docs/screenshots/dill-seed-updates.png)
 
 ## Try it out
 
@@ -157,9 +163,9 @@ Open **Matrix Settings → Island → Panel height**. Try 42 px on a small lapto
 
 [See the panel on a 1366×768 display](docs/screenshots/dill-seed-panel.png) · [Explore the dock controls](docs/screenshots/dill-seed-dock.png)
 
-Already using Dash to Dock? Turn off **Show Matrix dock** under **Dock**. The launcher and your pins stay available. You can also turn off **Matrix dock** during guided setup or in Matrix Tour.
+Fresh installs detect enabled copies of Dash to Dock and Dash to Panel and leave **Show Matrix dock** off unless you choose otherwise. You can change this in **Matrix Settings → Dock**. The launcher and your pins stay available. You can also turn off **Matrix dock** during guided setup or in Matrix Tour.
 
-Under **Dock → Intelligent autohide**, choose which windows the dock should dodge. For example, choose **All windows** and enable **Reveal at bottom edge** to hide the dock when a window covers it and bring it back at the bottom center. [More dock options](desktop/tubes@local/NOTES.md#dock)
+Under **Dock → Intelligent autohide**, choose which windows the dock should dodge. For example, choose **All windows** and enable **Reveal at bottom edge** to hide the dock when a window covers it and bring it back at the bottom center. Use **Reset timing and pressure** to restore the defaults without changing the window mode. [More dock options](desktop/tubes@local/NOTES.md#dock)
 
 ### Pick your shortcuts
 

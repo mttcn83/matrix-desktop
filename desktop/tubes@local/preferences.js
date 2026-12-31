@@ -1,4 +1,4 @@
-import {describeBuild, latestTag, localBuild, newerVersion, releaseLabel, releases, runningBuild} from './updates.js';
+import {addUpdates} from './updatePage.js';
 import Adw from 'gi://Adw?version=1';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -77,6 +77,18 @@ function iconPicker(page,settings) {
 function dockRows(group, window, settings, toggle) {
     const enabled=toggle(group,'dock-enabled','Show Matrix dock',
         'Turning this off keeps your launcher and pins.');
+    const shell=new Gio.Settings({schema_id:'org.gnome.shell'});
+    function conflict() {
+        const others=shell.get_strv('enabled-extensions').filter(id=>!shell.get_strv('disabled-extensions').includes(id));
+        const conflict=others.includes('dash-to-dock@micxgx.gmail.com') ? 'Dash to Dock' :
+            others.includes('dash-to-panel@jderose9.github.com') ? 'Dash to Panel' : null;
+        enabled.subtitle=conflict && !shell.get_boolean('disable-user-extensions') ?
+            conflict+' is enabled. Turn off the Matrix dock to avoid overlap.' :
+            'Turning this off keeps your launcher and pins.';
+    }
+    const monitors=['enabled-extensions','disabled-extensions','disable-user-extensions']
+        .map(k=>shell.connect('changed::'+k,conflict));
+    conflict();
     const options=new Adw.ExpanderRow({title:'Intelligent autohide'});
     group.add(options);
     const modes=[
@@ -99,6 +111,7 @@ function dockRows(group, window, settings, toggle) {
         const [min,max]=settings.settings_schema.get_key(key).get_range().deep_unpack()[1].deep_unpack();
         const row=Adw.SpinRow.new_with_range(min,max,step);
         row.title=title;
+        row.digits=step===1 ? 0 : 2;
         settings.bind(key,row,'value',Gio.SettingsBindFlags.NO_SENSITIVITY);
         options.add_row(row);
         return row;
@@ -109,10 +122,34 @@ function dockRows(group, window, settings, toggle) {
     spin('dock-animation','Animation duration (s)');
     spin('dock-hide-delay','Hide delay (s)');
     const delay=spin('dock-show-delay','Show delay (s)');
+    const timings=['dock-animation','dock-hide-delay','dock-show-delay','dock-pressure-threshold'];
+    const reset=new Adw.ActionRow({title:'Reset timing and pressure',
+        subtitle:'Keep the current reveal and window settings.'});
+    const defaults=new Gtk.Button({label:'Reset',valign:Gtk.Align.CENTER});
+    reset.add_suffix(defaults);
+    reset.activatable_widget=defaults;
+    options.add_row(reset);
+    const different=k=>settings.is_writable(k) && !settings.get_value(k).equal(settings.get_default_value(k));
+    const updateReset=()=>{ defaults.sensitive=timings.some(different); };
+    const watches=timings.map(k=>settings.connect('changed::'+k,updateReset));
+    updateReset();
+    defaults.connect('clicked',()=>{
+        const before=timings.filter(different).map(k=>[k,settings.get_value(k)]);
+        for (const [key] of before) settings.reset(key);
+        const toast=new Adw.Toast({title:'Restored dock timing and pressure',button_label:'Undo'});
+        toast.connect('button-clicked',()=>{
+            for (const [key,value] of before) {
+                if (settings.get_user_value(key)===null) settings.set_value(key,value);
+            }
+        });
+        window.add_toast(toast);
+    });
     const refresh=()=>{
         options.sensitive=enabled.active;
-        fullscreen.sensitive=pressure.sensitive=delay.sensitive=reveal.active;
-        threshold.sensitive=reveal.active && pressure.active;
+        fullscreen.sensitive=reveal.active && settings.is_writable('dock-fullscreen');
+        pressure.sensitive=reveal.active && settings.is_writable('dock-pressure');
+        delay.sensitive=reveal.active && settings.is_writable('dock-show-delay');
+        threshold.sensitive=reveal.active && pressure.active && settings.is_writable('dock-pressure-threshold');
         const [key,name,description]=modes[mode.selected];
         options.subtitle=name;
         mode.subtitle=key==='edge' && !reveal.active ?
@@ -127,13 +164,18 @@ function dockRows(group, window, settings, toggle) {
     const id=settings.connect('changed::dock-dodge',read);
     window.connect('close-request',()=>{
         settings.disconnect(id);
+        for (const watch of watches) settings.disconnect(watch);
+        for (const watch of monitors) shell.disconnect(watch);
         return false;
     });
     mode.connect('notify::selected',()=>{
         // Never echo a change from a different Settings window back to
         // the backend. Its next selection may already be in flight.
         const key=modes[mode.selected][0];
-        if (settings.get_string('dock-dodge')!==key) settings.set_string('dock-dodge',key);
+        if (settings.get_string('dock-dodge')!==key) {
+            if (key==='edge' && !reveal.active && reveal.sensitive) reveal.active=true;
+            settings.set_string('dock-dodge',key);
+        }
         refresh();
     });
     for (const row of [enabled,reveal,pressure]) row.connect('notify::active',refresh);
@@ -167,7 +209,7 @@ function panelHeight(group,settings) {
     group.add(row);
 }
 
-export function fillWindow(window,settings) {
+export function fillWindow(window,settings,updateOptions) {
     const provider=new Gtk.CssProvider();
     provider.load_from_string(css);
     const display=window.get_display();
@@ -181,7 +223,7 @@ export function fillWindow(window,settings) {
     for (let i=0;i<monitors.get_n_items();i++)
         height=Math.min(height,monitors.get_item(i).get_geometry().height-132);
     window.set_default_size(610,Math.max(460,height));
-    window.search_enabled=false;
+    window.search_enabled=true;
     const icon='io.github.mttcn83.MatrixSettings';
     const page=new Adw.PreferencesPage({title:'Matrix',
         icon_name:Gtk.IconTheme.get_for_display(display).has_icon(icon) ? icon : 'preferences-system-symbolic'});
@@ -225,7 +267,7 @@ export function fillWindow(window,settings) {
     toggle(sources,'lyrics-spotify-output','Spotify desktop');
     toggle(sources,'lyrics-brave-output','Brave','Includes all audible tabs sharing the same stream.');
     toggle(sources,'lyrics-other-outputs','Other supported players','Includes Firefox, Chromium, VLC and Rhythmbox.');
-    buildRows(group('About Matrix'), window);
+    addUpdates(window,updateOptions);
     const refresh=()=>{
         lookup.sensitive=enabled.active;
         model.sensitive=present && enabled.active;
@@ -239,65 +281,4 @@ export function fillWindow(window,settings) {
         return false;
     });
     return page;
-}
-
-function buildRows(group, window) {
-    const local = localBuild();
-    const cancel = new Gio.Cancellable();
-    window.connect('close-request', () => {
-        cancel.cancel();
-        return false;
-    });
-    const status = new Adw.ActionRow({title: 'Matrix Desktop ' + releaseLabel(local),
-        subtitle: 'Checking GNOME Shell…', use_markup: false});
-    group.add(status);
-    runningBuild(local.uuid, cancel).catch(() => null).then(info => {
-        if (!cancel.is_cancelled()) status.subtitle = describeBuild(local, info);
-    });
-
-    const highlights=new Adw.ExpanderRow({title:'What’s new in '+releaseLabel(local)});
-    for (const [title,subtitle] of [
-        ['Make room on a laptop','Try 42 px under Island → Panel height. Reset brings you back to 54 px.'],
-        ['Give windows the right of way','Under Dock → Intelligent autohide, try All windows and Reveal at bottom edge.'],
-        ['Start a timer from the launcher','Type timer 15m and press Enter. Type timer again to pause or cancel it.'],
-        ['Play that line again','Ctrl + click a timed lyric to loop it. Click A–B × to stop.'],
-    ]) highlights.add_row(new Adw.ActionRow({title,subtitle,use_markup:false}));
-    group.add(highlights);
-
-    const updates = new Adw.ActionRow({title: 'Check for updates', use_markup: false,
-        subtitle: 'Contact GitHub only when you choose Check.'});
-    const check = new Gtk.Button({label: 'Check', valign: Gtk.Align.CENTER});
-    updates.add_suffix(check);
-    updates.activatable_widget = check;
-    group.add(updates);
-    let available = null;
-    check.connect('clicked', async () => {
-        if (available) {
-            const launcher = new Gtk.UriLauncher({uri: releases});
-            launcher.launch(window, cancel, (source, response) => {
-                try { source.launch_finish(response); }
-                catch {
-                    if (!cancel.is_cancelled()) updates.subtitle = 'Could not open the release page. Try again.';
-                }
-            });
-            return;
-        }
-        check.sensitive = false;
-        updates.subtitle = 'Checking GitHub…';
-        try {
-            const tag = await latestTag(cancel);
-            if (cancel.is_cancelled()) return;
-            available = newerVersion(local['version-name'], tag);
-            updates.subtitle = available ? releaseLabel(local, available) + ' is available. Review changes and downloads.' :
-                'No newer release available.';
-            check.label = available ? 'View release' : 'Check again';
-        } catch {
-            if (!cancel.is_cancelled()) {
-                updates.subtitle = 'Could not reach the release feed. Try again later.';
-                check.label = 'Retry';
-            }
-        } finally {
-            if (!cancel.is_cancelled()) check.sensitive = true;
-        }
-    });
 }

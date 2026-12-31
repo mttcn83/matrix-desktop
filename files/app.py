@@ -1,4 +1,4 @@
-#!/usr/bin/python3 -I
+#!/usr/bin/python3 -IB
 """Matrix Files, a native GTK4 file manager for GNOME."""
 import os
 import sys
@@ -403,11 +403,18 @@ class Window(Adw.ApplicationWindow, FileActions):
         if ctrl and lower in (Gdk.KEY_l, Gdk.KEY_f):
             self.edit(lower == Gdk.KEY_f)
             return True
+        # Reopening a tab is window-wide, including while typing in the
+        # location or search bar. Leave text editing shortcuts to the entry.
+        if ctrl and shift and lower == Gdk.KEY_t:
+            if alt:
+                return False
+            self.reopen_tab()
+            return True
         if isinstance(focus, Gtk.Editable):
             return False
         tab = self.current
         if ctrl:
-            actions = {Gdk.KEY_t:self.reopen_tab if shift else lambda: self.new_tab(tab.loc.path),
+            actions = {Gdk.KEY_t:lambda: self.new_tab(tab.loc.path),
                        Gdk.KEY_w:self.close_tab,
                        Gdk.KEY_n:lambda: self.ask_name('mkdir') if shift else self.get_application().window(tab.loc.path),
                        Gdk.KEY_h:self.toggle_hidden, Gdk.KEY_d:self.disks if shift else self.bookmark,

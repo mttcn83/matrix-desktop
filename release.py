@@ -50,6 +50,7 @@ def export(tree, revision):
         "desktop/tubes@local/calculator.js", "desktop/tubes@local/launcherTools.js",
         "desktop/tubes@local/visitors.js", "desktop/tubes@local/passage.js",
         "desktop/tubes@local/updates.js", "desktop/tubes@local/phraseClock.js", "lyrics/live/acoustic.py",
+        "desktop/tubes@local/updatePage.js", "desktop/tubes@local/updater.py",
         "desktop/tubes@local/overviewChord.js", "desktop/tubes@local/dock.js", "terminal/koi.py",
         "desktop/tubes@local/dockVisibility.js", "desktop/tubes@local/panelSize.js",
         "setup/io.github.mttcn83.MatrixTour.desktop", "setup/io.github.mttcn83.MatrixSettings.desktop",

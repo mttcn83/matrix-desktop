@@ -15,7 +15,7 @@ import {installSettingsButton} from './settingsButton.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {DockApps} from './dock.js';
+import {canCoverDock, DockApps} from './dock.js';
 import {DockVisibility} from './dockVisibility.js';
 import St from 'gi://St';
 import Shell from 'gi://Shell';
@@ -505,10 +505,21 @@ export default class Tubes extends Extension {
             this.checkLeave();
             return Clutter.EVENT_PROPAGATE;
         });
+        // A single resize can emit position, size and maximize changes.
+        // Check both edges once per frame against the settled geometry.
+        const geometryChanged = () => {
+            if (this.geometryLater || this.panelStopping) return;
+            this.geometryLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+                this.geometryLater = 0;
+                this.syncVisibility();
+                return GLib.SOURCE_REMOVE;
+            });
+        };
         const watch = win=>{
-            if (this.windows.has(win) || win.skip_taskbar) return;
-            const ids = ['position-changed','size-changed','notify::minimized'].map(signal=>
-                win.connect(signal,()=>this.syncVisibility()));
+            if (this.windows.has(win) || !canCoverDock(win)) return;
+            const ids = ['position-changed','size-changed','notify::minimized',
+                'notify::maximized-horizontally','notify::maximized-vertically'].map(signal=>
+                win.connect(signal,geometryChanged));
             ids.push(win.connect('unmanaged',()=>{
                 this.windows.delete(win);
                 this.syncVisibility();
@@ -646,6 +657,8 @@ export default class Tubes extends Extension {
     }
 
     removeEdge() {
+        if (this.geometryLater) global.compositor.get_laters().remove(this.geometryLater);
+        this.geometryLater = 0;
         this.releaseEdge();
         this.composePanel(false);
         if (this.leaveId) GLib.Source.remove(this.leaveId);
@@ -721,6 +734,9 @@ export default class Tubes extends Extension {
     }
 
     hideTip(immediate=false) {
+        // A popup takes the pointer grab before the button receives leave.
+        // Put the entire group back even when a menu or launcher took over.
+        if (this.tipOwner) this.liftDock(-1);
         this.tipOwner=null;
         this.tip.remove_all_transitions();
         if (immediate) {
@@ -733,21 +749,26 @@ export default class Tubes extends Extension {
         }
     }
 
-    dockHover(btn,name) {
-        const hot=btn.hover && this.dock.matrixShown && !this.dockMenu?.isOpen;
-        if (!hot && this.tipOwner!==btn) return;
+    liftDock(index) {
         const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const m=Main.layoutManager.primaryMonitor;
-        if (!m) return;
         // Keep hit targets still. Move whole discs, never magnify the grid
         // inside its border. Neighbouring discs lift by a smaller amount.
-        const index=hot?this.discs.indexOf(btn):-1;
         this.discs.forEach((item,i)=>{
             const lift=index<0 ? 0 : i===index ? 6 : Math.abs(index-i)===1 ? 1 : 0;
             item.child.ease({translation_y:-lift*scale,duration:lift?195:240,
                 mode:Clutter.AnimationMode.EASE_OUT_CUBIC});
         });
-        if (!hot) return this.hideTip();
+    }
+
+    dockHover(btn,name) {
+        if (!btn.hover || !this.dock.matrixShown || this.dockMenu?.isOpen) {
+            if (this.tipOwner===btn) this.hideTip();
+            return;
+        }
+        const scale=St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const m=Main.layoutManager.primaryMonitor;
+        if (!m) return;
+        this.liftDock(this.discs.indexOf(btn));
         this.tipOwner=btn;
         const follow=this.tip.visible && this.tip.opacity>48;
         this.tip.remove_all_transitions();

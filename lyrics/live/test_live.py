@@ -747,6 +747,22 @@ def check_matches(target):
     shared.pcm = cold.pcm
     assert not shared.immediate_opening(prefix, at, scores, 160, .48)
 
+    # The first coarse packet may already contain a complete, distinct
+    # prefix. Only enable the early cursor if the waveform agrees. Never
+    # advance the normal window/stride count or create a seek target.
+    if cold.adjustable:
+        packet = np.zeros(7680, dtype=np.float32)
+        packet[1600:] = .25
+        with patch.object(live, 'emissions', return_value=scores):
+            cold.reset()
+            assert cold.push(packet, live.SR, .48) == {'line': 0}
+            assert not cold.windows and cold.recent is None and not cold.history
+            shared.reset()
+            assert shared.push(packet, live.SR, .48) is None
+            cold.reset()
+            packet[:4800] = 0
+            assert cold.push(packet, live.SR, .48) is None
+
     # One mistaken phrase may win several overlapping reads. It must
     # never advance the search floor past a still-usable earlier anchor.
     skip = live.Follower(network, [(s, None) for s in FAST])

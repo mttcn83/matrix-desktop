@@ -365,6 +365,20 @@ export class PhraseClock {
         return false;
     }
 
+    // A word in the outgoing phrase can vote for the next row well
+    // before its entrance. Defer a cursor-only vote when both the phrase
+    // pattern and recent pace place the transition just ahead. Measured
+    // consonants and changes to a much faster pace take priority.
+    earlyReport(index,now) {
+        const i=this.cursor;
+        if (i==null || this.heard!==i || index!==i+1 || this.times.has(index) ||
+            this.expired || this.repeats.has(i)) return false;
+        const phase=this.patternBoundary(i);
+        if (phase-now<160 || phase-now>600) return false;
+        const pace=this.measuredBoundary(i);
+        return Number.isFinite(pace) && pace>now+160 && Math.abs(pace-phase)<500;
+    }
+
     // The model can identify a short line without localizing its first
     // phoneme. Associate its first report with the preceding attack.
     // Waveform edges are transient, never replay or seek data.
@@ -421,8 +435,26 @@ export class PhraseClock {
         return Math.max(450,Math.min(1200,(at-start)*.8));
     }
 
+    // When an exact two-line refrain returns after a slower verse,
+    // the matcher cannot identify the copy by text alone. Require the
+    // preceding verse to have landed on a verified cycle and a separate
+    // vocal pickup at the response. This is never a timer or a seek cue.
+    answeringPickup(now,current) {
+        if (current!==this.cursor || current!==this.heard+1 || this.expired ||
+            !this.period || this.times.has(current+1) || now-this.pickup>300 ||
+            this.pickup<=this.seen) return false;
+        const prior=this.repeats.get(current);
+        if (prior===undefined || prior+1>=this.heard) return false;
+        const first=this.repriseBoundary(this.heard);
+        if (!Number.isFinite(first) || Math.abs(first-this.seen)>240) return false;
+        const earlier=this.reports.get(prior+1)-this.reports.get(prior);
+        const half=this.period/2;
+        return Math.abs(earlier-half)<=half/3 && Math.abs(this.pickup-first-half)<=300;
+    }
+
     forecast(now,current) {
         if (now-this.voice>800 || this.voice>now+100) return null;
+        if (this.answeringPickup(now,current)) return current+1;
         const at=this.boundary(current);
         if (now<at) return null;
         if (at===this.repriseBoundary(current)) {

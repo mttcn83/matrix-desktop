@@ -1,20 +1,28 @@
 import Gio from 'gi://Gio';
 
+// GNOME can omit attached confirmation dialogs from the taskbar. Treat
+// those as part of their parent app, while leaving panels and desktop
+// icon surfaces out of overlap tests.
+export function canCoverDock(win) {
+    return !win.skip_taskbar || win.is_attached_dialog();
+}
+
 // Use the resting dock rectangle, never its animated position. A window
 // spanning two displays may cover the dock even if its center is elsewhere.
 export function dockObstructed(mode, windows, monitor, bounds, focus, appFor) {
     if (mode === 'always') return false;
     if (mode === 'edge') return true;
-    const focusedApp = mode === 'focused' && focus && appFor(focus);
+    const app = win => appFor(win.get_transient_for() ?? win);
+    const focusedApp = mode === 'focused' && focus && app(focus);
     return windows.some(win => {
-        if (win.skip_taskbar || win.minimized || !win.showing_on_its_workspace()) return false;
+        if (!canCoverDock(win) || win.minimized || !win.showing_on_its_workspace()) return false;
         if (mode === 'desktop') return win.get_monitor() === monitor.index;
         if (mode === 'maximized')
             return win.get_monitor() === monitor.index && win.maximized_horizontally && win.maximized_vertically;
         const r = win.get_frame_rect();
         if (r.x >= bounds.x + bounds.width || r.x + r.width <= bounds.x ||
             r.y >= bounds.y + bounds.height || r.y + r.height <= bounds.y) return false;
-        return mode !== 'focused' || win === focus || (focusedApp && appFor(win) === focusedApp);
+        return mode !== 'focused' || win === focus || (focusedApp && app(win) === focusedApp);
     });
 }
 

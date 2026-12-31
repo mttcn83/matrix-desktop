@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import time
 from array import array
+from bisect import bisect_left
 from datetime import datetime
 from pathlib import Path
 
@@ -58,6 +59,16 @@ def text_matches(buffer, term):
         cursor = end
 
 
+def match_position(matches, caret, selection, direction):
+    """Find from the current cursor, even if the editor moved since the last search."""
+    index = bisect_left(matches, (caret,))
+    if direction < 0:
+        index -= 1
+    elif direction > 0 and index < len(matches) and matches[index] == selection:
+        index += 1
+    return index % len(matches)
+
+
 class FindInNote:
     def __init__(self, body):
         self.body = body
@@ -78,7 +89,7 @@ class FindInNote:
         self.buffer.connect('changed', self.invalidate)
         self.update_count()
 
-    def open(self, fallback=''):
+    def open(self, fallback='', direction=0):
         bounds = self.buffer.get_selection_bounds()
         if bounds:
             selected = self.buffer.get_text(*bounds, False)
@@ -89,7 +100,7 @@ class FindInNote:
         self.entry.set_text(fallback or self.entry.get_text())
         self.entry.grab_focus()
         self.entry.select_region(0, -1)
-        self.refresh()
+        self.step(direction)
 
     def close(self, focus=True):
         self.bar.set_reveal_child(False)
@@ -121,7 +132,7 @@ class FindInNote:
         self.matches = list(text_matches(self.buffer, term))
         self.position = None
         if self.matches and navigate:
-            self.step()
+            self.step(0)
         else:
             self.update_count()
 
@@ -141,15 +152,9 @@ class FindInNote:
         self.refresh(navigate=False)
         if not self.matches:
             return
-        if self.position is None:
-            bounds = self.buffer.get_selection_bounds()
-            caret = bounds[0] if bounds else self.buffer.get_iter_at_mark(self.buffer.get_insert())
-            offset = caret.get_offset()
-            self.position = next((i for i, (start, _) in enumerate(self.matches) if start >= offset), 0)
-            if direction < 0:
-                self.position = (self.position - 1) % len(self.matches)
-        else:
-            self.position = (self.position + direction) % len(self.matches)
+        selection = tuple(it.get_offset() for it in self.buffer.get_selection_bounds())
+        caret = selection[0] if selection else self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_offset()
+        self.position = match_position(self.matches, caret, selection, direction)
         start, end = self.matches[self.position]
         self.buffer.select_range(self.buffer.get_iter_at_offset(start), self.buffer.get_iter_at_offset(end))
         self.body.scroll_to_mark(self.buffer.get_insert(), .1, True, 0, .35)
@@ -282,10 +287,10 @@ class Notes(Window):
         return box(Gtk.WindowHandle(child=tools), self.finder.bar, article,
                    box(self.count, self.progress, self.tasks, spacing=10, css='status'), vertical=True)
 
-    def find_note(self):
+    def find_note(self, direction=0):
         if self.split.get_collapsed():
             self.split.set_show_sidebar(False)
-        self.finder.open(self.query.get_text().strip())
+        self.finder.open(self.query.get_text().strip(), direction)
 
     def sidebar(self):
         self.split.set_show_sidebar(not self.split.get_show_sidebar())
@@ -559,7 +564,7 @@ class Notes(Window):
             if searching:
                 self.finder.step(-1 if mods & shift else 1)
             else:
-                self.find_note()
+                self.find_note(-1 if mods & shift else 1 if key == Gdk.KEY_F3 else 0)
             return True
         if mods == ctrl:
             if key == Gdk.KEY_f:
