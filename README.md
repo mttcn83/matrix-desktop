@@ -118,6 +118,10 @@ Select any screenshot to see it at full size. Files and PicoFetch show sample da
   <a href="docs/screenshots/tour-lyrics.png"><img width="49%" src="docs/screenshots/tour-lyrics.png" alt="Lyric reader, model and timing options with separate playback permissions"></a>
 </p>
 
+**[Pick a wallpaper in the tour](docs/screenshots/nightshift.png).** Full and Shell Only offer 15 Nightshift designs in 3840 × 2160 and 3840 × 2400. In **Matrix Settings → Wallpaper**, keep one fixed, rotate the collection daily or weekly, or choose a local picture. Keep that file in place. Rotation follows local midnight and catches up after sleep.
+
+Drag the clock to save a position for that picture. Right-click to restore its suggested position. Sign out and back in after installation to load the new clock and rotation controls.
+
 **Pages 2–4 let you set up Matrix directly.** Choose the icon style and island behavior, toggle individual shortcuts, then choose lyric matching and audio sources. Changes in the installed tour save automatically. In guided setup they wait until you choose **Install Matrix** and apply only to selected components. On a fresh setup, disabling lyrics or Pico Scribe Song also deselects the model installation.
 
 Use the graphical installer to pick components or preview Matrix before installing.

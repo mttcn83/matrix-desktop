@@ -4,6 +4,8 @@
 
 ### New features
 
+- **Nightshift** adds 15 wallpapers to the setup tour in both editions. Matrix Settings can rotate them daily or weekly, keep one fixed or use a local picture.
+- **Desktop clock** picks a starting position for each wallpaper and remembers where you drag it.
 - **Matrix Settings → Updates** checks for stable releases, shows release notes and installs verified downloads. You choose when to sign out.
 - **Panel height** adjusts the island, clock and side controls from 36 to 64 px.
 - **Intelligent autohide** adds window dodging, edge pressure, fullscreen and urgency options, and adjustable animation and reveal delays.

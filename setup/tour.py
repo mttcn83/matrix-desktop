@@ -1,6 +1,7 @@
 """Shared GTK tour for Matrix."""
 
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import sys
@@ -10,7 +11,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 gi.require_version('PangoCairo', '1.0')
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,6 +39,8 @@ TOUR = [
      'picofetch --swim  ·  Replay the koi       picofetch --mini  ·  Compact report'),
     ('Notes and Clock',
      'Keep a checklist beside your work, compare cities before a call or time a lap. Your notes and clock preferences stay on this computer.', ''),
+    ('Choose your wallpaper',
+     'Pick a Nightshift design or skip this step. Set up daily or weekly rotation in Matrix Settings.', ''),
     ('Two ways to tune your desktop',
      'In Quick Settings, use the sliders beside the camera for Matrix and the gear for GNOME.', ''),
 ]
@@ -77,6 +80,10 @@ CSS = b"""
 .footer { border-top: 1px solid rgb(127 127 127 / 20%); padding: 14px 24px; }
 .footer button { min-width: 92px; min-height: 34px; }
 .matrix-hotkey .subtitle { font-size: .9em; font-weight: 550; }
+.night-choice { border: 2px solid transparent; border-radius: 11px; padding: 2px; }
+.night-choice:checked { border-color: var(--accent-color); }
+.night-choice overlay { border-radius: 7px; }
+.night-caption { padding: 6px 9px; background: linear-gradient(to top, alpha(black,.96), alpha(black,.42)); color: white; font-size: .93em; }
 .choose-row { min-height: 46px; padding-top: 3px; padding-bottom: 3px; }
 """
 
@@ -150,7 +157,7 @@ class TourWindow(Adw.ApplicationWindow):
     @property
     def steps(self):
         # Use stable page IDs so switching profiles keeps every staged preference.
-        return (0, 1, 2, 3, len(TOUR)-1) if self.profile == 'shell' else tuple(range(len(TOUR)))
+        return (0, 1, 2, 3, 7, len(TOUR)-1) if self.profile == 'shell' else tuple(range(len(TOUR)))
 
     def page_key(self, controller, key, code, state):
         if state & Gtk.accelerator_get_default_mod_mask() or self.pages.get_visible_child_name() != str(self.index):
@@ -165,19 +172,90 @@ class TourWindow(Adw.ApplicationWindow):
             return True
         return False
 
-    def load_wallpaper(self):
+    def wallpaper_grid(self):
+        root = ROOT/'desktop/tubes@local' if self.guided or self.prefs.preview_only else self.settings_app.parent
+        folder = root/'nightshift'
+        if not folder.exists():
+            folder = self.settings_app.parent/'nightshift'
+        self.wallpaper_buttons = {}
+        self.wallpaper_choice = None
+        try:
+            designs = json.loads((folder/'catalog.json').read_text())
+        except (OSError, ValueError):
+            return label('Install the latest Matrix desktop to get Nightshift.', 'description')
+        grid = Gtk.Grid(column_homogeneous=True, column_spacing=10, row_spacing=8)
+        self.background = Gio.Settings.new('org.gnome.desktop.background')
+        uri = self.background.get_string('picture-uri')
+
+        def pick(button, design):
+            surface = self.get_surface()
+            screen = self.get_display().get_monitor_at_surface(surface).get_geometry()
+            height = 2400 if screen.width / screen.height < 1.69 else 2160
+            name = f"{design['id']}-{height}.png"
+            path = folder/name
+            if not path.is_file():
+                button.set_active(False)
+                self.problem('Picture unavailable', 'Reinstall Matrix to restore this picture.')
+                return
+            if self.guided:
+                self.wallpaper_choice = name
+                self.component_rows['wallpaper'].set_title('Nightshift · ' + design['name'])
+                self.component_rows['wallpaper'].set_subtitle('Use this picture on the Matrix desktop.')
+                self.toggles['wallpaper'].set_active(True)
+            elif not self.prefs.preview_only:
+                bg = self.background
+                bg.delay()
+                if not all(bg.set_string(key, value) for key, value in (
+                        ('picture-uri', path.as_uri()), ('picture-uri-dark', path.as_uri()),
+                        ('picture-options', 'zoom'))):
+                    bg.revert()
+                    button.set_active(False)
+                    self.problem('Couldn’t set the wallpaper', 'Check your GNOME background settings.')
+                    return
+                bg.apply()
+                self.prefs.shell.reset('wallpaper-cycle')
+            for key, widget in self.wallpaper_buttons.items():
+                widget.set_active(key == design['id'])
+            self.load_wallpaper(path)
+
+        for index, design in enumerate(designs):
+            key, name = design['id'], design['name']
+            tile = Gtk.Overlay(child=Gtk.Box(height_request=76))
+            picture = Gtk.Picture.new_for_filename(str(folder/f'{key}.jpg'))
+            picture.set_content_fit(Gtk.ContentFit.COVER)
+            picture.set_can_shrink(True)
+            tile.set_overflow(Gtk.Overflow.HIDDEN)
+            tile.add_overlay(picture)
+            caption = Gtk.Box(spacing=6, valign=Gtk.Align.END, css_classes=['night-caption'])
+            caption.append(Gtk.Label(label=key, css_classes=['dim-label']))
+            caption.append(Gtk.Label(label=name, hexpand=True, xalign=0, ellipsize=3))
+            mark = Gtk.Image(icon_name='object-select-symbolic')
+            caption.append(mark)
+            tile.add_overlay(caption)
+            button = Gtk.ToggleButton(child=tile, css_classes=['night-choice'], tooltip_text=name)
+            button.bind_property('active', mark, 'visible', GObject.BindingFlags.SYNC_CREATE)
+            button.set_active(not self.guided and uri.startswith(folder.as_uri()+'/'+key+'-'))
+            button.connect('clicked', pick, design)
+            self.wallpaper_buttons[key] = button
+            grid.attach(button, index % 3, index // 3, 1, 1)
+        return grid
+
+    def load_wallpaper(self, path=None):
+        token = self.wallpaper_token = object()
         def render():
             try:
-                wallpaper = ROOT/'desktop/wallpaper/tubes-d.jxl'
+                wallpaper = path or ROOT/'desktop/wallpaper/tubes-d.jxl'
                 if not wallpaper.is_file():
                     wallpaper = self.data/'backgrounds/Matrix/tubes-d.jxl'
                 texture = Gdk.Texture.new_from_filename(str(wallpaper))
             except GLib.Error:
                 return
-            GLib.idle_add(self.set_wallpaper, texture)
+            GLib.idle_add(self.set_wallpaper, texture, token)
         Thread(target=render, daemon=True).start()
 
-    def set_wallpaper(self, texture):
+    def set_wallpaper(self, texture, token):
+        if token is not self.wallpaper_token:
+            return
         for widget in self.tour_pages:
             widget.set_paintable(texture)
 
@@ -187,7 +265,7 @@ class TourWindow(Adw.ApplicationWindow):
             if not self.guided and index not in self.steps:
                 continue
             content = page()
-            art_index = (0, 1, None, None, 2, 3, 5, 4)[index]
+            art_index = (0, 1, None, None, 2, 3, 5, None, 4)[index]
             if art_index is not None:
                 art = preview(None, art_index, compact=self.guided and index == 0)
                 self.tour_pages.append(art.wallpaper)
@@ -207,6 +285,11 @@ class TourWindow(Adw.ApplicationWindow):
                 content.append(label(distro.NOTICE, 'steps'))
             if index == 0 and self.guided:
                 content.append(self.profile_picker())
+            if index == 7:
+                if self.prefs.preview_only:
+                    info = 'Preview Nightshift here. Your desktop will stay as it is.'
+                elif not self.guided:
+                    info = 'Pick a fixed picture now, or turn on rotation in Matrix Settings.'
             if info:
                 content.append(label(info, 'description'))
             if keys:
@@ -234,6 +317,8 @@ class TourWindow(Adw.ApplicationWindow):
                 content.append(options)
             elif index == 6:
                 content.append(self.app_rows())
+            elif index == 7:
+                content.append(self.wallpaper_grid())
             elif index == len(TOUR)-1:
                 content.append(self.settings_rows(self.settings_app.is_file()))
                 if self.welcome:
@@ -288,7 +373,7 @@ class TourWindow(Adw.ApplicationWindow):
             sliders = ROOT/'desktop/tubes@local/sliders.svg'
         rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
         for name, detail, icon, callback in (
-            ('Matrix Settings', 'Panel height, dock behavior, app icons and lyric sources',
+            ('Matrix Settings', 'Wallpapers, rotation, dock, lyrics and updates',
              Gtk.Image.new_from_file(str(sliders)), self.open_settings if installed else None),
             ('GNOME Settings', 'Displays, sound, network and power',
              Gtk.Image(icon_name='emblem-system-symbolic'), self.open_gnome_settings if shutil.which('gnome-control-center') else None),
@@ -296,6 +381,8 @@ class TourWindow(Adw.ApplicationWindow):
             if not callback:
                 detail += ' · Available after setup' if name == 'Matrix Settings' else ' · GNOME Control Center unavailable'
             row = Adw.ActionRow(title=name, subtitle=detail, activatable=bool(callback))
+            if name == 'Matrix Settings':
+                row.add_suffix(Gtk.Label(label='Recommended', css_classes=['steps']))
             icon.set_pixel_size(22)
             row.add_prefix(icon)
             if callback:

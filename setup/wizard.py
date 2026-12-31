@@ -189,6 +189,9 @@ class Setup(TourWindow):
             if not enabled:
                 toggle.set_active(False)
             toggle.set_sensitive(enabled)
+        if self.wallpaper_choice and not self.toggles['shell'].get_active():
+            self.toggles['wallpaper'].set_active(False)
+        self.toggles['wallpaper'].set_sensitive(not self.wallpaper_choice or self.toggles['shell'].get_active())
         self.apply.set_sensitive(bool(self.selected()))
 
     def choices(self):
@@ -232,6 +235,7 @@ class Setup(TourWindow):
         self.busy = True
         edits = self.prefs.changes()
         profile = self.profile
+        wallpaper = self.wallpaper_choice if {'shell', 'wallpaper'} <= selected else None
         self.progress.set_description('Checking your installation…')
         self.pages.set_visible_child_name('progress')
         self.footer(Gtk.Spinner(spinning=True,hexpand=True,halign=Gtk.Align.CENTER))
@@ -246,7 +250,7 @@ class Setup(TourWindow):
                     report(f'Waiting for {distro.NAME} to install the required packages…')
                     subprocess.run(['/usr/bin/pkexec', *distro.install_command(packages)],check=True)
                     distro.verify_dependencies(selected)
-                backup = install.install(selected, report, edits, profile=profile)
+                backup = install.install(selected, report, edits, profile=profile, wallpaper=wallpaper)
             except (Exception, SystemExit) as exc:
                 GLib.idle_add(self.failed, str(exc))
             else:

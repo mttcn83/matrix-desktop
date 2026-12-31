@@ -570,14 +570,14 @@ def apply_tour(tx, edits, has_worker):
         tx.set(schema, key, value)
 
 
-def install(selected: set[str], progress, edits=(), *, profile='full') -> str | None:
+def install(selected: set[str], progress, edits=(), *, profile='full', wallpaper=None) -> str | None:
     plan = Plan(selected, profile=profile)
     if os.geteuid() == 0:
         raise ValueError('Run Matrix Setup as your desktop user, without sudo.')
     uninstall.safe(plan.manifest.parent)
     plan.manifest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with uninstall.exclusive(plan.manifest.parent):
-        return _install(plan, progress, edits)
+        return _install(plan, progress, edits, wallpaper)
 
 
 def upgrade(current, progress):
@@ -646,7 +646,7 @@ def folder_default_available(record):
     return bool(snapshot.get('default') and not snapshot.get('restored'))
 
 
-def _install(plan, progress, edits):
+def _install(plan, progress, edits, wallpaper=None):
     selected = plan.selected
     errors = plan.prepare()
     if errors:
@@ -702,8 +702,17 @@ def _install(plan, progress, edits):
                 progress('Kept the existing Fastfetch configuration')
             if any(p.parent == plan.fonts for p in plan.changes) and shutil.which('fc-cache'):
                 run('fc-cache', plan.fonts)
-            if 'wallpaper' in selected and not plan.updating:
+            previous_shell = tx.paths.get(plan.extensions/EXTENSIONS['shell'])
+            keep_background = previous_shell and (previous_shell/'nightshift').exists() and not wallpaper
+            if 'wallpaper' in selected and not plan.updating and not keep_background:
                 uri = (plan.data/'backgrounds/Matrix/tubes-d.jxl').as_uri()
+                if wallpaper:
+                    art = plan.extensions/EXTENSIONS['shell']/'nightshift'
+                    if ('shell' not in selected or not re.fullmatch(r'[0-9]{2}-(2160|2400)\.png', wallpaper)
+                            or not (art/wallpaper).is_file()):
+                        raise ValueError('Invalid Nightshift wallpaper')
+                    uri = (art/wallpaper).as_uri()
+                    tx.set('org.gnome.shell.extensions.tubes', 'wallpaper-cycle', '(0, 0)')
                 for key in ('picture-uri', 'picture-uri-dark'):
                     tx.set('org.gnome.desktop.background', key, repr(uri))
                 tx.set('org.gnome.desktop.background', 'picture-options', "'zoom'")

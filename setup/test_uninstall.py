@@ -81,6 +81,18 @@ assert install.preflight({'shell'}, profile='unknown')
         self.assertEqual(personal.read_text(), 'keep')
         self.assertFalse(any(app.iterdir()) if app.exists() else False)
 
+    def test_shell_only_nightshift_cleanup(self):
+        bg = 'org.gnome.desktop.background'
+        self.settings('set', bg, 'picture-uri', 'file:///before.png')
+        self.code("install.install({'shell'}, print, profile='shell')")
+        image = self.data/'gnome-shell/extensions/tubes@local/nightshift/02-2160.png'
+        self.assertTrue(image.is_file())
+        for key in ('picture-uri', 'picture-uri-dark'):
+            self.settings('set', bg, key, image.as_uri())
+        self.run_cmd(self.command, '--yes')
+        self.assertEqual(self.settings('get', bg, 'picture-uri'), "'file:///before.png'")
+        self.assertFalse(image.exists())
+
     def test_shell_only_keeps_folders_and_terminal(self):
         mime = self.config/'mimeapps.list'
         mime.write_text('[Default Applications]\ninode/directory=my.files.desktop;\n')

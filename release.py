@@ -56,6 +56,8 @@ def export(tree, revision):
         "desktop/tubes@local/dockVisibility.js", "desktop/tubes@local/panelSize.js",
         "setup/io.github.mttcn83.MatrixTour.desktop", "setup/io.github.mttcn83.MatrixSettings.desktop",
         "desktop/icons/io.github.mttcn83.MatrixTour.svg", "desktop/icons/io.github.mttcn83.MatrixSettings.svg",
+        "desktop/tubes@local/wallpaperPage.js", "desktop/tubes@local/wallpapers.js",
+        "desktop/tubes@local/nightshift/catalog.json",
         "desktop/tubes@local/sliders.svg", "desktop/tubes@local/settings.js",
         "desktop/COPYING", "desktop/wallpaper/COPYING", "desktop/wallpaper/tubes-d.jxl",
         "desktop/wallpaper/CREDITS.md", "desktop/tubes@local/fonts/Doto-OFL.txt",
@@ -66,6 +68,13 @@ def export(tree, revision):
     for name in required:
         if tree / name not in files:
             raise SystemExit(f"Missing required release file {name}")
+    gallery = tree / "desktop/tubes@local/nightshift"
+    designs = json.loads((gallery / "catalog.json").read_text())
+    ids = "02 03 04 06 07 08 09 11 12 13 15 17 18 19 20".split()
+    artwork = {key + ext for key in ids for ext in (".jpg", "-2160.png", "-2400.png")}
+    if ([item["id"] for item in designs] != ids or
+            {path.name for path in gallery.iterdir()} != artwork | {"catalog.json"}):
+        raise SystemExit("Check the Nightshift selection and both display sizes")
     # All model data must come from the verified CPU payload staged below.
     for path in files:
         if tree / "lyrics" in path.parents and (

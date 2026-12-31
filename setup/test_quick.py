@@ -133,6 +133,7 @@ def check_tour(data):
         press('Next', {'Explore Matrix Files'})
         press('Next', {'Meet PicoFetch'})
         press('Next', {'Notes and Clock', 'Matrix Notes', 'Matrix Clock'})
+    press('Next', {'Choose your wallpaper'})
     press('Finish', {'Matrix Settings', 'GNOME Settings'})
     print('QUICK SETUP PASS')
 

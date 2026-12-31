@@ -14,6 +14,7 @@ app.connect('activate',()=>{
     const settings=new Gio.Settings({settings_schema:schemas.lookup('org.gnome.shell.extensions.tubes',false)});
     const window=new Adw.PreferencesWindow({application:app});
     fillWindow(window,settings);
+    if (ARGV.includes('--wallpaper')) window.visible_page_name='wallpaper';
     window.present();
 });
 app.run([]);

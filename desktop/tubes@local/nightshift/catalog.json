@@ -1,0 +1,17 @@
+[
+  {"id": "02", "name": "Runout", "clock": [0.79, 0.38]},
+  {"id": "03", "name": "Crease", "clock": [0.76, 0.68]},
+  {"id": "04", "name": "Pitch", "clock": [0.79, 0.22]},
+  {"id": "06", "name": "Veil", "clock": [0.76, 0.78]},
+  {"id": "07", "name": "Transit", "clock": [0.78, 0.49]},
+  {"id": "08", "name": "Apex", "clock": [0.27, 0.75]},
+  {"id": "09", "name": "Crossover", "clock": [0.73, 0.21]},
+  {"id": "11", "name": "Defocus", "clock": [0.77, 0.39]},
+  {"id": "12", "name": "Index", "clock": [0.73, 0.67]},
+  {"id": "13", "name": "Frequency", "clock": [0.78, 0.26]},
+  {"id": "15", "name": "Meter", "clock": [0.76, 0.19]},
+  {"id": "17", "name": "Fold", "clock": [0.25, 0.71]},
+  {"id": "18", "name": "Soundings", "clock": [0.8, 0.61]},
+  {"id": "19", "name": "Reed", "clock": [0.75, 0.24]},
+  {"id": "20", "name": "Arc", "clock": [0.32, 0.51]}
+]

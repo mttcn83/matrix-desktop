@@ -256,7 +256,7 @@ class Snapshot:
             remember(INTERFACE, ('color-scheme',))
         if plan.cursor_files:
             remember(INTERFACE, ('cursor-theme','cursor-size'))
-        if 'wallpaper' in selected:
+        if {'shell','wallpaper'} & selected:
             remember(WALLPAPER, KEYS[WALLPAPER])
         if 'defaults' in selected:
             remember(SHELL, ('favorite-apps',))
@@ -339,6 +339,14 @@ def settings_plan(data, directory):
     from gi.repository import GLib
     for schema, values in data['settings'].items():
         settings = prefs(schema, directory)
+        if schema == WALLPAPER and not data.get('legacy'):
+            # Shell Only may opt into Nightshift after setup. Restore the old
+            # background only when removing artwork still in use.
+            folder = (directory/'tubes@local/nightshift').as_uri() + '/'
+            tubes = (directory.parents[1]/'backgrounds/Matrix/tubes-d.jxl').as_uri()
+            active = [settings.get_string(k) for k in ('picture-uri', 'picture-uri-dark')]
+            if not any(uri.startswith(folder) or uri == tubes for uri in active):
+                continue
         spec = settings.props.settings_schema
         for key, value in values.items():
             if not spec.has_key(key) or (schema not in EXTENSIONS and key not in KEYS[schema.split(':')[0]]):

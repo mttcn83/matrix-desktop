@@ -1,5 +1,5 @@
 import Clutter from 'gi://Clutter';
-import GLib from 'gi://GLib';
+import {advance, artwork, applyImage, background, layout, position, rotateFrom, savePosition, selected} from './wallpapers.js';
 import St from 'gi://St';
 
 // Seven scan lines per digit. The colon uses a narrower advance.
@@ -73,7 +73,7 @@ export function matrixClock(led=false) {
 }
 // Fractions of the primary monitor survive scale and resolution changes.
 export class ClockPlacement {
-    constructor(box, matrix, settings, glyph) {
+    constructor(box, matrix, settings, glyph, listen) {
         this.box = box;
         box.track_hover = true;
         this.caption = box.get_last_child().get_last_child();
@@ -83,10 +83,23 @@ export class ClockPlacement {
         box.connect('notify::hover',()=>this.hint());
         this.matrix = matrix;
         this.settings = settings;
+        this.background=background();
+        this.item=layout(settings,this.background);
+        const changed=()=>{
+            const next=layout(settings,this.background);
+            if (!next && settings.get_value('wallpaper-cycle').deepUnpack()[0])
+                rotateFrom(settings,0);
+            if (next?.id===this.item?.id) return;
+            this.item=next;
+            if (this.monitor) this.place(this.monitor);
+        };
+        for (const key of ['picture-uri','picture-uri-dark'])
+            listen(this.background,'changed::'+key,changed);
+        listen(settings,'changed::wallpaper-custom',changed);
         box.reactive = true;
         box.connect('button-press-event', (_, event) => {
             if (event.get_button() === 3) {
-                settings.reset('clock-position');
+                savePosition(settings,this.item,null);
                 this.place(this.monitor);
                 return true;
             }
@@ -108,10 +121,10 @@ export class ClockPlacement {
         box.connect('button-release-event', (_, event) => {
             if (event.get_button() !== 1 || !this.grab) return false;
             const m = this.monitor;
-            settings.set_value('clock-position', new GLib.Variant('(dd)', [
+            savePosition(settings,this.item,[
                 (box.x + this.w / 2 - m.x) / m.width,
                 (box.y + this.h / 2 - m.y) / m.height,
-            ]));
+            ]);
             this.end();
             return true;
         });
@@ -142,6 +155,15 @@ export class ClockPlacement {
             Math.round(Math.clamp(y,m.y+60*this.scale,m.y+m.height-this.h-90*this.scale)));
     }
 
+    calendarTick() {
+        try {
+            advance(this.settings,this.background,this.monitor);
+        } catch (error) {
+            rotateFrom(this.settings,0);
+            console.warn('Matrix stopped wallpaper rotation: '+error.message);
+        }
+    }
+
     place(m) {
         this.end();
         this.monitor = m;
@@ -153,7 +175,15 @@ export class ClockPlacement {
         this.matrix.set_size(pitch*26, pitch*7);
         this.w = this.box.get_preferred_width(-1)[1];
         this.h = this.box.get_preferred_height(this.w)[1];
-        const [x,y] = this.settings.get_value('clock-position').deepUnpack();
+        const item=selected(this.background);
+        if (item) {
+            const file=artwork(item,m);
+            if (file.get_uri()!==this.background.get_string('picture-uri')) {
+                try { applyImage(this.background,file); }
+                catch (error) { console.warn(error.message); }
+            }
+        }
+        const [x,y] = position(this.settings,this.item);
         // Tubes Dark is square and zoom-cropped around the monitor center.
         // Keep the default clock clear of the 476px island plus a 26px gap.
         // Respect a saved position, including one on the left of the screen.

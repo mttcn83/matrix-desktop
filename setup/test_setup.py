@@ -80,7 +80,7 @@ def suite():
         assert not (Path(os.environ['XDG_DATA_HOME'])/'gnome-shell/extensions/tubes@local').exists()
     cursor_defaults = cursor.defaults(Path.home(), Path(os.environ['XDG_DATA_HOME']))
     yield from wait_for(lambda: w.tour_pages[0].get_paintable() is not None)
-    assert len(tour.TOUR)==8
+    assert len(tour.TOUR)==9
     assert w.prefs.codename
     dock = w.prefs.rows['dock-enabled']
     assert dock.get_active()
@@ -96,14 +96,14 @@ def suite():
     assert w.profile_buttons['shell'].get_active()
     assert w.selected() == {'shell', 'timing', 'shortcuts'}
     assert not w.toggles['shell'].get_sensitive()
-    assert w.steps == (0,1,2,3,7)
-    assert w.foot.get_first_child().get_label() == '1  /  5'
+    assert w.steps == (0,1,2,3,7,8)
+    assert w.foot.get_first_child().get_label() == '1  /  6'
     for n in w.steps[1:]:
         w.foot.get_last_child().emit('clicked')
         assert w.index == n
-    assert w.foot.get_first_child().get_label() == '5  /  5'
-    assert w.page_key(None,tour.Gdk.KEY_Left,0,0) and w.index == 3
-    assert w.page_key(None,tour.Gdk.KEY_Right,0,0) and w.index == 7
+    assert w.foot.get_first_child().get_label() == '6  /  6'
+    assert w.page_key(None,tour.Gdk.KEY_Left,0,0) and w.index == 7
+    assert w.page_key(None,tour.Gdk.KEY_Right,0,0) and w.index == 8
     w.foot.get_last_child().emit('clicked')
     assert w.pages.get_visible_child_name() == 'choices'
     yield from wait_for(lambda: not w.pages.get_transition_running())
@@ -119,7 +119,7 @@ def suite():
         yield from wait_for(lambda: not w.busy)
         backend.assert_called_once()
         assert backend.call_args.args[0] == wizard.install.SHELL_COMPONENTS
-        assert backend.call_args.kwargs == {'profile': 'shell'}
+        assert backend.call_args.kwargs == {'profile': 'shell','wallpaper':None}
     w.tour(0)
     w.profile_buttons['full'].get_ancestor(Adw.ActionRow).activate()
     assert w.selected() == wizard.install.profile_defaults('full')
@@ -166,6 +166,11 @@ def suite():
     for n in range(len(tour.TOUR)):
         yield 350
         assert w.pages.get_visible_child_name()==str(n)
+        if n==7:
+            before=w.background.get_string('picture-uri')
+            w.wallpaper_buttons['02'].emit('clicked')
+            assert w.background.get_string('picture-uri')==before
+            assert w.wallpaper_choice=='02-2400.png', w.wallpaper_choice
         yield from capture(w,'tour-'+str(n))
         w.foot.get_last_child().emit('clicked')
     yield 340
@@ -179,6 +184,7 @@ def suite():
         w.toggles[parent].set_active(True)
         w.toggles[child].set_active(True)
     yield 230
+    w.toggles['wallpaper'].set_active(True)
     yield from capture(w,'choices')
     w.apply.emit('clicked')
     yield from wait_for(lambda: not w.busy)
@@ -284,7 +290,7 @@ def suite():
             'org.gnome.shell.extensions.tubes',key],text=True).strip()==expected,key
     assert (Path.home()/'.local/bin/picofetch').is_file()
     for key in ('picture-uri','picture-uri-dark'):
-        assert 'tubes-d.jxl' in subprocess.check_output(['gsettings','get','org.gnome.desktop.background',key],text=True)
+        assert '02-2400.png' in subprocess.check_output(['gsettings','get','org.gnome.desktop.background',key],text=True)
     for welcome in (True,False):
         viewer=tour.TourWindow(app,welcome=welcome)
         viewer.present()
@@ -330,6 +336,9 @@ def suite():
             assert read(SHORTCUTS,'matrix-close-under-pointer')=="['<Super>q']"
             for n in range(len(tour.TOUR)):
                 yield from wait_for(lambda: not viewer.pages.get_transition_running())
+                if n==7:
+                    viewer.wallpaper_buttons['15'].emit('clicked')
+                    assert viewer.background.get_string('picture-uri').endswith('15-2400.png')
                 yield from capture(viewer, f'welcome-{n}')
                 if n+1 < len(tour.TOUR):
                     viewer.foot.get_last_child().emit('clicked')

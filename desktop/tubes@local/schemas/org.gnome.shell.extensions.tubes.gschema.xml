@@ -115,6 +115,15 @@
       <default>false</default>
       <summary>Analyze playback in other supported apps while lyrics are open</summary>
     </key>
+    <key name="wallpaper-positions" type="a{s(dd)}"><default>{}</default>
+      <summary>Clock centers by Nightshift number or local image identifier</summary>
+    </key>
+    <key name="wallpaper-cycle" type="(ii)"><default>(0, 0)</default>
+      <summary>Days per wallpaper and local calendar day of the last change</summary>
+    </key>
+    <key name="wallpaper-custom" type="(sdd)"><default>('', 0.75, 0.25)</default>
+      <summary>Local image identifier and suggested clock position</summary>
+    </key>
     <key name="clock-position" type="(dd)"><default>(-1.0, -1.0)</default></key>
     <key name="timer-minutes" type="i"><range min="1" max="120"/><default>25</default></key>
   </schema>

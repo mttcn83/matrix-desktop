@@ -1,3 +1,4 @@
+import {addWallpapers} from './wallpaperPage.js';
 import {hasSongWorker} from './playbackSync.js';
 import {addUpdates} from './updatePage.js';
 import Adw from 'gi://Adw?version=1';
@@ -6,6 +7,9 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 
 const css=`
+.night-tile { border-radius: 12px; border: 2px solid transparent; padding: 3px 3px 6px; font-size: 0.91em; }
+.night-photo { border-radius: 8px; }
+.night-tile:checked { border-color: var(--accent-color); }
 @media (prefers-contrast: no-preference) {
   window.matrix-preferences {
     --window-bg-color: #0b0b0b; --window-fg-color: #f5f4ef;
@@ -265,6 +269,7 @@ export function fillWindow(window,settings,updateOptions) {
     toggle(sources,'lyrics-spotify-output','Spotify desktop');
     toggle(sources,'lyrics-brave-output','Brave','Includes all audible tabs sharing the same stream.');
     toggle(sources,'lyrics-other-outputs','Other supported players','Includes Firefox, Chromium, VLC and Rhythmbox.');
+    addWallpapers(window,settings);
     addUpdates(window,updateOptions);
     const refresh=()=>{
         lookup.sensitive=enabled.active;

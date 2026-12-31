@@ -6,6 +6,9 @@ __pycache__/
 *.zip
 *.tar.gz
 *.png
+!desktop/tubes@local/nightshift/*-2160.png
+!desktop/tubes@local/nightshift/*-2400.png
+!docs/screenshots/nightshift.png
 *.mp4
 *.gif
 .env*

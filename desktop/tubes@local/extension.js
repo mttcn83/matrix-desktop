@@ -90,7 +90,7 @@ export default class Tubes extends Extension {
         digits.add_child(this.caption);
         this.desktopClock.add_child(digits);
         Main.layoutManager._backgroundGroup.add_child(this.desktopClock);
-        this.placement = new ClockPlacement(this.desktopClock,this.matrix,this.config,this.glyph.actor);
+        this.placement = new ClockPlacement(this.desktopClock,this.matrix,this.config,this.glyph.actor,listen);
         this.player = new Player();
         this.island = this.groups[1];
         this.island.add_style_class_name('matrix-center');
@@ -718,6 +718,8 @@ export default class Tubes extends Extension {
     }
 
     tick() {
+        // Reuse the native clock's notifications, including resume.
+        this.placement.calendarTick();
         const now = GLib.DateTime.new_now_local();
         const hour12 = this.preferences.get_string('clock-format')==='12h';
         const hour = now.get_hour();
