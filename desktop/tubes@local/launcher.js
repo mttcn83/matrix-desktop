@@ -1,4 +1,6 @@
 import {launchable} from './dock.js';
+import {folderMode, folderResults, norm, rank} from './launcherSearch.js';
+import Gio from 'gi://Gio';
 import {allowLauncherKeys} from './capture.js';
 import {calculate} from './calculator.js';
 import {focusTools, getTools, runFocus, runTool, toolIcon} from './launcherTools.js';
@@ -12,7 +14,6 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const center = Clutter.ActorAlign.CENTER;
 const vertical = Clutter.Orientation.VERTICAL;
-const norm = s => (s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 const modes = ['APPS', 'PINNED', 'WINDOWS', 'TOOLS'];
 const toolsMode = 3;
 const tileWidth = 116;
@@ -71,13 +72,6 @@ function button(parent, name, css, fn, icon = null) {
     if (parent instanceof St.Bin) parent.set_child(b);
     else parent.add_child(b);
     return b;
-}
-
-function rank(item, term, words) {
-    if (!term || item.name.startsWith(term)) return 0;
-    if (item.name.includes(term)) return 1;
-    if (words.every(word => item.key.includes(word))) return 2;
-    return 3;
 }
 
 export class Launcher {
@@ -204,6 +198,10 @@ export class Launcher {
             button(bar, name, 'tl-tab', () => this.changeMode(i)));
         this.tabs[toolsMode].accessible_name = 'Tools, Control + K';
         bar.add_child(new St.Widget({x_expand: true}));
+        if (this.cols >= 6) {
+            this.foldersButton = button(bar, 'Folders   Ctrl+L', 'tl-overview', () => this.folders());
+            this.foldersButton.accessible_name = 'Open folders, Control + L';
+        }
         const paging = this.cols > 2 ? bar : head;
         this.back = button(paging, 'Previous page', 'tl-page', () => this.turn(-1), 'go-previous-symbolic');
         this.pageLabel = new St.BoxLayout({style_class: 'tl-count', y_align: center});
@@ -224,7 +222,10 @@ export class Launcher {
         foot.add_child(pinSlot);
         foot.add_child(windowSlot);
         this.pin = button(pinSlot, 'Pin', 'tl-command', () => this.togglePin());
-        this.newWindow = button(windowSlot, 'New window', 'tl-command', () => this.launch(true));
+        this.secondary = button(windowSlot, 'New window', 'tl-command', () => {
+            if (this.items[this.selected]?.path) this.copyLocation();
+            else this.launch(true);
+        });
         this.run = button(foot, 'Open', 'tl-run', () => this.launch(false));
 
         this.entry.clutter_text.connect('text-changed', () => this.search());
@@ -366,6 +367,11 @@ export class Launcher {
         });
     }
 
+    folders() {
+        if (this.mode !== 0) this.changeMode(0);
+        this.query(folderMode(norm(this.entry.get_text().trim())) ? '' : 'folders ');
+    }
+
     query(text) {
         this.entry.set_text(text);
         this.entry.clutter_text.set_cursor_position(-1);
@@ -395,6 +401,14 @@ export class Launcher {
             focusTools(this.owner.drawer, term);
         this.items = all.map(item => ({...item, score: rank(item, term, words)}))
             .filter(item => item.score < 3).sort((a, b) => a.score - b.score);
+        if (this.mode === 0 && !visitors && !this.answer)
+            this.items = folderResults(this.items, this.apps, term);
+        if (this.foldersButton) {
+            this.foldersButton.visible = this.mode === 0 && !visitors && !this.answer;
+            const showApps = folderMode(term);
+            this.foldersButton.label = showApps ? 'All apps   Ctrl+L' : 'Folders   Ctrl+L';
+            this.foldersButton.accessible_name = showApps ? 'All apps, Control + L' : 'Folders, Control + L';
+        }
         if (timers && (this.mode === toolsMode || !this.items.some(item => item.name === term)))
             this.items = [...timers, ...this.items.filter(item => item.symbol !== 'timer')];
         this.secret = visitors && this.items.find(item => item.symbol === term);
@@ -408,7 +422,8 @@ export class Launcher {
 
     icon(item) {
         return new St.Bin({style_class:'tl-glyph',x_align:center,y_align:center,
-            child:item.symbol ? toolIcon(item) : this.logos.actor(item.app,38,item.title)});
+            child:item.path ? new St.Icon({icon_name:item.symbol, icon_size:25}) :
+                item.symbol ? toolIcon(item) : this.logos.actor(item.app,38,item.title)});
     }
 
     paint(direction = 0) {
@@ -607,7 +622,9 @@ export class Launcher {
         this.pin.accessible_name = this.pin.label;
         this.run.label = action;
         this.run.visible = !!item || !!this.friend || !!this.answer?.answer;
-        this.newWindow.visible = !!app?.can_open_new_window() && this.cols > 3;
+        this.secondary.visible = (!!item?.path || !!app?.can_open_new_window()) && this.cols > 3;
+        this.secondary.label = item?.path ? 'Copy path' : 'New window';
+        this.secondary.accessible_name = item?.path ? 'Copy path, Control + C' : 'New window';
         const name = this.secret?.detail ?? (this.answer ? 'Calculator' : item?.detail ?? item?.title ?? '');
         const detail = item?.liveTimer ? this.timerDetail(item) : name;
         if (detail !== this.detail.text) {
@@ -641,6 +658,13 @@ export class Launcher {
         this.dockApps.setPinned(app, !this.pins.includes(app));
     }
 
+    copyLocation() {
+        const path = this.items[this.selected]?.path;
+        if (!path) return;
+        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, path);
+        this.secondary.label = this.secondary.accessible_name = 'Copied';
+    }
+
     launch(fresh) {
         if (this.friend) {
             this.friend.pet();
@@ -658,6 +682,22 @@ export class Launcher {
         }
         const item = this.items[this.selected];
         if (!item) return;
+        if (item.path) {
+            this.close();
+            const context = global.create_app_launch_context(global.get_current_time(), -1);
+            const folder = Gio.File.new_for_path(item.path);
+            folder.query_info_async('standard::type', Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_DEFAULT,
+                null, (file, result) => {
+                    try {
+                        if (file.query_info_finish(result).get_file_type() !== Gio.FileType.DIRECTORY)
+                            throw new Error('This location is no longer a folder.');
+                        item.handler.launch([file], context);
+                    } catch (error) {
+                        Main.notifyError('Could not open ' + item.title, error.message);
+                    }
+                });
+            return;
+        }
         if (item.visitor) return this.query(':' + item.symbol);
         if (item.timerVerb) {
             if (runFocus(this.owner.drawer, item)) this.close();
@@ -688,11 +728,15 @@ export class Launcher {
         const ctrl = event.get_state() & Clutter.ModifierType.CONTROL_MASK;
         if (k === Clutter.KEY_Escape) this.close();
         else if (k === Clutter.KEY_F3) this.overview();
+        else if (ctrl && k === Clutter.KEY_l) this.folders();
         else if (ctrl && k === Clutter.KEY_k) {
             this.query('');
             this.changeMode(this.mode === toolsMode ? 0 : toolsMode);
-        } else if (ctrl && k === Clutter.KEY_c && this.answer?.answer &&
-            !this.entry.clutter_text.get_selection()) this.launch(false);
+        } else if (ctrl && k === Clutter.KEY_c && !this.entry.clutter_text.get_selection()) {
+            if (this.answer?.answer) this.launch(false);
+            else if (this.items[this.selected]?.path) this.copyLocation();
+            else return Clutter.EVENT_PROPAGATE;
+        }
         else if (k === Clutter.KEY_Return || k === Clutter.KEY_KP_Enter) this.launch(ctrl);
         else if (k === Clutter.KEY_Tab || k === Clutter.KEY_ISO_Left_Tab)
             this.changeMode((this.mode + (event.get_state() & Clutter.ModifierType.SHIFT_MASK
@@ -735,7 +779,7 @@ export class Launcher {
         this.answer = this.friend = this.secret = null;
         this.active = this.retiring = this.pageView = this.bands = this.monitor = null;
         this.root = this.card = this.entry = this.grid = this.cells = this.items = this.apps = null;
-        this.tabs = this.back = this.next = this.pageLabel = this.run = this.newWindow = null;
+        this.foldersButton = this.tabs = this.back = this.next = this.pageLabel = this.run = this.secondary = null;
         this.signals = this.detail = this.pin = this.pins = null;
     }
 

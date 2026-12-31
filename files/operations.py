@@ -150,7 +150,7 @@ class FileActions:
     def drag_source(self, row, browser):
         source = Gtk.DragSource(actions=Gdk.DragAction.COPY)
         def prepare(*_):
-            item = row.bound_item
+            item = row.bound_row.get_item() if row.bound_row else None
             if not item:
                 return None
             selection = browser.selected()
@@ -273,9 +273,10 @@ class FileActions:
         if tab.loc.kind == 'disks' or tab != self.current:
             return
         child = tab.scroller.pick(x, y, Gtk.PickFlags.DEFAULT)
-        while child and child != tab.scroller and not getattr(child, 'bound_item', None):
+        while child and child != tab.scroller and not getattr(child, 'bound_row', None):
             child = child.get_parent()
-        item = getattr(child, 'bound_item', None)
+        binding = getattr(child, 'bound_row', None)
+        item = binding.get_item() if binding else None
         if not item:
             tab.selection.unselect_all()
             items = [('New Folder', lambda: self.ask_name('mkdir'), 'Ctrl+Shift+N'),
@@ -283,8 +284,8 @@ class FileActions:
                      ('Paste', self.paste, 'Ctrl+V'),None] if tab.loc.kind == 'folder' else []
             items.extend([('Copy Path', self.copy_path), ('Disk Usage', tab.analyze), ('Refresh', tab.reload, 'F5')])
         else:
-            found, pos = tab.store.find(item)
-            if not found:
+            pos = binding.get_position()
+            if tab.store.get_item(pos) != item:
                 return
             if not tab.selection.is_selected(pos):
                 tab.selection.select_item(pos, True)

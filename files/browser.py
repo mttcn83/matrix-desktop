@@ -60,13 +60,34 @@ class Browser(Gtk.Box):
         self.worker = self.watch = self.scan = self.usage = None
         self.pending_refresh = self.serial = 0
         self.disposed = self.largest = self.loading = self.dirty = False
-        self.selection = Gtk.MultiSelection.new(Gio.ListStore.new(Item))
+        # The view and every file action share the same visible positions.
+        # Workers and sorting always operate on the unfiltered list.
+        self.items = Gio.ListStore.new(Item)
+        self.store = Gtk.FilterListModel.new(self.items, None)
+        self.selection = Gtk.MultiSelection.new(self.store)
         self.selection.connect('selection-changed', lambda *_: self.status())
         self.sort_key, self.reverse = 'name', False
         self.extras = ''
+        self.filter_entry = Gtk.Entry(placeholder_text='Name contains…', hexpand=True)
+        self.filter_entry.update_property([Gtk.AccessibleProperty.LABEL], ['Filter this folder by name'])
+        # Replacing text can emit "changed" for an intermediate empty string.
+        # Apply the final value once to avoid rebuilding the entire grid.
+        self.filter_entry.connect('notify::text', self.filter_changed)
+        self.filter_entry.connect('activate', self.focus_results)
+        self.filter_count = label('', 'muted')
+        self.filter_bar = box(label('Filter', 'crumbtitle'), self.filter_entry, self.filter_count,
+                              button('Close filter  ·  Esc', self.close_filter, 'window-close'),
+                              css='subhead', spacing=12, visible=False)
+        self.append(self.filter_bar)
         self.header = box(vertical=True)
         self.append(self.header)
+        self.no_matches = box(label('No matching names', 'subtitle'),
+                              button('Clear filter', self.close_filter, text='Clear filter', css='pill'),
+                              vertical=True, spacing=12, vexpand=True, valign=CENTER, halign=CENTER,
+                              visible=False)
+        self.append(self.no_matches)
         self.scroller = scroll()
+        self.scroller.get_hadjustment().connect('changed', self.fit_columns)
         self.append(self.scroller)
         self.footer = box(css='status', spacing=8)
         self.hint = label('', 'muted', True)
@@ -82,9 +103,35 @@ class Browser(Gtk.Box):
         self.view = None
         self.page = None
 
-    @property
-    def store(self):
-        return self.selection.get_model()
+    def open_filter(self):
+        if self.loc.kind != 'folder' or self.view is None:
+            return
+        if self.window.mode:
+            self.window.cancel_entry()
+        self.filter_bar.set_visible(True)
+        self.status()
+        self.filter_entry.grab_focus()
+        self.filter_entry.select_region(0, -1)
+
+    def close_filter(self):
+        self.filter_entry.set_text('')
+        self.filter_bar.set_visible(False)
+        if self.view:
+            self.view.grab_focus()
+
+    def filter_changed(self, entry, *_):
+        term = entry.get_text().casefold()
+        match = Gtk.CustomFilter.new(lambda item: term in item.name.casefold()) if term else None
+        self.store.set_filter(match)
+        self.scroller.get_vadjustment().set_value(0)
+        self.status()
+
+    def focus_results(self, *_):
+        if self.view and self.store.get_n_items():
+            if not self.selection.get_selection().get_size():
+                self.selection.select_item(0, True)
+            self.view.grab_focus()
+            self.view.scroll_to(self.selection.get_selection().get_minimum(), Gtk.ListScrollFlags.FOCUS, None)
 
     def visible(self):
         return self.window.current is self
@@ -149,7 +196,7 @@ class Browser(Gtk.Box):
         step = self.snapshot()
         if uris:
             step.selected = {file_uri(local(uri)) for uri in uris}
-        self.load(step, reveal=bool(uris))
+        self.load(step, reveal=bool(uris), keep_filter=not uris)
 
     def analyze(self, path=None):
         self.navigate(Location('usage', path or self.loc.path))
@@ -194,7 +241,7 @@ class Browser(Gtk.Box):
         self.cancel()
         self.view = None
         self.scroller.set_child(None)
-        self.store.remove_all()
+        self.items.remove_all()
 
     def busy(self, working):
         self.loading = working
@@ -203,6 +250,8 @@ class Browser(Gtk.Box):
         self.cancel_btn.set_visible(working)
 
     def message(self, text, detail, symbol='folder', retry=True, primary=None):
+        if self.filter_bar.get_visible():
+            self.close_filter()
         page = Adw.StatusPage(title=text, description=GLib.markup_escape_text(detail), icon_name=symbol+'-symbolic')
         if primary or retry:
             action = button(*(primary or ('Try Again', self.reload)), css='pill')
@@ -211,7 +260,7 @@ class Browser(Gtk.Box):
         self.view = None
         self.scroller.set_child(page)
 
-    def load(self, step, reveal=False):
+    def load(self, step, reveal=False, *, keep_filter=False):
         self.cancel()
         self.restore, self.reveal = step, reveal
         self.loc, self.largest, self.scan = step.location, step.largest, None
@@ -224,12 +273,16 @@ class Browser(Gtk.Box):
         self.page.set_title(self.loc.label)
         self.view = None
         self.scroller.set_child(None)
-        self.store.remove_all()
+        self.items.remove_all()
+        if not keep_filter and self.filter_bar.get_visible():
+            self.close_filter()
         clear(self.header)
         if self.visible():
             self.window.sync()
         self.view_options()
         self.busy(True)
+        self.no_matches.set_visible(False)
+        self.scroller.set_visible(True)
         self.hint.set_text('Reading…')
         self.hint.set_tooltip_text(None)
         if self.loc.kind == 'disks':
@@ -300,7 +353,7 @@ class Browser(Gtk.Box):
             self.hint.set_text(f"Scanning   ·   {obj['count']:,} entries")
             return
         if kind == 'batch':
-            self.store.splice(self.store.get_n_items(), 0, [Item(data) for data in obj['items']])
+            self.items.splice(self.items.get_n_items(), 0, [Item(data) for data in obj['items']])
             self.status()
             return
         self.worker = None
@@ -321,7 +374,7 @@ class Browser(Gtk.Box):
                         tab.drop_usage()
             self.scan = obj
             self.show_usage(self.largest, initial=True)
-        elif not self.store.get_n_items():
+        elif not self.items.get_n_items():
             searching = self.loc.kind == 'search'
             if searching:
                 self.message('No matches', 'Try another name or search a wider folder.',
@@ -374,6 +427,11 @@ class Browser(Gtk.Box):
         if self.disposed or self.loc.kind == 'disks':
             return
         count = self.store.get_n_items()
+        if self.filter_bar.get_visible():
+            self.filter_count.set_text(f'{count:,} of {self.items.get_n_items():,}')
+            empty = not self.loading and not count and bool(self.filter_entry.get_text())
+            self.no_matches.set_visible(empty)
+            self.scroller.set_visible(not empty)
         chosen = self.selection.get_selection().get_size()
         if chosen:
             text = f'{chosen:,} selected'
@@ -425,6 +483,13 @@ class Browser(Gtk.Box):
         if not self.loading:
             self.restore_position()
 
+    def fit_columns(self, adjustment):
+        # GtkGridView prepares rows for its maximum column count, even in
+        # narrow windows. Limit that work when the filter changes the model.
+        if isinstance(self.view, Gtk.GridView):
+            width = int(adjustment.get_page_size()) or self.window.get_width() or 1060
+            self.view.set_max_columns(max(2, min(16, width // (self.window.icon_size + 38))))
+
     def make_view(self):
         usage = self.loc.kind == 'usage'
         if not self.grid and not usage:
@@ -445,14 +510,14 @@ class Browser(Gtk.Box):
         def release(_, li):
             row = li.get_child()
             self.window.thumbnails.cancel(row.image)
-            row.bound_item = None
+            row.bound_row = None
         factory.connect('unbind', release)
         cls = Gtk.GridView if self.grid else Gtk.ListView
         self.view = cls(model=self.selection, factory=factory, enable_rubberband=True)
         self.view.add_css_class('tiles' if self.grid else 'entries')
         if self.grid:
             self.view.set_min_columns(2)
-            self.view.set_max_columns(16)
+            self.fit_columns(self.scroller.get_hadjustment())
         self.view.connect('activate', lambda _, pos: self.activate(self.store.get_item(pos)))
         self.scroller.set_child(self.view)
 
@@ -481,12 +546,12 @@ class Browser(Gtk.Box):
             self.restore_position()
 
     def sort_items(self):
-        values = list(self.store)
+        values = list(self.items)
         values.sort(key=(lambda it: it.name.casefold()) if self.sort_key == 'name'
                     else (lambda it: getattr(it, self.sort_key)), reverse=self.reverse)
         if self.sort_key != 'mtime':
             values.sort(key=lambda it: not it.dir)
-        self.store.splice(0, len(values), values)
+        self.items.splice(0, len(values), values)
 
     def setup_row(self, factory, li):
         grid, usage = self.grid, self.loc.kind == 'usage'
@@ -522,7 +587,7 @@ class Browser(Gtk.Box):
             if usage:
                 row.append(button('Show in folder', lambda: self.reveal_item(li.get_item()), 'go-jump'))
         li.set_child(row)
-        row.bound_item = None
+        row.bound_row = None
         if not usage:
             self.window.drag_source(row, self)
             self.window.drop_target(row, lambda: li.get_item().path if li.get_item() and li.get_item().dir else None)
@@ -532,7 +597,7 @@ class Browser(Gtk.Box):
 
     def bind_row(self, factory, li):
         row, item = li.get_child(), li.get_item()
-        row.bound_item = item
+        row.bound_row = li
         row.filename.set_text(('↗  ' if item.link else '') + item.name)
         row.set_tooltip_text(display(item.path))
         file_icon(item, row.image, self.grid, self.window.icon_size)
@@ -606,10 +671,10 @@ class Browser(Gtk.Box):
             btn.set_active(i == int(largest))
         self.total.set_text(size(self.scan['bytes']))
         items = self.scan['largest' if largest else 'children']
-        self.store.remove_all()
+        self.items.remove_all()
         if items:
             self.make_view()
-            self.store.splice(0, 0, [Item(item) for item in items])
+            self.items.splice(0, 0, [Item(item) for item in items])
             if initial:
                 self.restore_position()
             else:

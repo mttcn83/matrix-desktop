@@ -283,6 +283,8 @@ class Window(Adw.ApplicationWindow, FileActions):
         loc = self.current.loc
         if search and loc.kind == 'disks':
             return
+        if self.current.filter_bar.get_visible():
+            self.current.close_filter()
         self.mode = 'search' if search else 'path'
         self.entry_stack.set_visible_child_name('edit')
         self.entry.set_placeholder_text('Search subfolders · Enter to search' if search else 'Enter a path')
@@ -323,8 +325,10 @@ class Window(Adw.ApplicationWindow, FileActions):
         entries = [('New Tab', lambda: self.new_tab(loc.path), 'Ctrl+T')]
         if self.closed_tabs:
             entries.append(('Reopen Closed Tab', self.reopen_tab, 'Ctrl+Shift+T'))
-        entries.extend([('New Window', lambda: self.get_application().window(loc.path), 'Ctrl+N'),
-                        ('Refresh', self.current.reload, 'F5'), None, ('Disks', self.disks, 'Ctrl+Shift+D')])
+        entries.append(('New Window', lambda: self.get_application().window(loc.path), 'Ctrl+N'))
+        if loc.kind == 'folder' and self.current.view:
+            entries.append(('Filter This Folder', self.current.open_filter, 'Ctrl+I'))
+        entries.extend([('Refresh', self.current.reload, 'F5'), None, ('Disks', self.disks, 'Ctrl+Shift+D')])
         if loc.kind != 'disks':
             entries.extend([('Disk Usage', self.current.analyze, 'Ctrl+U'),
                  ('Remove Bookmark' if loc.path in self.bookmarks else 'Bookmark Folder', self.bookmark, 'Ctrl+D'),
@@ -335,7 +339,8 @@ class Window(Adw.ApplicationWindow, FileActions):
         popup(self.menu_btn, entries)
 
     def shortcuts(self):
-        alert(self, 'Keyboard Shortcuts', 'Ctrl+L    Edit path\nCtrl+F    Search this folder\nCtrl+U    Disk usage\n'
+        alert(self, 'Keyboard Shortcuts', 'Ctrl+L    Edit path\nCtrl+I    Filter this folder\n'
+              'Ctrl+F    Search including subfolders\nCtrl+U    Disk usage\n'
               'Ctrl+Shift+D    Disks\nCtrl+D    Bookmark folder\nCtrl+H    Hidden files\nCtrl+1 / 2    Grid / list\n'
               'Ctrl++ / −    Resize grid icons\nCtrl+0    Reset icon size\n'
               'Ctrl+T / W    New / close tab\nCtrl+Shift+T    Reopen closed tab\n'
@@ -433,6 +438,12 @@ class Window(Adw.ApplicationWindow, FileActions):
         ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
         alt = bool(mods & Gdk.ModifierType.ALT_MASK)
         shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
+        if self.current.filter_bar.get_visible() and key == Gdk.KEY_Escape:
+            self.current.close_filter()
+            return True
+        if ctrl and not alt and not shift and lower == Gdk.KEY_i and self.current.loc.kind == 'folder':
+            self.current.open_filter()
+            return True
         if ctrl and lower in (Gdk.KEY_l, Gdk.KEY_f):
             self.edit(lower == Gdk.KEY_f)
             return True

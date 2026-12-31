@@ -50,6 +50,7 @@ def export(tree, revision):
         "apps/io.github.mttcn83.MatrixNotes.svg", "apps/io.github.mttcn83.MatrixClock.svg",
         "setup/install.py", "setup/quick.py", "setup/uninstall.py", "setup/wizard.py", "setup/preview.py", "setup/tour.py", "setup/controls.py",
         "desktop/tubes@local/calculator.js", "desktop/tubes@local/launcherTools.js",
+        "desktop/tubes@local/launcherSearch.js",
         "desktop/tubes@local/visitors.js", "desktop/tubes@local/passage.js",
         "desktop/tubes@local/updates.js", "desktop/tubes@local/phraseClock.js", "lyrics/live/acoustic.py",
         "desktop/tubes@local/updatePage.js", "desktop/tubes@local/updater.py",

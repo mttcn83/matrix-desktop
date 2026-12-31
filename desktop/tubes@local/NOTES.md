@@ -11,6 +11,12 @@ The top edge reveals the panel over an app. Hover the centre to expand. Scroll o
 * The stable target is Fedora with GNOME Shell 51. Ubuntu GNOME support is experimental on 26.04 LTS (Shell 50) and 26.10 (Shell 51). It uses the desktop's installed Python 3, PyGObject, GTK 4 and GdkPixbuf in an on-demand subprocess. It keeps local LED grids in the XDG cache directory under tubes-matrix. Icons update when apps change and when their source files change. Unreadable icons fall back to the app initial. This affects the custom launcher and dock only.
 * This folder contains the extension. The separate font files belong in the user's local fonts folder as well.
 
+## Launcher folders
+
+Type `files` and press **Enter** for Matrix Files when installed. Search for `nautilus` for GNOME Files. The unfiltered grid and your pin order stay the same.
+
+Press **Ctrl + L** to show the standard folders configured on this computer. Type to narrow the results or press **Ctrl + L** again to return to Apps. You can also type `files doc` or `downloads` directly. **Enter** opens the folder in Matrix Files when available, otherwise in your system file manager. **Ctrl + C** copies the path unless you have selected text in the search box.
+
 ## Tools and passage repeat
 
 Press **Ctrl + K** in the launcher. Enter a calculation or unit conversion and press Enter to copy the result. Type `:` to browse visitors. The Tools tab also opens the timer, monitor, settings and inbox.

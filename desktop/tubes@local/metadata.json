@@ -7,7 +7,7 @@
     "51"
   ],
   "settings-schema": "org.gnome.shell.extensions.tubes",
-  "version": 30,
+  "version": 31,
   "matrix-codenames": {
     "0.1": "Allspice",
     "0.2": "Black Pepper",

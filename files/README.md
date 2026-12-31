@@ -28,6 +28,8 @@ Installing leaves folder handling alone. To set Matrix Files as your folder hand
 
 Open **Matrix Files** from the app launcher. Double-click a folder to open it. Middle-click opens a new tab. Click **…** to browse the parent folders hidden in a long path. Click the current breadcrumb or press **Ctrl + L** to enter a path. Type to start a search, then press Enter. **Ctrl + F** searches the open folder and its subfolders. **Ctrl + H** includes hidden and backup files in browsing and search. Empty folders offer a shortcut to create a folder. An empty search result lets you edit the query.
 
+**Ctrl + I** or **More options → Filter This Folder** narrows the current tab to names containing what you type. The filter ignores capitalization and uses the loaded folder contents. For example, type `.pdf` to see matching names and their count. Press **Enter** to focus the results or **Esc** to show everything again. The filter follows grid and list changes and clears when you navigate away.
+
 **Disks** lists mounted local volumes and shows used space, free space, capacity and a warning when space is low. Open a drive by clicking its name or capacity bar. Press **Analyze** to see what occupies it. Shared Fedora root and home storage is counted once. Physical installer media stay accessible from the sidebar, and Disks still shows writable partitions on the same USB drive. Virtual loop devices and hidden mounts are omitted. QuietGuard decoys are excluded from browsing, search and disk usage even with hidden files shown.
 
 On a Full desktop install with Matrix Files as the default manager, a browser’s **Show in folder** command selects the downloaded file. Apps with their own file choosers keep using them. If GNOME Files already owns the file manager service, the change takes effect on your next sign-in.
@@ -46,6 +48,7 @@ Each bar and percentage shows the item's share of the entire scan. Measurements 
 | Ctrl + Shift + T | Reopen the last closed tab |
 | Ctrl + N | Open another window |
 | Alt + Left / Right / Up | Back, forward, parent |
+| Ctrl + I / Ctrl + F | Filter this folder / search including subfolders |
 | Ctrl + 1 / Ctrl + 2 | Grid or list |
 | Ctrl + plus / minus / 0 | Enlarge, shrink or reset grid icons |
 | Ctrl + D | Toggle bookmark |

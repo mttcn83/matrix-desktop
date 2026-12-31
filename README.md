@@ -71,6 +71,8 @@ The updater needs a Matrix Setup installation. If you installed a standalone ext
 - Press **Ctrl + Shift + T** in Matrix Files to reopen a closed tab. In Notes, **Ctrl + G** finds text inside the current note.
 - **Ctrl + click** a timed lyric to repeat it on a seekable player. Choose **A–B ×** to stop.
 
+- Search for `files` and press **Enter** for Matrix Files, or type `nautilus` for GNOME Files. **Ctrl + L** in the launcher shows common folders. Type `files down` to open Downloads or select a folder and press **Ctrl + C** to copy its path.
+- In Matrix Files, **Ctrl + I** filters names in the open folder as you type. **Esc** clears the filter. **Ctrl + F** searches subfolders.
 - Open the launcher and press **Ctrl + K** for Tools. Type `18 * 7` or `2 GiB to MB` and press Enter to copy the result. A single `:` reveals a few visitors.
 - On a seekable track, press **Loop**, wait at least a second and press **Set B**. Watch the red dots on the player ribbon. Press **A–B ×** to clear the loop.
 - Open **Matrix Notes** and press **Ctrl + Enter** to turn a line into a checklist item. Try the time slider in **Matrix Clock** or double-click its big digits.

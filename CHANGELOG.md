@@ -10,12 +10,15 @@
 - **Matrix Settings → Updates** checks for stable releases, shows release notes and installs verified downloads. You choose when to sign out.
 - **Panel height** adjusts the island, clock and side controls from 36 to 64 px.
 - **Intelligent autohide** adds window dodging, edge pressure, fullscreen and urgency options, and adjustable animation and reveal delays.
+- **Folder shortcuts** let you open common folders from the launcher with Ctrl + L. Press Ctrl + C to copy the selected path.
+- **Matrix Files** filters the current folder by name with Ctrl + I. Ctrl + F still searches subfolders.
 - **Launcher timers** support presets, custom durations, pause, resume and cancellation. Type `timer 15m` to start a 15-minute timer.
 - **Lyrics** can repeat a timed line with Ctrl + click or Ctrl + Enter.
 - **Full edition** adds Ctrl + Shift + T to reopen closed tabs in Files and Ctrl + G to find text in the current note.
 
 ### Improvements
 
+- Searching for `files` puts Matrix Files first when installed. Search for `nautilus` to open GNOME Files.
 - Matrix Files handles local “Show in folder” requests from browsers and selects downloaded files. Full setup selects it by default.
 - Files adds adjustable icon sizes and new folder and document icons. Changing views preserves the selection.
 - Matrix apps use dedicated dot icons in the launcher and dock.
@@ -37,7 +40,7 @@
 
 ### Installation
 
-[Install or upgrade to v1.1.0](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/README.md#update-matrix) · GNOME 50 and 51 · Shell build 30
+[Install or upgrade to v1.1.0](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.0/README.md#update-matrix) · GNOME 50 and 51 · Shell build 31
 
 Use Matrix Setup to move from an earlier release to 1.1.0. Subsequent updates are available in Matrix Settings. Ubuntu GNOME support remains experimental.
 

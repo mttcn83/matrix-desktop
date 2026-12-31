@@ -29,11 +29,55 @@ def suite():
     yield from until(lambda:not b.loading and b.store.get_n_items()>=8,'home displayed')
     yield 320
     shot(w,'home')
+    # Filtering must never rescan the folder or leave hidden items selected.
+    total, serial, watch = b.store.get_n_items(), b.serial, b.watch
+    assert w.key(None,Gdk.KEY_i,0,Gdk.ModifierType.CONTROL_MASK)
+    assert b.filter_bar.get_visible() and isinstance(w.get_focus(), Gtk.Editable)
+    b.selection.select_all()
+    b.filter_entry.set_text('Do')
+    assert [it.name for it in b.store]==['Documents','Downloads']
+    assert b.filter_count.get_text()==f'2 of {total}'
+    assert {it.name for it in b.selected()}=={'Documents','Downloads'}
+    b.selection.unselect_all()
+    yield 150
+    shot(w,'filter')
+    b.filter_entry.set_text('Practice.wav')
+    assert not b.store.get_n_items() and b.no_matches.get_visible()
+    assert not b.selected() and b.serial==serial and b.watch is watch
+    yield 120
+    shot(w,'filter-empty')
+    b.no_matches.get_last_child().emit('clicked')
+    assert b.store.get_n_items()==total and not b.filter_bar.get_visible()
+    b.open_filter()
+    b.filter_entry.set_text('downloads')
+    b.filter_entry.emit('activate')
+    assert [it.name for it in b.selected()]==['Downloads']
+    w.set_grid(False)
+    assert b.store.get_n_items()==1 and b.filter_entry.get_text()=='downloads'
+    b.selection.unselect_all()
+    yield 120
+    w.context(b, 63, 24)
+    assert [it.name for it in b.selected()]==['Downloads']
+    b.scroller.get_last_child().popdown()
+    yield 180
+    assert w.key(None,Gdk.KEY_Escape,0,0)
+    assert not b.filter_bar.get_visible() and not b.no_matches.get_visible()
+    assert b.store.get_n_items()==total and [it.name for it in b.selected()]==['Downloads']
+    assert b.serial==serial and b.watch is watch
+    b.open_filter()
+    b.filter_entry.set_text('new file')
+    (HOME/'New File.txt').touch()
+    yield from until(lambda:not b.loading and b.store.get_n_items()==1, 'filter sees a new file')
+    assert b.store.get_item(0).name=='New File.txt' and not b.no_matches.get_visible()
+    (HOME/'New File.txt').unlink()
+    yield from until(lambda:b.no_matches.get_visible(), 'filter sees a removed file')
+    w.set_grid(True)
     from reveal import groups
     sample = [file_uri(HOME/'Notes.txt'), file_uri(HOME/'Music')]
     assert groups('ShowItems', sample) == {HOME: set(sample)}
     b.navigate(HOME, sample[0])
     yield from until(lambda: not b.loading and b.snapshot().selected == {sample[0]}, 'selected reveal')
+    assert not b.filter_bar.get_visible() and b.store.get_n_items()==total
     b.selection.unselect_all()
     serial, monitor = b.serial, b.watch
     b.selection.select_item(0, True)
@@ -297,6 +341,20 @@ def suite():
     print('8k rows, total seconds',round(time.monotonic()-start,3))
     w.set_grid(True)
     yield from until(lambda:done() and b.store.get_n_items()==8000,'large grid',10)
+    serial, watch = b.serial, b.watch
+    b.open_filter()
+    start = time.monotonic()
+    for pattern in ('07','079','0791','07910'):
+        b.filter_entry.set_text(pattern)
+    print('8k rows, four filters in ms',round((time.monotonic()-start)*1000,1),flush=True)
+    assert b.store.get_n_items()==1 and b.store.get_item(0).name=='Test-07910.txt'
+    b.selection.select_item(0, True)
+    b.change_sort('name')
+    assert b.store.get_n_items()==1 and b.items.get_n_items()==8000
+    b.change_sort('size')
+    b.close_filter()
+    assert b.serial==serial and b.watch is watch and b.store.get_n_items()==8000
+    b.selection.unselect_all()
     b.view.scroll_to(7910,Gtk.ListScrollFlags.FOCUS,None)
     yield 240
     shot(w,'large-grid')
