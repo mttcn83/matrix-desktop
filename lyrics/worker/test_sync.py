@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
@@ -31,9 +32,9 @@ class LocalAlignment(unittest.TestCase):
         subprocess.run(["espeak-ng", "-v", "en-us", "-s", "150", "-w", self.audio,
                         "-f", self.words], check=True, env=self.env, cwd=self.root)
 
-    def invoke(self, success):
+    def invoke(self, success, worker=SYNC):
         original = self.output.read_bytes()
-        proc = subprocess.run([SYNC, self.audio, self.words, self.output],
+        proc = subprocess.run([worker, self.audio, self.words, self.output],
                               capture_output=True, text=True, timeout=30,
                               env=self.env, cwd=self.root)
         self.assertEqual(proc.stdout, "")
@@ -52,6 +53,43 @@ class LocalAlignment(unittest.TestCase):
         self.assertEqual([s for _, s in timed], TEXT.splitlines())
         self.assertLess(float(timed[0][0]), 0.5)
         self.assertTrue(1.5 < float(timed[1][0]) < 2.8)
+
+    def shadow_install(self):
+        # Simulate an interrupted upgrade without touching the real install.
+        for name in ("run.py", "sync"):
+            shutil.copy2(RUNTIME / name, self.root / name)
+        (self.root / ".venv").symlink_to(RUNTIME / ".venv")
+        legacy = self.root / "Pico-Scribe-Song/singing"
+        legacy.mkdir(parents=True)
+        (legacy / "__init__.py").write_text("raise AssertionError('unexpected import')")
+        cpu = self.root / "Pico-Scribe-Song-CPU"
+        shutil.copytree(RUNTIME / cpu.name / "singing", cpu / "singing")
+        return cpu
+
+    def test_missing_cpu_manifest_never_loads_legacy_worker(self):
+        self.shadow_install()
+        self.assertIn("Missing Pico Scribe Song CPU", self.invoke(False, self.root / "sync"))
+
+    def test_corrupt_stage_never_runs(self):
+        cpu = self.shadow_install()
+        assets = cpu / "dist/song"
+        assets.mkdir(parents=True)
+        for original in (RUNTIME / cpu.name / "dist/song").iterdir():
+            path = assets / original.name
+            if path.name == "firstfast.weights":
+                path.write_bytes(b"truncated")
+            elif path.name.startswith("song-fast."):
+                shutil.copy2(original, path)
+            else:
+                path.symlink_to(original)
+        self.assertIn("Song stage checksum mismatch", self.invoke(False, self.root / "sync"))
+        shutil.copytree(RUNTIME / "live", self.root / "live")
+        proc = subprocess.run([self.root / ".venv/bin/python", "-IB", "-c",
+                               "import sys; sys.path.insert(0, 'live'); import live; live.network()"],
+                              capture_output=True, text=True, timeout=10,
+                              env=self.env, cwd=self.root)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("Song stage checksum mismatch", proc.stderr)
 
     def test_opposite_phase_across_decoder_blocks(self):
         # An inverted stereo channel would cancel the downmix. A rewind

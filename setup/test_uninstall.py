@@ -291,6 +291,32 @@ assert 'tubes@local' in install.run('gsettings','get','org.gnome.shell','disable
         self.run_cmd(self.command,'--yes')
         self.assertFalse((self.data/'gnome-shell/extensions/tubes@local').exists())
 
+    def test_retire_old_worker_without_vnni_and_restore_on_failure(self):
+        self.code("""
+from pathlib import Path
+from unittest.mock import patch
+import timing
+profile='shell'
+plan=install.Plan({'shell'},profile=profile)
+plan.pico.mkdir(parents=True)
+original=plan.pico/'reader.py'
+original.write_text('previous worker')
+marker=plan.pico/timing.MARKER
+marker.write_text(timing.PREVIOUS_DIGEST)
+with patch.object(install.distro,'has_vnni',return_value=False):
+    with patch.object(uninstall,'write_index',side_effect=OSError('disk error')):
+        try: install.install({'shell','timing'},print,profile=profile)
+        except RuntimeError as error: assert 'restored' in str(error),error
+        else: raise AssertionError('expected rollback')
+    assert original.read_text()=='previous worker'
+    assert timing.installed_digest(plan.pico)==timing.PREVIOUS_DIGEST
+    backup=Path(install.install({'shell','timing'},print,profile=profile))
+    assert not plan.pico.exists()
+    assert next(backup.glob('*-pico/reader.py')).read_text()=='previous worker'
+""")
+        self.run_cmd(self.command, '--yes')
+        self.assertEqual((self.data/'tubes-matrix/pico/reader.py').read_text(), 'previous worker')
+
     def test_preserve_other_docks_when_matrix_dock_is_off(self):
         shell = 'org.gnome.shell'
         docks = ['ubuntu-dock@ubuntu.com', 'dash-to-dock@micxgx.gmail.com']

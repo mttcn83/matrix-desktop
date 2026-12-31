@@ -227,7 +227,7 @@ export class Lyrics {
             const lines=this.synced && this.check
                 ? this.check.probeLines(this.player.position*1000) : this.lines;
             const peaks=!!this.check?.peaks && !this.check.timeline;
-            this.live.sync(this.player,lines,this.settings,peaks,!!this.phrases && !this.synced);
+            this.live.sync(this.player,lines,this.settings,peaks,!!this.phrases && !this.synced,!!this.check);
         }
         else this.live.stop();
     }

@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import distribution as distro
+import timing
 
 import gi
 gi.require_version('Atspi', '2.0')
@@ -116,7 +117,12 @@ def check_tour(data):
         listing = subprocess.check_output([data/'matrix-files/matrix-engine', 'list', data/'applications'])
         assert json.loads(listing.splitlines()[-1])['type'] == 'done'
     worker = data/'tubes-matrix/pico/native/playback.py'
-    assert worker.is_file() == (distro.tested() or distro.timing_available()), worker
+    assert worker.is_file() == distro.timing_available(), worker
+    runtime = data/'tubes-matrix/pico'
+    assert not (runtime/'Pico-Scribe-Song').exists()
+    if worker.is_file():
+        timing.verify_payload(runtime)
+        assert timing.installed_digest(runtime) == timing.DIGEST
     subprocess.run(['gio', 'launch', data/'applications/io.github.mttcn83.MatrixTour.desktop'], check=True)
     press('Take the tour', {welcome})
     press('Next', {'Inside the island', 'App icons', 'Matrix dock'})

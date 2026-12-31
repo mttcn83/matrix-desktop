@@ -14,7 +14,7 @@ from preview import dot, RED
 
 OPTIONS = [
     ('shell','Matrix desktop','Island, dock, launcher, Matrix Settings, tour, fonts, Bibata cursor and dark mode'),
-    ('timing','Pico Scribe Song','Match English lyrics to vocals on this computer. Downloads Python dependencies. Choose audio sources in the tour or Matrix Settings.'),
+    ('timing','Pico Scribe Song','Match English lyrics with the low-RAM CPU model. Downloads Python dependencies. Choose audio sources in the tour or Matrix Settings.'),
     ('wallpaper','Series of Tubes','Dark wallpaper by Jakub Steiner for both appearance modes'),
     ('gtk','GTK app theme','Matching colors for Settings and other GTK apps'),
     ('shortcuts','Desktop shortcuts','Apply your window and screenshot shortcuts. Launcher and island shortcuts are part of Matrix desktop.'),
@@ -148,7 +148,7 @@ class Setup(TourWindow):
             if key == 'shell' and distro.dock_present():
                 summary = 'Replaces Ubuntu Dock if the Matrix dock is on. Includes the panel, launcher, settings, fonts and Bibata cursor.'
             if key == 'timing' and not self.prefs.can_stage_model:
-                summary = 'Check Python 3.12 or 3.14 and PipeWire tools. Regular lyrics still work.'
+                summary = distro.timing_message()
             row = Adw.ActionRow(title=name, subtitle=summary, use_markup=False)
             row.add_css_class('choose-row')
             self.component_rows[key] = row

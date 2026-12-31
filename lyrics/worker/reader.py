@@ -65,7 +65,7 @@ def private_cache():
 
 def match(audio, seconds, text, count):
     stamp = signature(run.check_local(audio, run.MAX_AUDIO))
-    key = sha256(json.dumps(["song-v1", *stamp, seconds, text]).encode()).hexdigest()
+    key = sha256(json.dumps(["song-fast-v1", *stamp, seconds, text]).encode()).hexdigest()
     target = CACHE / (key + ".json")
     try:
         if private_cache() and not target.is_symlink() and target.is_file() and target.stat().st_size < 32_768:
@@ -128,8 +128,8 @@ def align(request):
 
 
 if __name__ == "__main__":
-    run.prepare()
     try:
+        run.prepare()
         payload = sys.stdin.buffer.read(MAX_REQUEST + 1)
         if len(payload) > MAX_REQUEST:
             sys.exit(1)

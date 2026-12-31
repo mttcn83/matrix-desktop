@@ -7,9 +7,21 @@ import subprocess
 import tempfile
 
 SOURCE = Path(__file__).resolve().parents[1] / 'lyrics'
-SONG = 'Pico-Scribe-Song'
-WEIGHTS = Path(SONG) / 'dist/song/song-v1.zst'
-DIGEST = 'd1f5eefa3386245577ded9cd0b77bd52195c9bcf8d46af084db54fa0e1a02b2b'
+SONG = 'Pico-Scribe-Song-CPU'
+WEIGHTS = Path(SONG) / 'dist/song/song-fast.json'
+PAYLOAD = {
+    'song-fast.json': 'fcbd37829c8d5dabfdc22a5ae58c3206b5688f22e8019d228313bb3277ed3111',
+    'song-fast.sha256': 'aad1846adab21ced97a05fdfc11f12c0f5246dd2d92b15914e2960f1d0d1fdc8',
+    'fast4.ext.onnx': 'd803973d3600d0084637fbf37515f9f8fc7ab6f3044a954cbd66bb8c2f5d8ab3',
+    'fast4.weights': '5be2836a62b1f62038c8e03438498d86f60bac68e213e21cc0249b28e1a073af',
+    'firstfast.ext.onnx': '8169b129e91dbef19ca4eed93757f2cea73424a68503ff36d4be7ccdb6cc2cd1',
+    'firstfast.weights': 'a3bbae6858782318de7daadc412003316892dc0e7bde30e35e8e036a9a96ee3f',
+    'secondfast.ext.onnx': '100479c2aef45ebb7b82d3f7f5011a913a1e639ffd1b85b028fd2bbdb14c3856',
+    'secondfast.weights': '0cc5d5ecaeb1ce2f7650b0f2c9e3f2be87f732b2a92e9664eb20fb637a9f3ff0',
+}
+DIGEST = PAYLOAD[WEIGHTS.name]
+# Recognize older managed installations for replacement only.
+PREVIOUS_DIGEST = 'd1f5eefa3386245577ded9cd0b77bd52195c9bcf8d46af084db54fa0e1a02b2b'
 MARKER = '.matrix-song-v1'
 # Only recognize the exact previous local reader for migration.
 LEGACY = {
@@ -24,19 +36,32 @@ def digest(path):
         return file_digest(src, 'sha256').hexdigest()
 
 
+def verify_payload(root):
+    folder = root/WEIGHTS.parent
+    for name, expected in PAYLOAD.items():
+        path = folder/name
+        if path.is_symlink() or not path.is_file() or digest(path) != expected:
+            raise ValueError(f'Missing or damaged CPU model file {name}. Use the full Matrix setup bundle.')
+
+
+def installed_digest(target):
+    marker = target/MARKER
+    if not marker.is_symlink() and marker.is_file():
+        return marker.read_text().strip()
+    return None
+
+
 def check(target):
-    if not (SOURCE/WEIGHTS).is_file() or digest(SOURCE/WEIGHTS) != DIGEST:
-        raise ValueError('Missing or damaged alignment model. Use the full Matrix setup bundle.')
+    verify_payload(SOURCE)
     if target.exists():
-        marker = target/MARKER
-        managed = marker.is_file() and not marker.is_symlink() and marker.read_text().strip() == DIGEST
+        managed = installed_digest(target) in (DIGEST, PREVIOUS_DIGEST)
         if not managed and not all((target/name).is_file() and not (target/name).is_symlink()
                                    and digest(target/name) == value for name, value in LEGACY.items()):
             raise ValueError(f'Unrecognized lyric worker at {target}.')
 
 
 def stage(target, tx, progress, *, venv_python=None):
-    progress('Preparing the English lyric timing model')
+    progress('Preparing the low-RAM English lyric timing model')
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.matrix-song-', dir=target.parent) as path:
         root = Path(path)/'pico'
@@ -45,8 +70,7 @@ def stage(target, tx, progress, *, venv_python=None):
             shutil.copy2(SOURCE/'worker'/name, root/name)
         for name in (SONG, 'live', 'native'):
             shutil.copytree(SOURCE/name, root/name, ignore=shutil.ignore_patterns('__pycache__', 'test_*.py'))
-        if digest(root/WEIGHTS) != DIGEST:
-            raise ValueError('The copied lyric model did not pass verification.')
+        verify_payload(root)
         venv = root/'.venv'
         python = venv/'bin/python'
         env = {k: v for k, v in os.environ.items() if not k.startswith(('UV_', 'PIP_', 'PYTHON'))}
@@ -77,7 +101,7 @@ def stage(target, tx, progress, *, venv_python=None):
                     entry.unlink()
         run([python, '-IB', '-c',
              'import sys; sys.path.insert(0, sys.argv[1]); import run; run.prepare(); '
-             'import numpy, soundfile, zstandard, soxr, onnxruntime; from singing import sync', root])
+             'import numpy, soundfile, soxr, onnxruntime; from singing import sync', root])
         (root/MARKER).write_text(DIGEST + '\n')
         tx.remember(target, move=True)
         root.rename(target)

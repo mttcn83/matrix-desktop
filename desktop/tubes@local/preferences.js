@@ -1,3 +1,4 @@
+import {hasSongWorker} from './playbackSync.js';
 import {addUpdates} from './updatePage.js';
 import Adw from 'gi://Adw?version=1';
 import Gio from 'gi://Gio';
@@ -252,13 +253,10 @@ export function fillWindow(window,settings,updateOptions) {
     const enabled=toggle(lyrics,'lyrics-enabled','Show lyrics','Open from the player or press Super + Shift + Y.');
     const lookup=toggle(lyrics,'lyrics-online','Find missing lyrics online',
         'Send song details to lyric providers. Audio stays local.');
-    const runtime=GLib.build_filenamev([GLib.get_user_data_dir(),'tubes-matrix','pico']);
-    const present=GLib.file_test(runtime+'/.venv/bin/python',GLib.FileTest.IS_EXECUTABLE) &&
-        GLib.file_test(runtime+'/native/playback.py',GLib.FileTest.IS_REGULAR) &&
-        GLib.file_test(runtime+'/Pico-Scribe-Song/dist/song/song-v1.zst',GLib.FileTest.IS_REGULAR);
+    const present=hasSongWorker();
     const model=toggle(lyrics,'lyrics-model','Match lyrics to the vocals',present ?
-        'Use the English model with the audio sources below.' :
-        'Select Pico Scribe Song in Matrix Setup to install the English model.',present);
+        'Pico Scribe Song CPU runs locally with the audio sources below.' :
+        'Install Pico Scribe Song in Matrix Setup. The CPU needs VNNI support.',present);
     const check=toggle(lyrics,'lyrics-check-timing','Start with matching timestamps',
         'Match the intro and recheck later verses. Turn off to use audio alone.');
     const sources=group('Audio sources');

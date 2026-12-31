@@ -14,9 +14,11 @@ export class PhraseClock {
         // A single repeated line says nothing about what comes next.
         this.repeats=new Map();
         const pairs=new Map();
+        const pairText=lines.map(l=>l.text.toLowerCase().replace(/[’‘]/g,"'")
+            .replace(/[.,!?…]+(?=\s|$)/gu,'').trim().replace(/\s+/g,' '));
         for (let i=0;i+1<lines.length;i++) {
             if (Math.min(this.lengths[i],this.lengths[i+1])<3) continue;
-            const a=lines[i].text.trim(), b=lines[i+1].text.trim();
+            const a=pairText[i], b=pairText[i+1];
             if (a===b) continue;
             const pair=JSON.stringify([a,b]);
             if (pairs.has(pair)) this.repeats.set(i,pairs.get(pair));
@@ -30,6 +32,7 @@ export class PhraseClock {
         this.recent=new Map();
         this.reports=new Map();
         this.entrances=new Map();
+        this.voicedStarts=new Set();
         this.period=0;
         this.voice=-Infinity;
         this.pickup=-Infinity;
@@ -248,6 +251,13 @@ export class PhraseClock {
             if (this.recent.has(i) || Math.abs(prior-onset(i-1))>480 ||
                 !matches(start-prior)) return Infinity;
         }
+        // After a long break a pickup can be a breath well before the
+        // words. Bound the lead with observed recognition lag, without
+        // ever moving the prediction past an actual measured entrance.
+        if (!this.recent.has(i) && this.reports.get(i)-this.reports.get(i-1)>2*p) {
+            const lag=this.reportLag(i,p);
+            if (lag>0 && this.voicedStarts.has(i)) return Math.max(start,this.reports.get(i)-lag)+p;
+        }
         return start+p;
     }
 
@@ -341,7 +351,7 @@ export class PhraseClock {
         // If the first projection waited for a vocal pickup, don't fire
         // the second almost on top of it. Never change the fitted period.
         if (last!==current && current===this.cursor)
-            return Math.max(at,this.seen+second*.9);
+            return Math.max(at,this.seen+second*.9-(this.heard===current ? this.reportLag(current,second) : 0));
         return at;
     }
 
@@ -397,6 +407,7 @@ export class PhraseClock {
         if (now>=this.pickup && now-this.pickup<=1500 &&
             this.pickup>(this.reports.get(index-1) ?? -Infinity))
             this.entrances.set(index,this.pickup);
+        if (this.entrances.has(index) && this.voice>this.pickup) this.voicedStarts.add(index);
         if (this.lengths[index]>6) return;
         const lag=now-this.edge;
         if (lag>=75 && lag<=540) this.breaks.set(index,this.edge);
@@ -407,6 +418,14 @@ export class PhraseClock {
     // of the current phrase. Percussion alone cannot advance the reader.
     atBreak(edge,current) {
         this.edge=edge;
+        // A long instrumental can leave the preceding marker dark.
+        // Only a verified cycle, a new vocal pickup and a matching level
+        // edge together can bring back its immediate successor.
+        if (current==null && this.cursor!=null && this.expired && this.cursor===this.heard &&
+            this.lengths[this.cursor+1] && !this.times.has(this.cursor+1) &&
+            this.pickup>this.reports.get(this.cursor) && this.pickup>=edge-520 &&
+            this.voice<=edge+100 && Math.abs(edge-this.repriseBoundary(this.cursor))<=250)
+            return this.cursor+1;
         if (current==null || this.voice<edge-520 || this.voice>edge+100 ||
             !this.lengths[current+1] || this.times.has(current+1)) return null;
         const onset=i=>this.recent.get(i) ?? this.breaks.get(i);

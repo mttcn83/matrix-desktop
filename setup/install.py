@@ -88,6 +88,11 @@ class Plan:
             raise ValueError('Choose Full or Shell Only.')
         if profile == 'shell' and ('shell' not in self.selected or not self.selected <= SHELL_COMPONENTS):
             raise ValueError('Shell Only requires the Matrix desktop and excludes standalone apps.')
+        # Settings upgrades select the previously installed components even
+        # when the new CPU model cannot run on this computer.
+        self.skip_timing = {'timing', 'shell'} <= self.selected and not distro.has_vnni()
+        if self.skip_timing:
+            self.selected -= {'timing'}
         self.setup_profile = profile
         self.updating = False
         self.home = Path.home()
@@ -658,12 +663,21 @@ def _install(plan, progress, edits):
                          plan.data/'matrix-apps/notes.py', plan.data/'matrix-apps/clock.py')):
         progress('Kept previously installed extras and their preferences. Shell Only updates the desktop.')
     tx = Transaction(plan)
-    existing_worker = (plan.pico/timing.MARKER).is_file()
+    if plan.skip_timing:
+        progress(distro.timing_message())
+    existing_worker = plan.pico.exists()
     try:
         with tempfile.TemporaryDirectory(prefix='matrix-setup-') as temp:
             tmp = Path(temp)
             if 'timing' in selected:
                 timing.stage(plan.pico, tx, progress, venv_python=distro.venv_python())
+            elif 'shell' in selected and existing_worker:
+                # An older managed worker must never remain runnable as a
+                # fallback. Keep it in the same reversible backup as upgrades.
+                validate(plan.pico)
+                if timing.installed_digest(plan.pico) == timing.PREVIOUS_DIGEST:
+                    progress('Backing up the previous lyric worker')
+                    tx.remember(plan.pico, move=True)
             if 'files' in selected:
                 progress('Installing Matrix Files')
                 install_files(plan, tx, tmp)
@@ -672,7 +686,7 @@ def _install(plan, progress, edits):
                 shell = local_settings(plan.extensions/EXTENSIONS['shell'])
                 if shell.get_user_value('lyrics-local-worker') is None:
                     tx.set('org.gnome.shell.extensions.tubes', 'lyrics-local-worker', 'true')
-            apply_tour(tx, edits, existing_worker or 'timing' in selected)
+            apply_tour(tx, edits, (plan.pico/timing.WEIGHTS).is_file() and distro.has_vnni())
             names = {'restore': 'the offline uninstaller', 'terminal': 'PicoFetch and Fish', 'gtk': 'GTK theme', 'profile': 'terminal palette',
                      'shell': 'desktop apps and fonts', 'wallpaper': 'wallpaper',
                      'notes': 'Matrix Notes', 'clock': 'Matrix Clock'}

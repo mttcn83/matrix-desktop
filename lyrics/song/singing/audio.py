@@ -1,12 +1,13 @@
 """Matrix local audio decoding and bounded-context acoustic inference."""
 
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 import soxr
 
-from .features import HOP, SR, normalize, release_scratch
+from .features import HOP, SR, normalize
 
 
 def read_audio(source):
@@ -106,18 +107,32 @@ def emissions(model, x, *, hop=HOP):
     options = (
         {"frame_stride": np.array([hop // 160], dtype=np.int64)} if adjustable else {}
     )
-    for start, stop in _regions(active):
-        # Normalize each passage separately so that a loud passage cannot
-        # drown out an adjacent one. Crop overlapping context exactly once.
-        for first in range(start, stop, core):
-            last = min(first + core, stop)
-            left = max(0, start - 2, first - halo)
-            right = min(total, stop + 2, last + halo)
-            chunk = x[left * hop : (right - 1) * hop + 400]
-            outputs = model.run(
-                ["logits", "vocals"] if detect else ["logits"],
-                {"input_values": normalize(chunk), **options},
-            )
+
+    def windows():
+        for start, stop in _regions(active):
+            # Normalize each passage separately so that a loud passage cannot
+            # drown out an adjacent one. Crop overlapping context exactly once.
+            for first in range(start, stop, core):
+                last = min(first + core, stop)
+                left = max(0, start - 2, first - halo)
+                right = min(total, stop + 2, last + halo)
+                yield first, last, left, right
+
+    pending = windows()
+    names = ["logits", "vocals"] if detect else ["logits"]
+    batch = getattr(model, "batch", None)
+    size = model.batch_size if batch else 1
+    while group := list(islice(pending, size)):
+        jobs = [
+            {
+                "input_values": normalize(x[left * hop : (right - 1) * hop + 400]),
+                **options,
+            }
+            for _, _, left, right in group
+        ]
+        values = batch(jobs, names) if batch else [model.run(names, jobs[0])]
+        del jobs
+        for (first, last, left, _), outputs in zip(group, values, strict=True):
             region = slice(first - left, last - left)
             crop = outputs[0][0, region]
             if crop.shape != (last - first, 32) or not np.isfinite(crop).all():
@@ -131,5 +146,4 @@ def emissions(model, x, *, hop=HOP):
                 activity[first:last][mask] = v[mask].clip(-10, 10)
     if detect:
         result[:, 5:] -= _backing_penalty(activity, hop)[:, None]
-    release_scratch()
     return result

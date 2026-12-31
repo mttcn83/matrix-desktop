@@ -246,9 +246,25 @@ def verify_dependencies(selected):
         raise ValueError(manual_message(missing))
 
 
+def has_vnni():
+    """Match the CPU worker's requirement on every visible processor."""
+    try:
+        with open('/proc/cpuinfo', encoding='ascii', errors='replace') as info:
+            flags = [set(line.split()) for line in info if line.startswith('flags')]
+    except OSError:
+        return False
+    return bool(flags) and all(row & {'avx_vnni', 'avx512_vnni'} for row in flags)
+
+
+def timing_message():
+    if not has_vnni():
+        return 'Pico Scribe Song needs an AVX-VNNI or AVX-512 VNNI processor. Regular lyrics still work.'
+    return 'Check Python 3.12 or 3.14 and PipeWire tools. Regular lyrics still work.'
+
+
 def timing_available():
     """Known builds can install the interpreter. Else use an existing venv-capable Python."""
-    if not automatic() and missing_packages({'timing'}):
+    if not has_vnni() or (not automatic() and missing_packages({'timing'})):
         return False
     if tested():
         return True

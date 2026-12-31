@@ -704,6 +704,78 @@ class TestLive(unittest.TestCase):
                        check=True, timeout=90)
 
 
+def check_pickup_votes(live, network):
+    import numpy as np
+    from unittest.mock import patch
+    from acoustic import pickup_odds
+    from singing.align import TOKENS
+
+    sheet = [("Silver trains arrive", None), ("Bright colors shining", None),
+             ("Under violet skies", None)]
+    reader = live.Follower(network, sheet)
+    frames = np.zeros((44, len(TOKENS)), dtype=np.float32)
+    frames[:, 0] = 10
+    for j, letter in enumerate(reader.entrance_tokens[1]):
+        frames[15 + 2*j, letter] = 20
+    odds, ages = pickup_odds(frames, .02, reader.entrance_tokens)
+    assert odds.argmax() == 1 and .5 <= ages[1] <= .65
+    # The same suffix with extra backing audio must produce identical votes.
+    extra = np.concatenate((frames, frames))
+    longer, _ = pickup_odds(extra, .02, reader.entrance_tokens)
+    np.testing.assert_allclose(odds, longer)
+    assert reader.acoustic_hint(frames, 320, 5, None) is None  # wrong verse
+    assert reader.acoustic_hint(frames, 320, 5, (0, 4.5)) == 1
+    reader.quiet_samples = 3200
+    assert reader.acoustic_hint(frames, 320, 5, (0, 4.5)) is None
+    reader.reset()
+
+    def vote(age, margin=.8):
+        return np.array([-1., .2, .2-margin]), np.full(3, age)
+
+    # A weak score must win twice on the same onset. A tie cannot vote.
+    with patch.object(live, "pickup_odds", side_effect=[vote(.2), vote(.2), vote(.4), vote(.5, 0.)]):
+        for end, expected in [(5., None), (5.2, None), (5.4, 1), (5.5, None)]:
+            assert reader.acoustic_hint(frames, 320, end, (0, 4.8)) == expected
+    reader.reset()
+    assert reader.vote is None and reader.last_change is None
+    with patch.object(live, "pickup_odds", side_effect=[vote(.2, 0.), vote(.4)]):
+        assert reader.acoustic_hint(frames, 320, 5, (0, 4.8)) is None
+        assert reader.acoustic_hint(frames, 320, 5.2, (0, 4.8)) is None
+    reader.reset()
+    assert reader.acoustic_hint(frames, 320, 5, (0, 4.8), 4350) is None
+    verifying = live.Follower(network, sheet, checking=True)
+    assert not verifying.entrances and verifying.check_timing and not verifying.peak_index
+    assert verifying.acoustic_hint(frames, 320, 5, (0, 4.8)) is None
+
+    # A measured start stays on its original row across an early cursor
+    # transition. No inferred time for the next phrase is emitted.
+    reader.recent = (0, 4.6)
+    with patch.object(live, 'emissions', return_value=frames), \
+            patch.object(reader, '_cursor', return_value={'line': 0, 'start': 4450}), \
+            patch.object(reader.ranker, 'evaluate', return_value={}), \
+            patch.object(reader.ranker, 'refrain', return_value=None), \
+            patch.object(reader.ranker, 'continuation', return_value=None), \
+            patch.object(reader.ranker, 'corroborate', return_value=None), \
+            patch.object(reader, 'acoustic_hint', return_value=1):
+        hit = reader.push(np.ones(16000, dtype=np.float32), 16000, 5)
+        assert hit == {'line': 1, 'anchor': [0, 4450]}, hit
+    repeated = live.Follower(network, [sheet[1], sheet[1], sheet[2]])
+    assert repeated.acoustic_hint(frames, 320, 3, None) is None
+
+    # Skipping an interjection must not remove the cost of the next long
+    # row. Reject the impossible jump, preserving the actual first onset.
+    spacer = live.Follower(network, [(s, None) for s in
+        ("We can walk outside", "Oh", "The morning sun is shining over the valley", "Turn around")])
+    spacer.recent = (0, 2.8)
+    with patch.object(live, 'emissions', return_value=frames), \
+            patch.object(spacer, '_cursor', return_value={'line': 3, 'anchor': [0, 2350]}), \
+            patch.object(spacer.ranker, 'evaluate', return_value={}), \
+            patch.object(spacer.ranker, 'refrain', return_value=None), \
+            patch.object(spacer.ranker, 'continuation', return_value=None), \
+            patch.object(spacer.ranker, 'corroborate', return_value=None):
+        assert spacer.push(np.ones(16000, dtype=np.float32), 16000, 3) == {'line': 0, 'start': 2350}
+
+
 def check_matches(target):
     sys.path.insert(0, target)
     import live
@@ -902,6 +974,7 @@ def check_matches(target):
     follower.reset()
     for i in range(8):
         assert follower.push(np.zeros_like(blocks[0]), 48000, (i+1)*.48) is None
+    check_pickup_votes(live, network)
     check_shifted_phrases(live, network)
     check_fast_phrases(live, network)
     check_cold_join(live, network)

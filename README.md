@@ -179,7 +179,7 @@ In **Quick Settings**, the sliders beside the camera open **Matrix Settings**. T
 
 <img src="docs/screenshots/settings.png" width="440" alt="Matrix Settings with icon previews, island auto-hide and separate lyric controls">
 
-Press **Super + Shift + Y** during playback. [Pico Scribe Song](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. For automatic timing correction, select **Match lyrics to the vocals** and **Start with matching timestamps** in Matrix Settings, then allow your player under **Audio sources**. Turn off **Start with matching timestamps** to follow vocals using audio alone. On a first listen, the reader needs to hear enough words to identify the line. Short or masked phrases can arrive late or go unmarked. No browser extension is required.
+Press **Super + Shift + Y** during playback. [Pico Scribe Song CPU](lyrics/README.md) can generate new English line times from a local recording or follow authorized playback through PipeWire. For automatic timing correction, select **Match lyrics to the vocals** and **Start with matching timestamps** in Matrix Settings, then allow your player under **Audio sources**. Turn off **Start with matching timestamps** to follow vocals using audio alone. On a first listen, the reader needs to hear enough words to identify the line. Short or masked phrases can arrive late or go unmarked. No browser extension is required. Both editions use the same low-RAM English model on CPUs with AVX-VNNI or AVX512-VNNI. Other CPUs can still display lyrics and follow supplied timestamps.
 
 If the timing is off, **Shift + click** a line when you hear it begin, or select it with the arrow keys and press **Shift + Enter**. This adjusts the timeline for the current playback. Choose **Undo timing** to go back to automatic matching.
 
@@ -212,10 +212,10 @@ The shell uses icons installed on your system. Local lyric files work offline. O
 
 ## Build from a checkout
 
-Use Linux, a Rust 2024 toolchain, GCC, Python 3.11 or later, Pycairo, fontTools and GLib development tools. Build in a clean checkout with an empty output directory outside it. Point `--model` at the unchanged checkpoint in the extracted setup bundle.
+Use Linux, a Rust 2024 toolchain, GCC, Python 3.11 or later, Pycairo, fontTools and GLib development tools. Build in a clean checkout with an empty output directory outside it. Pass the original `Pico-Scribe-Song-CPU.zip` or the manifest below with all adjacent files from an extracted setup bundle.
 
 ```bash
-python3 -B release.py ../matrix-release --model /path/to/Matrix/lyrics/Pico-Scribe-Song/dist/song/song-v1.zst
+python3 -B release.py ../matrix-release --model /path/to/Matrix/lyrics/Pico-Scribe-Song-CPU/dist/song/song-fast.json
 cd ../matrix-release
 sha256sum -c SHA256SUMS
 ```

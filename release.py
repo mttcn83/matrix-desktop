@@ -51,6 +51,7 @@ def export(tree, revision):
         "desktop/tubes@local/visitors.js", "desktop/tubes@local/passage.js",
         "desktop/tubes@local/updates.js", "desktop/tubes@local/phraseClock.js", "lyrics/live/acoustic.py",
         "desktop/tubes@local/updatePage.js", "desktop/tubes@local/updater.py",
+        "lyrics/pack_model.py", "lyrics/song/singing/stages.py", "setup/timing.py",
         "desktop/tubes@local/overviewChord.js", "desktop/tubes@local/dock.js", "terminal/koi.py",
         "desktop/tubes@local/dockVisibility.js", "desktop/tubes@local/panelSize.js",
         "setup/io.github.mttcn83.MatrixTour.desktop", "setup/io.github.mttcn83.MatrixSettings.desktop",
@@ -65,6 +66,13 @@ def export(tree, revision):
     for name in required:
         if tree / name not in files:
             raise SystemExit(f"Missing required release file {name}")
+    # All model data must come from the verified CPU payload staged below.
+    for path in files:
+        if tree / "lyrics" in path.parents and (
+            path.suffix in (".zst", ".onnx", ".weights", ".so") or
+            path.relative_to(tree / "lyrics").parts[0].startswith("Pico-Scribe-Song")
+        ):
+            raise SystemExit(f"Unexpected bundled model file {path.relative_to(tree)}")
     engine = tree / "files/engine"
     notices = (engine / "NOTICES.txt").read_text()
     for package in tomllib.loads((engine / "Cargo.lock").read_text())["package"]:
@@ -90,7 +98,10 @@ def build(tree, files, epoch, model):
                    env=env, cwd=tree / "files/engine", check=True)
     subprocess.run([sys.executable, "-IB", tree / "lyrics/pack_model.py",
                     model, tree / "lyrics"], env=env, check=True)
-    files.update(path for path in (tree / "lyrics/Pico-Scribe-Song").rglob("*") if path.is_file())
+    song = tree / "lyrics/Pico-Scribe-Song-CPU"
+    if not (song / "dist/song/song-fast.json").is_file():
+        raise SystemExit("Missing Pico Scribe Song CPU payload")
+    files.update(path for path in song.rglob("*") if path.is_file())
     engine = tree / "files/engine/target/release/matrix-engine"
     engine.parent.mkdir(parents=True)
     shutil.copy(target / "release/matrix-engine", engine)
@@ -157,7 +168,8 @@ def package(tree, files, dest, epoch, *, experimental=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New or empty directory outside the checkout")
-    parser.add_argument("--model", type=Path, required=True, help="Verified song-v1.zst from the setup bundle")
+    parser.add_argument("--model", type=Path, required=True,
+                        help="Pico-Scribe-Song-CPU.zip or song-fast.json with adjacent CPU stages")
     parser.add_argument("--experimental", action="store_true",
                         help="Build the experimental GNOME archive for the shared installer")
     args = parser.parse_args()

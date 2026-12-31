@@ -829,3 +829,143 @@ class VocalRanker:
             prev = max(earlier)
             hit["anchor"] = [prev, measurements[prev]]
         return hit
+
+
+# Single hidden layer trained on speech mixtures, singing and rap.
+# The normalization is folded into the input matrix and bias. These votes
+# move the display cursor only. Seek targets require independent onsets.
+_PICKUP_INPUT = np.array([
+    [
+        0.144134, -0.177599, 0.219476, -0.349054, -0.127301, 0.284186,
+        0.123142, 0.320089, 0.178475, 0.416341, 0.144016, 0.153932,
+    ],
+    [
+        -0.116886, 0.107255, -0.388138, -0.048683, 0.043311, 0.006057,
+        0.175342, -0.07276, -0.036136, 0.005079, -0.039952, 0.161054,
+    ],
+    [
+        0.080765, -0.210277, 0.203694, 0.274717, 0.013791, 0.27439,
+        -0.128186, -0.026902, -0.232059, 0.015559, 0.013964, -0.11561,
+    ],
+    [
+        -1.153083, 0.748909, -0.802033, -0.413122, -0.444542, 0.175145,
+        -1.034996, -0.687486, -0.934604, -0.031443, 0.001124, 0.060729,
+    ],
+    [
+        0.174043, -0.731922, -0.084826, 0.541622, 0.474751, 0.133876,
+        -0.093551, 0.072282, 0.104877, -0.27087, -0.006927, -0.179398,
+    ],
+    [
+        0.230937, -1.306109, -0.086315, 0.342573, -0.174176, 0.437833,
+        -0.728678, 1.011062, -0.371137, -0.045227, 0.070637, -0.695742,
+    ],
+    [
+        -4.101147, -3.092155, 2.646444, 0.94051, 1.194137, -0.800109,
+        -0.970831, 0.45786, 3.891488, 0.402321, -0.690623, 0.515196,
+    ],
+    [
+        -1.631265, 1.597706, -0.54794, -1.877002, -0.731201, -0.65205,
+        -0.059329, -0.509002, -2.586894, -0.834282, 0.871968, -1.179909,
+    ],
+    [
+        0.217478, -2.775201, -1.215047, 0.522569, -0.367255, 0.409773,
+        0.548726, -0.029751, -1.11571, 0.488744, -0.016745, 0.338234,
+    ],
+    [
+        -0.02929, 0.361017, 0.185464, 0.027349, 0.257547, 0.031638,
+        0.00118, 0.03382, 0.14398, 0.050235, 0.07899, 0.131731,
+    ],
+    [
+        -0.043211, 0.037851, -0.000261, -0.123526, 0.237687, -0.109462,
+        -0.050068, 0.090847, -0.102554, 0.010696, 0.254516, -0.079587,
+    ],
+    [
+        0.287673, 0.54824, -0.077494, 0.459364, -0.970586, 0.499218,
+        1.102549, -0.138494, 0.164103, 0.066281, 0.015734, 0.522828,
+    ],
+    [
+        -0.329521, 0.523971, -0.467915, -0.417258, -0.084076, -0.129985,
+        0.327285, -0.115961, -0.221136, -0.442353, 0.039828, 0.135916,
+    ],
+    [
+        -2.571609, 4.28751, -0.361935, 1.989708, -0.559411, 2.30157,
+        -0.025395, -0.651144, -5.743254, 1.678708, -2.833042, 0.601317,
+    ],
+    [
+        3.154827, 1.584387, 2.445387, 1.811607, -1.196937, -0.283572,
+        0.009628, -2.324543, -2.009129, 0.667579, -1.514671, 0.021577,
+    ],
+    [
+        -9.173901, 5.432492, -0.655606, 3.238899, 1.493044, 0.009643,
+        -4.453881, -9.658545, -13.182693, 15.472294, 1.55202, 1.410872,
+    ],
+    [
+        4.43368, -5.0818, -5.131156, -2.060682, -0.246625, 2.276202,
+        4.17703, 10.806501, 19.24646, 2.56236, -8.477212, 0.943077,
+    ],
+    [
+        -0.025135, 0.110605, 0.017927, 0.138135, 0.002988, 0.167944,
+        -0.194562, -0.437458, -0.048481, 0.122187, 0.053493, 0.032812,
+    ],
+])
+_PICKUP_OFFSET = np.array([
+        2.859693, -0.754994, 1.411077, 1.571318, 0.464264, -4.180452,
+        -2.005139, -0.41793, 0.005078, -4.22861, 1.605852, -3.091052,
+    ])
+_PICKUP_OUTPUT = np.array([
+        1.247423, -1.076271, 1.060509, -1.64294, -1.006771, 0.986427,
+        0.841429, -0.908922, 1.167767, 1.380816, -0.797498, 0.997644,
+    ])
+_PICKUP_BIAS = -0.909975
+
+
+def pickup_odds(scores, step, tokens):
+    """Rank ten-letter prefixes using at most 880 ms of the most recent audio."""
+    scores = scores[-round(.88 / step):]
+    prob = np.exp(scores - scores.max(axis=1, keepdims=True))
+    prob /= prob.sum(axis=1, keepdims=True)
+    sound = prob[:, 5:].sum(axis=1)
+    exact = prob.T[tokens]
+    soft = (prob @ _PHONETIC).T[tokens]
+    # Walk backwards through each prefix. Repeated letters require an
+    # intervening frame. Keep paths that skip a masked consonant, but
+    # penalize them and score the literal acoustic support separately.
+    t = np.arange(len(scores))
+    cost = np.cumsum(1.7 * step + .46 * sound)
+    states = np.zeros((len(tokens), len(t) + 2), dtype=np.float32)
+    best = []
+    for j in reversed(range(tokens.shape[1])):
+        follow = states[:, 1:-1]
+        if j + 1 < tokens.shape[1]:
+            repeated = tokens[:, j] == tokens[:, j+1]
+            follow = np.where(repeated[:, None], states[:, 2:], follow)
+        take = 1.8 + .57 * np.log(np.maximum(soft[:, j], 1e-6)) + follow
+        best.append(take)
+        suffix = np.maximum.accumulate((take - cost)[:, ::-1], axis=1)[:, ::-1]
+        states[:, :-2] = np.maximum(0, np.maximum(states[:, :-2] - .9, suffix + cost))
+
+    paths = np.stack(best[::-1], axis=1)
+    start = paths[:, :3] - np.array([0., .95, 1.9])[None, :, None]
+    i = np.arange(len(tokens))
+    first, frame = np.divmod(start.reshape(len(tokens), -1).argmax(axis=1), len(t))
+    peak = start[i, first, frame]
+    outside = np.abs(t - frame[:, None]) * step > .12
+    alternate = np.where(outside, start.max(axis=1), -9).max(axis=1)
+    later = paths[:, 3:].max(axis=(1, 2))
+    word = (t <= frame[:, None]) & (t >= frame[:, None] - .14 / step)
+    pre = (t < frame[:, None]) & (t >= frame[:, None] - .16 / step)
+    after = t >= frame[:, None]
+    voice = (after * sound).sum(axis=1)
+    mass = exact[:, :4].max(axis=2)
+    support = np.where(after[:, None, :], exact[:, :4], 0).max(axis=2)
+    age = (len(t) - frame) * step
+    features = np.column_stack((
+        peak, peak - alternate, peak - later, peak - paths[:, 0].max(axis=1),
+        np.minimum(peak, 5), first, exact[i, first, frame], soft[i, first, frame],
+        (word * prob[:, 4]).max(axis=1), (pre * sound).sum(axis=1), voice,
+        support.sum(axis=1), mass.sum(axis=1), age,
+        peak / (voice + 1), frame == 0, np.minimum(age, .32),
+        np.full(len(i), sound[-max(1, round(.16 / step)):].sum()),
+    ))
+    hidden = np.tanh(features @ _PICKUP_INPUT + _PICKUP_OFFSET)
+    return hidden @ _PICKUP_OUTPUT + _PICKUP_BIAS, age

@@ -279,7 +279,7 @@ class Recording:
             nonlocal network
             if network is None:
                 self._digest = _check_model(self._path, self._digest)
-                network = session(str(self._path), digest=self._digest)
+                network = session(self._path)
                 self._adjustable = any(
                     v.name == "frame_stride" for v in network.get_inputs()
                 )

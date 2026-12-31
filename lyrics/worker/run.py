@@ -9,6 +9,8 @@ import sys
 from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parent
+CPU_ROOT = ROOT / "Pico-Scribe-Song-CPU"
+CPU_MANIFEST = CPU_ROOT / "dist/song/song-fast.json"
 MAX_AUDIO = 512 * 1024 * 1024
 MAX_TEXT = 96 * 1024
 
@@ -24,7 +26,10 @@ def prepare():
     os.umask(0o077)
     os.nice(10)
     os.environ.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", PATH="/usr/bin:/bin")
-    sys.path.insert(0, str(ROOT / "Pico-Scribe-Song"))
+    # Never import a different singing package on a partial installation.
+    if not (CPU_ROOT / "singing/__init__.py").is_file() or not CPU_MANIFEST.is_file():
+        raise FileNotFoundError("Missing Pico Scribe Song CPU. Reinstall lyric timing in Matrix Setup.")
+    sys.path.insert(0, str(CPU_ROOT))
     # Bound decoder and model allocations even when the input is malformed.
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
     ceiling = 2 * 1024**3
@@ -39,7 +44,7 @@ def estimate(audio, lyrics):
 
     if not lyrics.strip() or "\0" in lyrics:
         raise ValueError("Expected plain UTF-8 lyrics")
-    result = sync(audio, lyrics)
+    result = sync(audio, lyrics, model=CPU_MANIFEST)
     words = result["words"]
     # Follow the bundle's own weak-overall warning. A forced match can
     # otherwise produce plausible timestamps for completely different words.

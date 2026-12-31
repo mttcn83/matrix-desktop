@@ -107,10 +107,11 @@ class Preferences:
                     if value is not None and shortcuts.get_user_value('matrix-'+key) is None:
                         shortcuts.set_value('matrix-'+key, value)
         runtime = data/'tubes-matrix/pico'
-        self.model_available = all((runtime/file).is_file() for file in (
-            '.venv/bin/python', 'native/playback.py', 'Pico-Scribe-Song/dist/song/song-v1.zst'))
-        self.can_stage_model = not guided or distro.timing_available()
-        weights = roots.parent/'lyrics/Pico-Scribe-Song/dist/song/song-v1.zst'
+        model = Path('Pico-Scribe-Song-CPU/dist/song/song-fast.json')
+        self.model_available = distro.has_vnni() and all((runtime/file).is_file() for file in (
+            '.venv/bin/python', 'native/playback.py', model))
+        self.can_stage_model = distro.timing_available() if guided else distro.has_vnni()
+        weights = roots.parent/'lyrics'/model
         self.has_bundle = self.can_stage_model and (guided or self.preview_only) and weights.is_file()
 
         self.other_dock = distro.active_dock()
@@ -119,7 +120,7 @@ class Preferences:
             self.shell.set_boolean('dock-enabled', False)
         # Match the first-install default without changing a running profile.
         if guided and self.shell:
-            if self.has_bundle and not self.model_available and self.shell.get_user_value('lyrics-local-worker') is None:
+            if self.has_bundle and not runtime.exists() and self.shell.get_user_value('lyrics-local-worker') is None:
                 self.shell.set_boolean('lyrics-local-worker', True)
             if (self.shell.props.settings_schema.has_key('overview-modifier-chord') and
                     self.shell.get_user_value('overview-modifier-chord') is None and
@@ -263,9 +264,9 @@ class Preferences:
                              'Send track details to lyric providers. Audio stays on your computer.')
         available = self.has_bundle or self.model_available
         model = self.switch(reader, 'lyrics-model', 'Use Pico Scribe Song',
-                            'Match English lyrics to vocals on this computer.' if available else
+                            'Match English lyrics on this computer with the low-RAM CPU model.' if available else
                             'Install Pico Scribe Song in Matrix Setup to enable matching.' if self.can_stage_model else
-                            'Check Python 3.12 or 3.14 and PipeWire tools. Regular lyrics still work.', available=available)
+                            distro.timing_message(), available=available)
         check = self.switch(reader, 'lyrics-check-timing', 'Start with matching timestamps',
                             'Check the intro against playback and adjust as the song plays.')
         sources = Gtk.Box(spacing=14, homogeneous=True)

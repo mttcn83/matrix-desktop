@@ -1,5 +1,6 @@
 """Black-box tests of Matrix's installed local reader with generated speech."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -21,7 +22,7 @@ def audit(event, args):
     if no_model:
         if event == 'import' and args[0].split('.')[0] in ('singing', 'onnxruntime'):
             os._exit(81)
-        if event == 'open' and str(args[0]).endswith(('.zst', '.onnx')):
+        if event == 'open' and str(args[0]).endswith(('.zst', '.onnx', '.weights', 'song-fast.json')):
             os._exit(82)
 sys.addaudithook(audit)
 runpy.run_path(sys.argv[1], run_name='__main__')
@@ -87,6 +88,17 @@ class IslandReader(unittest.TestCase):
         updated = self.invoke()
         self.assertEqual(len(list(self.cache.iterdir())), 2)
         self.assertAlmostEqual(updated[1] - original[1], 500, delta=150)
+
+    def test_previous_model_cache_is_not_reused(self):
+        info = self.audio.stat()
+        legacy = ["song-v1", info.st_dev, info.st_ino, info.st_size,
+                  info.st_mtime_ns, info.st_ctime_ns, 4, TEXT.rstrip()]
+        key = sha256(json.dumps(legacy).encode()).hexdigest()
+        self.cache.mkdir(mode=0o700, parents=True)
+        (self.cache / (key + ".json")).write_text("[1, 2]")
+        actual = self.invoke()
+        self.assertTrue(1500 < actual[1] < 2800)
+        self.assertEqual(self.invoke(cold=True), actual)
 
     def test_private_copy_and_explicit_playing_file(self):
         other = self.library / self.audio.name

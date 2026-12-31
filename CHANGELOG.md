@@ -13,7 +13,9 @@
 
 ### Improvements
 
-- The lyric reader checks the first audio block for an opening word and uses vocal cues to follow repeated lines after a break. Fast vocals and first plays can still drift.
+- Full and Shell Only use the low-RAM Pico Scribe Song CPU model. Vocal matching requires AVX-VNNI or AVX512-VNNI. Supplied timestamps work on other CPUs.
+- The lyric reader checks the first audio block for an opening word. A new classifier trained on singing, rap and speech helps identify the next line when a consonant is hard to hear.
+- The reader recognizes repeated lines across punctuation changes. Fast passages, sustained notes and overlapping voices can still throw off the timing.
 - Fresh installs keep an active Dash to Dock or Dash to Panel and leave the Matrix dock off by default.
 - Each minor series has a spice codename. All 1.1.x releases use Dill Seed.
 
@@ -21,6 +23,7 @@
 
 - Fading icons no longer bypass the dock pressure setting or stay raised after a context menu closes.
 - Attached dialogs now count when the dock checks for overlapping windows.
+- Confirming a predicted lyric line no longer adds the full recognition delay to the next cue.
 - Files restores closed tabs even when the location field has focus. Notes search wraps in both directions.
 
 ### Installation

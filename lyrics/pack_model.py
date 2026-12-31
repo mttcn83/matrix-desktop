@@ -1,62 +1,65 @@
 #!/usr/bin/env python3
-"""Stage the Matrix lyric aligner from source and a verified song-v1 checkpoint."""
+"""Stage the Matrix lyric aligner from source and the low-memory CPU model."""
 
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 SOURCE = Path(__file__).resolve().parent / "song"
-NAME = "Pico-Scribe-Song"
-PACKED = "dist/song/song-v1.zst"
-SIZE = 60_056_961
+# The installer and package builder must verify exactly the same files.
+sys.path.insert(0, str(SOURCE.parents[1] / "setup"))
+from timing import PAYLOAD, SONG, WEIGHTS, verify_payload
+
+MAX_PART_SIZE = 48 * 1024 * 1024
 FILES = (
     "LICENSE", "licenses/Apache-2.0.txt", "singing/NOTICE.txt",
     "singing/__init__.py", "singing/_ctc.py", "singing/align.py",
     "singing/audio.py", "singing/export.py", "singing/features.py",
-    "singing/sync.py", "singing/requirements.txt",
+    "singing/sync.py", "singing/stages.py", "singing/requirements.txt",
     "singing/build_ctc.sh", "singing/ctc.c",
 )
 
 
-def copy_checkpoint(source, target):
-    # Never extract scripts, libraries, or paths supplied by an input archive.
-    with target.open("xb") as out:
-        if source.suffix.lower() == ".zip":
-            with zipfile.ZipFile(source) as archive:
-                info = archive.getinfo(f"{NAME}/{PACKED}")
-                if info.file_size != SIZE:
-                    raise ValueError("Unexpected packed checkpoint size")
-                with archive.open(info) as src:
+def copy_checkpoint(source, root):
+    """Copy only fixed model filenames. Never import code from the supplied ZIP."""
+    data = root / WEIGHTS.parent
+    data.mkdir(parents=True)
+    if source.suffix.lower() == ".zip":
+        with zipfile.ZipFile(source) as archive:
+            for name in PAYLOAD:
+                member = (WEIGHTS.parent / name).as_posix()
+                if archive.namelist().count(member) != 1:
+                    raise ValueError(f"Expected one CPU model file {member}")
+                info = archive.getinfo(member)
+                if not 0 < info.file_size <= MAX_PART_SIZE:
+                    raise ValueError(f"Unexpected model file size for {name}")
+                with archive.open(info) as src, (data / name).open("xb") as out:
                     shutil.copyfileobj(src, out)
-        else:
-            if not source.is_file() or source.stat().st_size != SIZE:
-                raise ValueError("Expected the packed song-v1.zst or the original Song ZIP")
-            with source.open("rb") as src:
-                shutil.copyfileobj(src, out)
-    with target.open("rb") as staged:
-        actual = hashlib.file_digest(staged, "sha256").hexdigest()
-    if actual != (SOURCE / "song-v1.sha256").read_text(encoding="ascii").strip():
-        raise ValueError("Pico Scribe Song checkpoint checksum mismatch")
+    elif source.name == WEIGHTS.name:
+        for name in PAYLOAD:
+            path = source.with_name(name)
+            if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_PART_SIZE:
+                raise ValueError(f"Invalid CPU model file {name}")
+            shutil.copyfile(path, data / name)
+    else:
+        raise ValueError("Expected Pico-Scribe-Song-CPU.zip or song-fast.json with its CPU stages")
+    verify_payload(root)
 
 
 def stage(source: Path, destination: Path) -> Path:
-    """Build destination/Pico-Scribe-Song. Leave existing installations alone."""
-    target = destination / NAME
+    """Build the CPU worker. Leave existing installations alone."""
+    target = destination / SONG
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"Use a fresh staging directory. Already present: {target}")
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination) as tmp:
-        root = Path(tmp) / NAME
-        data = root / "dist/song"
-        data.mkdir(parents=True)
-        copy_checkpoint(source, root / PACKED)
-        for name in ("song-v1.sha256", "song-v1.layout.json"):
-            shutil.copyfile(SOURCE / name, data / name)
+        root = Path(tmp) / SONG
+        copy_checkpoint(source, Path(tmp))
         for name in FILES:
             path = root / name
             path.parent.mkdir(exist_ok=True)
@@ -72,7 +75,7 @@ def stage(source: Path, destination: Path) -> Path:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="song-v1.zst or a Pico Scribe Song ZIP")
+    parser.add_argument("source", type=Path, help="Pico-Scribe-Song-CPU.zip or song-fast.json")
     parser.add_argument("destination", type=Path, help="staging directory outside the checkout")
     args = parser.parse_args()
     try:

@@ -1,6 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {outputKeys,permitted,playbackApp,TimingCheck} from './playbackSync.js';
+import {hasSongWorker,outputKeys,permitted,playbackApp,TimingCheck} from './playbackSync.js';
 
 // Only these four fields can leave the machine. In particular, never send an
 // MPRIS URL, browser origin, window title or path to the lookup process.
@@ -35,6 +35,7 @@ export class LyricSource {
         this.cache=new Map();
         this.directory=GLib.build_filenamev([GLib.get_user_data_dir(),'tubes-matrix','lyrics']);
         const runtime=GLib.build_filenamev([GLib.get_user_data_dir(),'tubes-matrix','pico']);
+        this.workerAvailable=hasSongWorker(runtime);
         this.reader=[runtime+'/.venv/bin/python','-IB',runtime+'/reader.py'];
         this.networkId=this.settings.connect('changed::lyrics-online',()=>{
             this.cache.clear();
@@ -211,7 +212,7 @@ export class LyricSource {
         this.original=data;
         const local=this.settings.get_boolean('lyrics-local-worker');
         const live=permitted(track.app,this.settings);
-        if (!this.settings.get_boolean('lyrics-model') || (!local && !live) || !data.lines.length) {
+        if (!this.workerAvailable || !this.settings.get_boolean('lyrics-model') || (!local && !live) || !data.lines.length) {
             this.onChange(data);
             return;
         }
@@ -244,7 +245,7 @@ export class LyricSource {
     }
 
     allowRelative(track) {
-        return this.settings.get_boolean('lyrics-model') &&
+        return this.workerAvailable && this.settings.get_boolean('lyrics-model') &&
             this.settings.get_boolean('lyrics-check-timing') && permitted(track.app,this.settings);
     }
 

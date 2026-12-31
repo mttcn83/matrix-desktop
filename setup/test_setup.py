@@ -201,11 +201,13 @@ def suite():
                  'matrix-apps/common.py', 'matrix-apps/style.css',
                  'gnome-shell/extensions/tubes@local/prefs.js',
                  'gnome-shell/extensions/tubes@local/settings.js',
-                 'tubes-matrix/pico/Pico-Scribe-Song/dist/song/song-v1.zst',
+                 'tubes-matrix/pico/Pico-Scribe-Song-CPU/dist/song/song-fast.json',
                  'tubes-matrix/pico/.venv/bin/python', 'tubes-matrix/pico/reader.py',
                  'tubes-matrix/pico/live/live.py', 'tubes-matrix/pico/live/acoustic.py',
                  'tubes-matrix/pico/native/playback.py'):
         assert (data/path).is_file(),path
+    wizard.install.timing.verify_payload(data/'tubes-matrix/pico')
+    assert not (data/'tubes-matrix/pico/Pico-Scribe-Song').exists()
     for app_name in ['MatrixSettings','MatrixTour','MatrixClock','MatrixNotes']:
         path=data/f'applications/io.github.mttcn83.{app_name}.desktop'
         subprocess.run(['desktop-file-validate',path],check=True)
@@ -229,7 +231,7 @@ def suite():
             'keep@local', 'tubes@local', 'shortcuts@matrix.local']
     if distro.UBUNTU:
         worker = data/'tubes-matrix/pico/.venv/bin/python'
-        subprocess.run([worker, '-IB', '-c', 'import sys, onnxruntime, numpy, soundfile, soxr, zstandard; '
+        subprocess.run([worker, '-IB', '-c', 'import sys, onnxruntime, numpy, soundfile, soxr; '
                         'assert sys.version_info[:2] == (3,14) and sys.prefix != sys.base_prefix'], check=True)
     if cursor_defaults:
         theme = data/'icons'/cursor.THEME
@@ -263,6 +265,16 @@ def suite():
     assert not missing.rows['lyrics-model'].get_active()
     assert read(SHELL,'lyrics-model')=='true'
     missing.disconnect()
+    with patch.object(distro, 'has_vnni', return_value=False):
+        unsupported=tour.Preferences(data, True, w.problem)
+        unsupported.shortcuts()
+        unsupported.lyrics()
+        assert not unsupported.has_bundle and not unsupported.model_available
+        assert not unsupported.rows['lyrics-model'].get_sensitive()
+        assert 'VNNI' in unsupported.rows['lyrics-model'].get_subtitle()
+        assert not unsupported.rows['lyrics-check-timing'].get_visible()
+        assert not unsupported.changes()
+        unsupported.disconnect()
     for key, expected in {'lyrics-local-worker':'true','lyrics-online':'false',
                           'lyrics-spotify-output':'false','lyrics-brave-output':'false',
                           'lyrics-other-outputs':'false','lyrics-model':'true','lyrics-enabled':'true',

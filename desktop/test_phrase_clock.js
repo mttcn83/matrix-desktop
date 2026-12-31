@@ -313,7 +313,7 @@ const browser={app:'brave', request:{duration:60,localName:'sample'}};
 const input={synced:true,lines:lines.map((l,i)=>({...l,time:i*780}))};
 let delivery,probes=0;
 const provider=Object.assign(Object.create(LyricSource.prototype),{
-    track:browser,reader:['python','-IB','/usr/bin/python3'],
+    track:browser,workerAvailable:true,reader:['python','-IB','/usr/bin/python3'],
     settings:{get_boolean:key=>key!=='lyrics-check-timing'},
     onChange:value=>{ delivery=value; },invoke:()=>{probes++;}});
 provider.deliver(browser,input);
@@ -322,4 +322,45 @@ check(delivery.live && !delivery.synced && delivery.lines.every(l=>l.time===null
 browser.audio='file:///tmp/sample.flac';
 provider.deliver(browser,input);
 check(!delivery.live && probes===1,'actual local file still gets its own alignment');
+const echo=new PhraseClock(["The Lights go out","I’m nearly home","A different place","The lights go out!","I'm nearly home...","The lights go out?","Different words here."].map(text=>({text})));
+echo.heardLine(0,1500);
+echo.heardLine(1,3510);
+echo.heardLine(3,25500);
+echo.accept(3,25500);
+check(echo.boundary(3)===27510,'typography cannot obscure a returning pair');
+check(echo.forecast(27520,3)===null,'a repeat still waits for voice');
+echo.activity(27450);
+check(echo.forecast(27520,3)===4 && !echo.times.has(4),'repetition is display only');
+echo.heardLine(5,31000);
+check(echo.boundary(5)===Infinity,'different response gives no cue');
+const after=new PhraseClock(lines);
+for (const [i,t] of [100,1550,2650].entries()){
+    after.measure(i,t);
+    after.heardLine(i,t+[500,300,550][i]);
+}
+after.accept(3,4200);
+after.heardLine(3,5140);
+check(after.boundary(3)===5968.75,'do not add reporting delay twice');
+check(after.forecast(6000,3)===null,'silence still prevents advances');
+after.activity(5960);
+check(after.forecast(6000,3)===4,'next phrase can arrive on a fresh cue');
+// The first edge after a rest may be a breath. Check the model's
+// recognition lag before reusing that edge for the next distant phrase.
+const returning=new PhraseClock(lines);
+returning.period=3600;
+for (const [i,t] of [100,1900,3700,5500].entries()) {
+    returning.measure(i,t);
+    returning.heardLine(i,t+400);
+}
+returning.activity(20000);
+returning.activity(20400);
+returning.heardLine(4,20800);
+returning.accept(4,20800);
+returning.expired=true;
+check(returning.repriseBoundary(4)===24000,'bound a pickup with observed latency');
+check(returning.atBreak(23900,null)===null,'a beat alone cannot end a rest');
+returning.activity(23650);
+check(returning.atBreak(23900,null)===5,'a fresh vocal and acoustic break can end a rest');
+returning.accept(5,24000);
+check(returning.atBreak(27500,null)===null,'a prediction cannot start a second prediction');
 print('PASS: acoustic playback, silence, bounds, clock corrections and recording isolation');

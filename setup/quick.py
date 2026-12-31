@@ -16,7 +16,7 @@ def components(profile):
         selected.update({'defaults', 'profile'})
     if not distro.timing_available():
         selected.discard('timing')
-        print('Keeping regular lyrics. Optional matching needs a compatible Python runtime and PipeWire tools.')
+        print(distro.timing_message())
     return selected
 
 

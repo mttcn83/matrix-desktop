@@ -4,6 +4,19 @@ import GLib from 'gi://GLib';
 const time=()=>GLib.get_monotonic_time()/1e6;
 const runtime=GLib.build_filenamev([GLib.get_user_data_dir(),'tubes-matrix','pico']);
 
+// Check the installation once when opening the reader or settings.
+// The worker verifies the contents before inference. Missing models must
+// leave existing LRC timestamps usable even after an interrupted upgrade.
+export function hasSongWorker(root=runtime) {
+    const stage=root+'/Pico-Scribe-Song-CPU/dist/song/';
+    const file=path=>GLib.file_test(path,GLib.FileTest.IS_REGULAR);
+    return GLib.file_test(root+'/.venv/bin/python',GLib.FileTest.IS_EXECUTABLE) &&
+        file(root+'/native/playback.py') && file(stage+'song-fast.json') &&
+        file(stage+'song-fast.sha256') && file(stage+'pico_ctc.so') &&
+        ['fast4','firstfast','secondfast'].every(name=>
+            file(stage+name+'.ext.onnx') && file(stage+name+'.weights'));
+}
+
 // The local helper independently checks the audio node against this allowlist.
 // A D-Bus object, URL or arbitrary app title cannot become a capture target.
 const players=new Set(['spotify','brave','firefox','chromium','chrome','edge','vivaldi',
@@ -623,7 +636,7 @@ export class PlaybackSync {
             Math.abs(this.base-(player.position-time()))>=.4);
     }
 
-    sync(player,lines,settings,peaks=false,activity=false) {
+    sync(player,lines,settings,peaks=false,activity=false,checking=false) {
         const entry=player.selected;
         const app=playbackApp(entry);
         if (!lines?.length || !player.playing || entry?.rate!==1 || !permitted(app,settings)) {
@@ -641,17 +654,17 @@ export class PlaybackSync {
             const cancel=this.cancel=new Gio.Cancellable();
             const job=this.job=Gio.Subprocess.new([runtime+'/.venv/bin/python','-IB',
                 runtime+'/native/playback.py'],Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
-            this.exchange(job.get_stdin_pipe(),job.get_stdout_pipe(),cancel,app,player,peaks,activity);
+            this.exchange(job.get_stdin_pipe(),job.get_stdout_pipe(),cancel,app,player,peaks,activity,checking);
         } catch {
             this.disconnect();
         }
     }
 
-    exchange(output,source,cancel,app,player,peaks,activity) {
+    exchange(output,source,cancel,app,player,peaks,activity,checking) {
         const fail=()=>{if (cancel===this.cancel) this.disconnect()};
         const anchor=time();
         const request=JSON.stringify({player:app,lines:this.lines.map(x=>[x.text,null]),
-            peaks,activity,anchor,position:anchor+this.base})+'\n';
+            peaks,activity,checking,anchor,position:anchor+this.base})+'\n';
         const bytes=new TextEncoder().encode(request);
         if (bytes.length>384*1024) {fail();return}
         const input=new Gio.DataInputStream({base_stream:source});

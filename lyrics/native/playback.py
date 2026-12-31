@@ -505,7 +505,8 @@ def follow(spec):
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
                 import live
                 import numpy as np
-                follower = live.Follower(live.network(), lines, peaks=spec.get("peaks") is True)
+                follower = live.Follower(live.network(), lines, peaks=spec.get("peaks") is True,
+                                         checking=spec.get("checking") is True)
                 pulse = PhrasePulse() if breaks else None
             if breaks and follower.windows:
                 edge = breaks.push(block, origin + received)

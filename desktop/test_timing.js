@@ -519,9 +519,16 @@ const track=recording({name:'org.mpris.MediaPlayer2.brave.test',hasTitle:true,
 expect(track.request.duration,60.418,'preserve player precision');
 const active=new Set(['lyrics-model','lyrics-brave-output','lyrics-check-timing']);
 let current;
-const source={track,settings:{get_boolean:key=>active.has(key)},onChange:data=>current=data};
+const source={track,workerAvailable:true,settings:{get_boolean:key=>active.has(key)},onChange:data=>current=data};
 const timed={synced:true,lines};
 const deliver=data=>LyricSource.prototype.deliver.call(source,track,data);
+source.workerAvailable=false;
+active.delete('lyrics-check-timing');
+deliver(timed);
+expect(current,timed,'keep supplied timing without the CPU worker');
+active.add('lyrics-check-timing');
+expect(LyricSource.prototype.allowRelative.call(source,track),false,'no relative cues without the worker');
+source.workerAvailable=true;
 deliver(timed);
 expect(current.lines,lines,'start with the timeline immediately');
 expect(current.live,true,'check approved playback');
@@ -549,7 +556,7 @@ expect(current,timed,'model disabled');
 // Switching the permission or mode cannot reuse a result from another lookup
 // mode, even if the same title and album are still cached.
 const lookup=Object.create(LyricSource.prototype);
-Object.assign(lookup,{settings:source.settings,watch(){},onChange:data=>current=data,
+Object.assign(lookup,{workerAvailable:true,settings:source.settings,watch(){},onChange:data=>current=data,
     cache:new Map([[track.key,{relative:true,until:Infinity,data:timed}]])});
 lookup.load(track);
 expect(current.status,'loading','ignore cached result from live mode');
@@ -567,6 +574,7 @@ const replay=new LyricSource({
     config:{get_boolean:key=>active.has(key),connect:(key,fn)=>hooks.set(key,fn)},
     dir:{get_child:()=>({get_path:()=>'/unused'})},
 },()=>{});
+replay.workerAvailable=true;
 const playerTrack={...track,owner:':1.84',trackId:'/track/4',session:{}};
 const item={data:timed,relative:true,until:Infinity};
 replay.cache.set(track.key,item);

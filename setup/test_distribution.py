@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import distribution as distro
@@ -37,6 +37,29 @@ class PlatformTests(unittest.TestCase):
                 self.assertEqual(distro.install_command(['ptyxis']),
                                  ['/usr/bin/apt-get', '-y', '--no-remove', 'install', 'ptyxis'])
                 self.assertEqual(distro.missing_packages({'gtk'}), [])
+
+    def test_vnni_required_on_all_visible_processors(self):
+        for cpuinfo, expected in [
+            ('flags : avx_vnni\nflags : avx512_vnni\n', True),
+            ('flags : avx_vnni\nflags : avx2\n', False),
+            ('flags : avx_vnni_int8\n', False),
+            ('', False),
+        ]:
+            with self.subTest(cpuinfo=cpuinfo), patch('builtins.open', mock_open(read_data=cpuinfo)):
+                self.assertEqual(distro.has_vnni(), expected)
+        with patch('builtins.open', side_effect=PermissionError):
+            self.assertFalse(distro.has_vnni())
+
+    def test_unsupported_processor_keeps_regular_lyrics(self):
+        with patch.object(distro, 'has_vnni', return_value=False), patch('builtins.print') as output:
+            for profile in ('shell', 'full'):
+                selection = quick.components(profile)
+                self.assertIn('shell', selection)
+                self.assertNotIn('timing', selection)
+                self.assertNotIn('timing', quick.install.Plan(
+                    quick.install.profile_defaults(profile), profile=profile).selected)
+                self.assertIn('VNNI', output.call_args.args[0])
+        self.query.assert_not_called()
 
     def test_unsupported_before_package_query(self):
         for version, arch, session, shell in [
@@ -80,6 +103,7 @@ class PortableTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(distro, 'UBUNTU', False))
         self.enterContext(patch.object(distro, 'OS', {'ID': 'arch'}))
+        self.enterContext(patch.object(distro, 'has_vnni', return_value=True))
 
     def test_family_aliases_and_commands(self):
         for system, like, manager, flags in [

@@ -10,7 +10,7 @@ import run
 run.prepare()
 import numpy as np
 import soxr
-from acoustic import VocalRanker, WIDTH, features
+from acoustic import VocalRanker, WIDTH, features, pickup_odds
 from singing.features import ASSETS, PACKED, SR, HOP
 from singing.audio import emissions
 from singing.sync import _check_model, _prepare
@@ -20,29 +20,15 @@ MAX_PICKUP_GAP = 5.0  # Seconds of context retained for a neighboring phrase.
 
 
 def network():
-    path = ASSETS / PACKED
-    digest = _check_model(path, None)
+    path = run.CPU_MANIFEST
+    if ASSETS / PACKED != path.resolve():
+        raise ValueError("Unexpected Pico Scribe Song CPU runtime")
+    _check_model(path, None)
     import onnxruntime as ort
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = 4
     opts.inter_op_num_threads = 1
     opts.enable_mem_pattern = False
-    if path.suffix != ".json":
-        # A live session reuses its projection weights on every packet.
-        # Prepare them once while the verified model is still in memory,
-        # then drop the unpacked graph and temporary activation storage.
-        from singing.features import _packed_session, release_scratch
-        opts.enable_cpu_mem_arena = False
-        opts.add_session_config_entry("session.force_spinning_stop", "1")
-        opts.add_session_config_entry("session.intra_op.spin_duration_us", "1000")
-        opts.add_session_config_entry("session.intra_op.spin_backoff_max", "8")
-
-        def load(source):
-            return ort.InferenceSession(source, opts, providers=["CPUExecutionProvider"])
-
-        model = _packed_session(path, load, digest=digest)
-        release_scratch()
-        return model
     # Retain the low-memory export's one-stage-at-a-time lifetime.
     from singing.stages import Staged
     opts.add_session_config_entry("session.disable_prepacking", "1")
@@ -98,15 +84,15 @@ def attacks(pcm, end):
     return [round(end * 1000) - (count - int(i)) * 8 for i in indices]
 
 
-def confident_letters(scores, frames, minimum=.4):
+def confident_letters(scores, frames, minimum=.4, average=.72):
     logits = scores[frames]
     confidence = 1 / np.exp(logits - logits.max(axis=1, keepdims=True)).sum(axis=1)
-    return bool(confidence.min() >= minimum and confidence.mean() >= .72)
+    return bool(confidence.min() >= minimum and confidence.mean() >= average)
 
 
 class Follower:
     """Use distinctive CTC runs to select a line, then refine its first phoneme."""
-    def __init__(self, model, lines, *, peaks=False):
+    def __init__(self, model, lines, *, peaks=False, checking=False):
         self.model = model
         self.adjustable = any(i.name == "frame_stride" for i in model.get_inputs())
         self.lines = []
@@ -131,6 +117,7 @@ class Follower:
         # second line can win the cursor before the first onset is confirmed.
         self.openings = {}
         self.peak_index = {}
+        self.check_timing = checking or peaks
         self.ranker = VocalRanker(self.lines)
         self.trigrams = Counter(tuple(seq[:3]) for _, _, seq, _ in self.lines)
         self.opening_tokens = {n: seq for n, _, seq, _ in self.lines}
@@ -148,6 +135,13 @@ class Follower:
             prefix = tuple(seq[:12])
             # A repeated opening cannot independently identify a line.
             bucket[prefix] = None if prefix in bucket else line
+        # Keep repeated openings as rivals. No search on oversized sheets.
+        self.entrances = {}
+        if not self.check_timing and 2 <= len(self.lines) <= 256:
+            rows = [n for n, seq in self.opening_tokens.items() if len(seq) >= 10]
+            if len(rows) >= 2:
+                self.entrances = {n: i for i, n in enumerate(rows)}
+                self.entrance_tokens = np.array([self.opening_tokens[n][:10] for n in rows], dtype=np.int32)
         self.reset()
 
     def recent_line(self, heard):
@@ -200,6 +194,53 @@ class Follower:
         self.resume_edge = None
         self.resume_attempts = 0
         self.pending_jump = None
+        self.last_change = None
+        self.vote = None
+
+    def adjacent_burst(self, heard, frames, scores, hop, end, result):
+        # With a verified predecessor, the final three greedily decoded
+        # letters can reveal the next line before the full token search.
+        n = result["line"] + 1
+        opening = self.opening_tokens.get(n)
+        if not opening or len(frames) < 3 or heard[-3:] != opening[:3]:
+            return False
+        burst = tuple(heard[-3:])
+        if (len(set(burst)) != 3 or self.trigrams[burst] != 1 or
+                bytes(burst) in bytes(self.opening_tokens[n-1])):
+            return False
+        age = (len(self.pcm) - frames[-3] * hop) / SR
+        if age > .48 or (frames[-1] - frames[-3]) * hop < .06 * SR:
+            return False
+        if end - age - result["start"] / 1000 < .32:
+            return False
+        return confident_letters(scores, frames[-3:], minimum=.30, average=.45)
+
+    def acoustic_hint(self, scores, hop, end, context, start=None):
+        """A strong isolated win or two consistent votes can move the cursor."""
+        prev, self.vote = self.vote, None
+        if not self.entrances or self.quiet_samples or len(scores) * hop < .32 * SR:
+            return None
+        n = context[0] + 1 if context else 0
+        # Prevent a single audio block from carrying two successive lines.
+        if n not in self.entrances or (self.last_change and end - self.last_change[1] < .48):
+            return None
+        if not np.isfinite(scores.max(axis=1)).all():
+            return None
+        odds, ages = pickup_odds(scores, hop / SR, self.entrance_tokens)
+        i = self.entrances[n]
+        if i != odds.argmax() or not .1 <= ages[i] <= .75:
+            return None
+        margin = odds[i] - np.partition(odds, -2)[-2]
+        peak = end - ages[i]
+        # Do not reuse the end of the previous phrase as a new opening.
+        if margin <= 0 or (start is not None and peak - start / 1000 < .32):
+            return None
+        self.vote = (peak, end, odds[i], n)
+        agreement = prev and prev[3] == n and 0 < end - prev[1] < .5 and abs(prev[0] - peak) <= .09
+        if ((margin >= 1 and odds[i] >= 1) or
+                (agreement and margin >= .6 and odds[i] + prev[2] >= 0)):
+            return n
+        return None
 
     def activity(self, voiced, samples):
         # A fine pass trades context for resolution. Re-arm after 1.44 s
@@ -402,6 +443,11 @@ class Follower:
         # evidence without another inference or a change to the sample clock.
         probe = self.adjustable and (self.attack_samples > 0 or (self.windows < 3 and self.recent is None))
         rapid = probe or (self.dense_until is not None and end < self.dense_until)
+        # After several empty probes use longer native-stride context for
+        # held vowels. Preserve dense speech and timed verification windows.
+        if (self.recent is None and self.windows >= 4 and not self.check_timing and
+                not (self.dense_until and end < self.dense_until)):
+            rapid = False
         verify_prefix = self.windows == 1 and self.recent is None and self.ranker.cold_vote is not None
         hop = 160 if rapid and not verify_prefix else HOP
         window = 1.92 if rapid else 2.88
@@ -492,6 +538,15 @@ class Follower:
             reachable = int(self.begins.searchsorted(budget, side='right')) + 1
             if reachable < len(self.lines):
                 limit = min(limit, self.lines[reachable][0])
+        if not self.check_timing and previous and self.tokens is not None:
+            # A partially recognized word cannot skip several full lines.
+            # Allow 30 letters/s plus a full packet of reporting latency.
+            remaining = (end - previous[1] + .5) * 30
+            for reachable in range(previous[0] + 1, limit):
+                remaining -= len(self.opening_tokens.get(reachable, ()))
+                if remaining < 0:
+                    limit = reachable
+                    break
         if hit and hit["line"] > limit:
             self.recent = context
             anchor = hit.get("anchor")
@@ -576,6 +631,37 @@ class Follower:
                 following = self.ranker.corroborate(context, scores, end, hop / SR)
             if following is not None:
                 result = {"line": following}
+        # A partial match can guide the live marker. Preserve the original
+        # decoder for recording verification and all of its onset votes.
+        if not self.check_timing and (not result or (context and result["line"] == context[0])):
+            if result and "start" in result and self.adjacent_burst(heard, frames, scores, hop, end, result):
+                next_row = result["line"] + 1
+            else:
+                previous_start = result.get("start") if result else None
+                next_row = self.acoustic_hint(scores, hop, end, context, previous_start)
+            if next_row is not None:
+                # Keep a genuine measurement on the preceding line. The
+                # pickup is a cursor vote, never an independent timestamp.
+                if result is not None and "start" in result:
+                    result = {"line": next_row, "anchor": [result["line"], result["start"]]}
+                elif result:
+                    result["line"] = next_row
+                else:
+                    result = {"line": next_row}
+        if (not self.check_timing and result and context is None and result["line"] > 0
+                and "anchor" not in result and self.windows >= 4):
+            n = result["line"]
+            r = ranked.get(n)
+            # A weak word from the old end of a sliding window can win
+            # many times. It cannot by itself choose a verse mid-song.
+            stale = r and not r.cursor and (
+                    (end - r.peak / 1000 >= 1 and r.score < 1.5) or
+                    (end - r.peak / 1000 >= 1.6 and not hit and r.score < 3.7) or
+                    (hit and r.score < -3 and "start" not in result))
+            isolated = r and not hit and r.cursor and n > 1 and not (r.confirmed or r.stable)
+            if (stale or isolated) and n != self.interior and not r.transition:
+                self.recent = None
+                result = None
         if result and "start" in result:
             result["start"] = attack_time(self.pcm, end, result["start"])
         if result and "anchor" in result:
@@ -598,6 +684,9 @@ class Follower:
                     return None
         if result:
             self.pending_jump = None
+            if not self.last_change or self.last_change[0] != result["line"]:
+                self.last_change = (result["line"], end)
+                self.vote = None
         if result and (not hit or self.recent is None or result["line"] > floor):
             self.recent = (result["line"], end)
         return result if result or compact else self.resume(end)
