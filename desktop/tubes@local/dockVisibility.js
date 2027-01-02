@@ -37,6 +37,8 @@ export class DockVisibility {
             });
         };
         listen(this.edge, 'notify::hover', this.recheck);
+        listen(this.edge, 'enter-event', this.recheck);
+        listen(owner.dock, 'notify::visible', () => this.compose());
         listen(owner.dock, 'notify::hover', this.recheck);
         listen(global.stage, 'notify::key-focus', this.recheck);
         for (const signal of ['window-marked-urgent', 'window-demands-attention'])
@@ -112,10 +114,33 @@ export class DockVisibility {
         this.barrierKey = key;
     }
 
-    sync(windows = null) {
+    trackGap(bounds = null, bottom = 0) {
+        // The rest rectangle can hold the dock while neither actor has
+        // hover during a slide. In that case there may be no leave signal.
+        if (this.motionId) this.cursor.disconnect(this.motionId);
+        this.motionId = 0;
+        if (!bounds) return;
+        this.cursor = global.backend.get_cursor_tracker();
+        this.motionId = this.cursor.connect('position-invalidated', () => {
+            const [x, y] = global.get_pointer();
+            if (x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bottom) return;
+            this.trackGap();
+            this.recheck();
+        });
+    }
+
+    compose() {
+        // Keep compositing through the final fade, but don't hold it on
+        // the idle desktop. The island shares the same compositor hold.
+        this.owner?.composePanel(!!(this.owner.dock?.visible && this.owner.occupied), 'dock');
+    }
+
+    sync(windows = null, elapsed = null) {
         const {dock, dockMenu, launcher, dockLimit} = this.owner;
         const m = Main.layoutManager.primaryMonitor;
         if (!dock?.get_stage() || !dockLimit) return;
+        this.trackGap();
+        this.compose();
         const blocked = !this.enabled || !m || Main.sessionMode.isLocked ||
             (m.inFullscreen && !(this.reveal && this.fullscreen));
         if (blocked || launcher?.isOpen || Main.overview.visibleTarget) {
@@ -149,23 +174,31 @@ export class DockVisibility {
         }
 
         const focus = global.stage.get_key_focus();
-        const held = dockMenu?.isOpen || dock.hover || (focus && dock.contains(focus));
+        const [px, py] = global.get_pointer();
+        const inside = px >= x && px < x + width && py < bottom;
+        // A moving actor can lose hover during a repick. Use the stationary
+        // rest rectangle and the entire gap to the bottom until real exit.
+        const inDock = dock.matrixShown && inside && py >= bounds.y;
+        if (obstructed && inDock && !dock.hover && !this.edge.hover)
+            this.trackGap(bounds, bottom);
+        const held = dockMenu?.isOpen || inDock || dock.hover || (focus && dock.contains(focus));
         // Keep the strip mapped in pressure mode. Otherwise its hover
         // arrives one frame after the push and a zero-delay hide wins.
-        const triggered = this.pushed || (!this.pressure && this.edge.visible && this.edge.hover);
+        const triggered = this.pushed || (!this.pressure && this.edge.visible &&
+            inside && py >= bottom - this.edge.height);
         const show = !!(!obstructed || held || this.peek || triggered);
         const wait = show ? (obstructed && triggered && !this.peek ? this.showDelay : 0) : this.hideDelay;
         if (this.delay && this.pending === show && wait) return;
         this.cancel('delay');
         if (dock.matrixShown === show) return;
-        if (!wait || dock.matrixShown === undefined) {
+        if (!wait || elapsed === show || dock.matrixShown === undefined) {
             this.animate(show);
             return;
         }
         this.pending = show;
         this.delay = GLib.timeout_add_once(GLib.PRIORITY_DEFAULT, wait, () => {
             this.delay = 0;
-            this.animate(show);
+            this.sync(null, show);
         });
     }
 
@@ -199,6 +232,8 @@ export class DockVisibility {
     }
 
     destroy() {
+        this.trackGap();
+        this.owner.composePanel(false, 'dock');
         this.owner = null;
         for (const timer of ['idle', 'delay', 'peek']) this.cancel(timer);
         this.clearPressure();

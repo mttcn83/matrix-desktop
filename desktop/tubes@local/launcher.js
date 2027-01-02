@@ -1,4 +1,4 @@
-import {launchable} from './dock.js';
+import {appTitle, launchable} from './dock.js';
 import {folderMode, folderResults, norm, rank} from './launcherSearch.js';
 import Gio from 'gi://Gio';
 import {allowLauncherKeys} from './capture.js';
@@ -338,7 +338,7 @@ export class Launcher {
             if (!launchable(info)) continue;
             const app = this.system.lookup_app(info.get_id());
             if (!app) continue;
-            const title = app.get_name();
+            const title = appTitle(app);
             const key = [title, info.get_id(), ...(info.get_keywords?.() ?? [])].join(' ');
             this.apps.push({app, title, name: norm(title), key: norm(key)});
         }

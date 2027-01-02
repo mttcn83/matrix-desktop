@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Run the portable Matrix surfaces together in the current graphical session."""
+import argparse
+import ctypes
+import ctypes.util
+import os
+from pathlib import Path
+import signal
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+
+def register_fonts():
+    lib = ctypes.CDLL(ctypes.util.find_library('fontconfig') or 'libfontconfig.so.1')
+    lib.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    for font in ('Geist', 'Doto'):
+        path = HERE.parent/'tubes@local/fonts'/f'{font}.ttf'
+        if path.is_file():
+            lib.FcConfigAppFontAddFile(None, os.fsencode(path))
+
+
+register_fonts()
+from surface import Gdk, GLib, Gtk, layer_api
+from gi.repository import Gio
+from shelf import Dock, Launcher
+from panel import Panel
+from clock import Clock
+
+
+class Desktop:
+    def __init__(self, args):
+        self.display = Gdk.Display.get_default()
+        if not self.display:
+            raise RuntimeError('Run Matrix inside a graphical desktop session.')
+        self.layer = layer_api(self.display)
+        if not self.layer and not self.display.get_default_screen().is_composited():
+            raise RuntimeError('X11 transparency requires a compositor. Enable compositing or start picom.')
+        self.image = None if args.keep_wallpaper else args.wallpaper
+        if self.image and not self.image.is_file():
+            raise RuntimeError('Missing wallpaper. Supply --wallpaper PATH or use --keep-wallpaper.')
+        self.autohide = args.autohide
+        self.reserve = not args.overlay
+        # Minimal X11 WMs can tile a desktop window as a normal client.
+        sessions = os.getenv('XDG_CURRENT_DESKTOP', '').lower().split(':')
+        self.unmanaged = args.unmanaged or any(s in ('dwm', 'xmonad', 'qtile') for s in sessions)
+        self.motion = bool(Gtk.Settings.get_default().get_property('gtk-enable-animations'))
+        self.windows = []
+        self.geometry = None
+        self.reconfigure()
+        self.display.get_default_screen().connect('monitors-changed', self.reconfigure)
+        self.display.get_default_screen().connect('size-changed', self.reconfigure)
+
+    def reconfigure(self, *_):
+        monitor = self.display.get_primary_monitor() or self.display.get_monitor(0)
+        if not monitor:
+            return
+        g = monitor.get_geometry()
+        geometry = monitor, g.x, g.y, g.width, g.height, monitor.get_scale_factor()
+        if self.geometry == geometry:
+            return
+        self.destroy()
+        self.monitor = monitor
+        self.width, self.height = g.width, g.height
+        self.geometry = geometry
+        self.launcher = Launcher(self)
+        self.clock = Clock(self)
+        self.panel = Panel(self)
+        self.dock = Dock(self)
+        self.windows = [self.clock, self.panel, self.dock, self.launcher]
+        for surface in self.windows[:3]:
+            surface.show()
+        print('Matrix ready', 'Wayland' if self.layer else 'X11',
+              self.width, self.height, flush=True)
+
+    def screenshot(self):
+        self.panel.screenshot()
+
+    def toggle_launcher(self):
+        if self.launcher.opened:
+            self.launcher.close()
+        else:
+            self.launcher.open()
+
+    def destroy(self):
+        for surface in reversed(self.windows):
+            if hasattr(surface, 'shutdown'):
+                surface.shutdown()
+            surface.win.destroy()
+        self.windows.clear()
+
+    def quit(self, *_):
+        Gtk.main_quit()
+        return False
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    group = p.add_mutually_exclusive_group()
+    group.add_argument('--toggle', action='store_true', help='Open or close the launcher')
+    group.add_argument('--screenshot', action='store_true', help='Capture with a running Matrix shell')
+    group.add_argument('--quit', action='store_true', help='Close just the portable shell')
+    group.add_argument('--wallpaper', type=Path, default=HERE.parent/'wallpaper/Tubes.jpg')
+    group.add_argument('--keep-wallpaper', action='store_true')
+    p.add_argument('--autohide', action='store_true', help='Reveal the dock at the bottom edge')
+    p.add_argument('--overlay', action='store_true',
+                   help='Let Wayland windows use the space under the panel and dock')
+    p.add_argument('--unmanaged', action='store_true',
+                   help='Keep the clock out of the tiling layout on minimal X11 window managers')
+    args = p.parse_args()
+    service = Gio.Application(application_id='io.github.mttcn83.MatrixPortable')
+    state = {}
+    for name in ('toggle', 'quit', 'screenshot'):
+        action = Gio.SimpleAction.new(name, None)
+        action.connect('activate', lambda a, _v:
+                       state['desktop'].quit() if a.get_name() == 'quit'
+                       else state['desktop'].screenshot() if a.get_name() == 'screenshot'
+                       else state['desktop'].toggle_launcher())
+        service.add_action(action)
+    service.register()
+    if service.get_is_remote():
+        service.activate_action('quit' if args.quit else 'screenshot' if args.screenshot else 'toggle', None)
+        service.get_dbus_connection().flush_sync(None)
+        return
+    if args.quit:
+        return
+    if args.screenshot:
+        raise RuntimeError('Start Matrix Portable before taking a screenshot.')
+    if os.environ.get('XDG_CURRENT_DESKTOP','').upper().split(':')[0] == 'GNOME':
+        raise RuntimeError('Use the native Matrix extension on GNOME.')
+    desktop = state['desktop'] = Desktop(args)
+    for sig in [signal.SIGINT, signal.SIGTERM]:
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, desktop.quit)
+    if args.toggle:
+        GLib.idle_add(desktop.toggle_launcher)
+    try:
+        Gtk.main()
+    finally:
+        desktop.destroy()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (RuntimeError, GLib.Error) as error:
+        sys.exit(str(error))

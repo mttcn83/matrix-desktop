@@ -39,7 +39,10 @@ def export(tree, revision):
             if {".scratch", "__pycache__", ".pytest_cache", "target"}.intersection(parts):
                 raise SystemExit(f"Unexpected build output tracked in Git: {item.name}")
         archive.extractall(tree, filter="data")
-    files = {p for p in tree.rglob("*") if p.is_file()}
+    # Portable has its own launcher and artwork package. Keep it out of
+    # both GNOME setup profiles and their update payloads.
+    portable = tree / "desktop/portable"
+    files = {p for p in tree.rglob("*") if p.is_file() and portable not in p.parents}
     if not os.access(tree / "Matrix-Setup", os.X_OK):
         raise SystemExit("Missing executable Matrix-Setup in HEAD")
     required = (

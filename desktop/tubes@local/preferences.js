@@ -253,8 +253,8 @@ export function fillWindow(window,settings,updateOptions) {
     panelHeight(island,settings);
     toggle(island,'island-hide-maximized','Hide over maximized windows',
         'Reveal at the top edge. The island never resizes windows.');
-    toggle(island,'island-full-redraw','Reduce island flicker',
-        'Redrawing the full screen can use more power while the island is visible over apps.');
+    toggle(island,'island-full-redraw','Reduce overlay flicker',
+        'Redraw full frames for the island, dock and screenshot confirmations. This can use more power.');
     const mode=guardMode();
     if (mode==='matrix')
         toggle(group('QuietGuard'),'quietguard-enabled','File activity alerts',

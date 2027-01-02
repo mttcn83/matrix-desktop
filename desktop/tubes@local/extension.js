@@ -16,7 +16,7 @@ import {installSettingsButton} from './settingsButton.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {canCoverDock, DockApps} from './dock.js';
+import {appTitle, canCoverDock, DockApps} from './dock.js';
 import {DockVisibility} from './dockVisibility.js';
 import St from 'gi://St';
 import Shell from 'gi://Shell';
@@ -592,7 +592,14 @@ export default class Tubes extends Extension {
     // Shell holds compositing during ease(), then drops that hold as soon as
     // the animation stops. Keep our own, like the volume OSD, for the whole
     // time we're showing controls over a window, including a paused player.
-    composePanel(active) {
+    composePanel(active, source='panel') {
+        // An island close must not release a dock or screenshot that is
+        // still on screen. A single hold also balances nested transitions.
+        this.overlayHolds ??= new Set();
+        if (this.panelStopping || !this.edge) this.overlayHolds.clear();
+        else if (active) this.overlayHolds.add(source);
+        else this.overlayHolds.delete(source);
+        active = this.overlayHolds.size > 0;
         // Some displays keep presenting old pixels even though the stage
         // capture contains the panel. Release the flag when controls hide.
         // This changes damage handling, never schedules a continuous repaint.
@@ -919,7 +926,7 @@ export default class Tubes extends Extension {
             this.dock.add_child(btn);
         };
         for (const app of all)
-            add(this.logos.actor(app,36),app.get_name(),()=>{
+            add(this.logos.actor(app,36),appTitle(app),()=>{
                 const focused = global.display.focus_window;
                 if (focused && focused.can_minimize() && app.get_windows().includes(focused))
                     focused.minimize();

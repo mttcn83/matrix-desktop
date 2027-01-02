@@ -2,13 +2,13 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME. Full adds Notes, Clock, Files, a GTK theme and a koi for your terminal. Shell Only fits into your existing setup.
 
-**[v1.1.0 · Dill Seed](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.1.0)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
+**[v1.1.1 · Dill Seed](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.1.1)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
 
-[v1.1.0 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v1.1.1 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
-**New in Dill Seed** · In-app updates, adjustable panel height, window dodging, launcher timers and lyric loops. [See what’s new](CHANGELOG.md)
+**New in 1.1.1** · [Experimental desktop support](#other-desktops-and-window-managers), dock fixes and screenshot confirmations. [See what’s new](CHANGELOG.md)
 
 Each minor series gets a spice, in alphabetical order. Patches keep the same name. Look for yours in Matrix Tour and **About Matrix**.
 
@@ -41,6 +41,16 @@ In the terminal press **Enter** for Full or enter **2** for Shell Only. For unat
 
 ## Experimental
 
+### Other desktops and window managers
+
+[Download Matrix Portable for X11 and Wayland](https://github.com/mttcn83/matrix-desktop/releases/download/rolling-v1.1.1/Matrix-Portable-Experimental.tar.gz) · [Requirements and controls](desktop/portable/README.md)
+
+Extract the archive, then run `./portable/matrix-portable` inside the Matrix-Portable folder. Add `--autohide` for bottom-edge reveal. Run `./portable/matrix-portable --quit` to exit. Your existing panels stay in place unless you hide them.
+
+The preview includes the dock, island, clock, launcher and quick controls. It works on a single display and requires composited X11 or Wayland with layer shell. Use the GNOME installer for the full GNOME integration.
+
+### GNOME distributions
+
 The release checks run on Fedora Workstation 45. **Ubuntu GNOME 26.04 LTS, 26.10 and other distributions are experimental.** They use the same installer, desktop and recovery tools. The label reflects limited testing across hardware, distro updates and preinstalled extensions.
 
 We tested the installer preview on **Arch Linux, Debian sid and openSUSE Tumbleweed** in headless GNOME 51 sessions. Full and Shell Only both passed setup, tour replay, extension startup, reinstall and removal. Other compatible distributions, including CachyOS and EndeavourOS, can use the same command. Physical display and GPU behavior still needs testing on each system.
@@ -55,7 +65,7 @@ Installing with **Matrix dock** enabled switches off Ubuntu Dock for your accoun
 
 ## Update Matrix
 
-**Coming from 1.0.x or earlier?** Use the [installation command](#install-everything) once and choose your current edition. For a custom install, select the same components in [guided setup](#guided-setup). Sign out and back in to load v1.1.0.
+**Coming from 1.0.x or earlier?** Use the [installation command](#install-everything) once and choose your current edition. For a custom install, select the same components in [guided setup](#guided-setup). Sign out and back in to load v1.1.1.
 
 **On v1.1.0 or later**, open **Matrix Settings → Updates**. Choose **Check** to contact GitHub. Review the release notes and size, then choose **Download & install**. You can cancel before installation begins.
 
@@ -183,7 +193,7 @@ Each switch controls just the listed combination. Keep **Super + W** for Overvie
 
 ### Matrix Settings
 
-In **Quick Settings**, the sliders beside the camera open **Matrix Settings**. The gear opens **GNOME Settings**. You can also search for either app in the launcher. The island hides over maximized windows by default. Switch it off to keep the panel floating without resizing apps. **Reduce island flicker** redraws full frames while the panel is visible over apps. You can turn it off to reduce power use. Matrix, Mono and Original switch both the launcher and dock immediately.
+In **Quick Settings**, the sliders beside the camera open **Matrix Settings**. The gear opens **GNOME Settings**. You can also search for either app in the launcher. The island hides over maximized windows by default. Switch it off to keep the panel floating without resizing apps. **Reduce overlay flicker** redraws full frames for the island and dock over apps and during screenshot confirmations. You can turn it off to reduce power use. Matrix, Mono and Original switch both the launcher and dock immediately.
 
 <img src="docs/screenshots/settings.png" width="440" alt="Matrix Settings with icon previews, island auto-hide and separate lyric controls">
 

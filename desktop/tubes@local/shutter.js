@@ -125,6 +125,7 @@ export class Shutter {
             meter ? osd._hbox.get_transformed_position()[1]-m.y+osd._hbox.height+8*s : 0);
         this.attached=!!drawerOpen;
         this.row.translation_x=22*s;
+        this.owner.composePanel(true,'capture');
         this.actor.show();
         Main.uiGroup.set_child_above_sibling(this.actor,null);
         const [,textWidth]=this.row.get_preferred_width(-1);
@@ -139,8 +140,8 @@ export class Shutter {
             // Mutter can check the binding again on key-up, after the PNG
             // has been delivered. Only a new press starts another capture.
             const event=Clutter.get_current_event();
-            if (event?.type()===Clutter.EventType.KEY_RELEASE ||
-                (event?.get_flags() & Clutter.EventFlags.FLAG_REPEATED)) return false;
+            if (event?.type()!==Clutter.EventType.KEY_PRESS ||
+                (event.get_flags() & Clutter.EventFlags.FLAG_REPEATED)) return false;
             if (captureKeys.has(binding.get_name())) this.clear();
             return false;
         });
@@ -241,12 +242,13 @@ export class Shutter {
     clear() {
         this.stop();
         this.actor.hide();
+        this.owner.composePanel(false,'capture');
         this.amount=0;
     }
 
     destroy() {
         this.requests.clear();
-        this.stop();
+        this.clear();
         this.actor.destroy();
     }
 }

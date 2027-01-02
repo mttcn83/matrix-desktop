@@ -1,5 +1,30 @@
 # Matrix Desktop release notes
 
+## Matrix Desktop v1.1.1 — Dill Seed
+
+### New features
+
+- **Matrix Portable** adds experimental support for composited X11 and Wayland desktops with layer shell. It runs separately from the GNOME installer.
+- Portable includes the animated dock, launcher, clock, media controls, focus timer and system monitor. Select the week beside the clock to open the calendar.
+- Portable can save screenshots from Quick Settings on X11 and supported Wayland compositors with grim.
+
+### Improvements
+
+- The compact island has more even spacing between the icon and date. Its day and night symbols follow local time.
+- The dock and launcher display Galculator as **Calculator**. Searching for its original name still works.
+
+### Bug fixes
+
+- GNOME rechecks the pointer before hiding the dock and keeps it open while crossing the bottom gap.
+- Closing the island or dock no longer ends compositing for a visible screenshot confirmation. **Reduce overlay flicker** now covers all three.
+- Portable checks the pointer again after menus close and waits for the final menu frame before saving a screenshot.
+
+### Installation
+
+GNOME 50 and 51 users can update in **Matrix Settings → Updates** and sign out and back in to load build 32.
+
+For other desktops, download **Matrix-Portable-Experimental.tar.gz**, extract it and follow the [Portable guide](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.1.1/desktop/portable/README.md). The preview uses one display. It does not include live lyrics, GNOME Overview, Matrix Settings or the Full edition apps.
+
 ## Matrix Desktop v1.1.0 — Dill Seed
 
 ### New features

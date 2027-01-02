@@ -1,5 +1,5 @@
 // gjs -m desktop/test_dock.js. No Shell, real usage history or settings writes.
-import {launchable, DockApps, dockObstructed, exposedEdges} from './tubes@local/dock.js';
+import {appTitle, launchable, DockApps, dockObstructed, exposedEdges} from './tubes@local/dock.js';
 
 const values = new Map([['dock-pins', ['A', 'B']], ['dock-excluded', []]]);
 const settings = {
@@ -104,3 +104,12 @@ const matrix = script => ({
 });
 if (!launchable(matrix('/usr/bin/python3')) || launchable(matrix('/dev/null/missing.py')))
     throw new Error('Stale Matrix launcher was included or an installed app was dropped');
+
+for (const [id, name, expected] of [
+    ['galculator.desktop', 'Galculator', 'Calculator'],
+    ['galculator.desktop', 'Rechner', 'Rechner'],
+    ['other.desktop', 'Galculator', 'Galculator'],
+]) {
+    if (appTitle({get_id: () => id, get_name: () => name}) !== expected)
+        throw new Error('Incorrect app title for ' + id);
+}

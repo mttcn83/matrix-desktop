@@ -1,6 +1,12 @@
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 
+export function appTitle(app) {
+    const name = app.get_name();
+    return app.get_id().toLowerCase() === 'galculator.desktop' && /^galculator$/i.test(name)
+        ? 'Calculator' : name;
+}
+
 // GNOME can omit attached confirmation dialogs from the taskbar. Treat
 // those as part of their parent app, while leaving panels and desktop
 // icon surfaces out of overlap tests.
