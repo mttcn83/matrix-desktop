@@ -2,6 +2,7 @@ import {appTitle, launchable} from './dock.js';
 import {folderMode, folderResults, norm, rank} from './launcherSearch.js';
 import Gio from 'gi://Gio';
 import {allowLauncherKeys} from './capture.js';
+import {worldTime} from './worldTime.js';
 import {calculate} from './calculator.js';
 import {focusTools, getTools, runFocus, runTool, toolIcon} from './launcherTools.js';
 import {scene} from './visitors.js';
@@ -166,7 +167,7 @@ export class Launcher {
             watch(this.owner.drawer.timerText, 'notify::text', timerChanged);
             // A quick reopen can reverse the exit animation after an action.
             // Rebuild the controls in case Start became Pause, or vice versa.
-            if (resume && this.items.some(item => item.timerVerb || item.liveTimer))
+            if (resume && (this.answer?.live || this.items.some(item => item.timerVerb || item.liveTimer)))
                 this.search();
             watch(global.display, 'window-created', () => this.deferRefresh());
             watch(global.window_manager, 'destroy', () => this.deferRefresh());
@@ -388,11 +389,21 @@ export class Launcher {
         if (visitors && this.friend && this.secret?.symbol === term) return;
         // In Windows and Pinned, prefer literal titles unless '=' was typed.
         this.answer = this.mode === 0 || this.mode === toolsMode || raw.startsWith('=')
-            ? calculate(raw) : null;
+            ? worldTime(raw) ?? calculate(raw) : null;
         // An app title can look like unit conversion text. Keep the literal
         // title searchable and reserve '=' for an explicit calculation.
         if (this.answer && !raw.startsWith('=') && this.mode === 0 &&
             this.apps.some(app => app.name === term)) this.answer = null;
+        this.clearWorldClock();
+        if (this.answer?.live) {
+            // Refresh on minute boundaries only while the result is visible.
+            const delay = 60000 - Date.now() % 60000;
+            this.worldClock = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+                this.worldClock = 0;
+                if (this.isOpen) this.search();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         const words = term.split(/\s+/);
         const all = this.answer ? [] : visitors || this.mode === toolsMode ?
             getTools(this.owner, visitors) : this.mode === 2 ? this.windows() : this.mode === 1 ?
@@ -403,6 +414,8 @@ export class Launcher {
             .filter(item => item.score < 3).sort((a, b) => a.score - b.score);
         if (this.mode === 0 && !visitors && !this.answer)
             this.items = folderResults(this.items, this.apps, term);
+        if (this.mode === 0 && term === 'screenshot' && !this.items.some(item => item.name === term))
+            this.items.unshift(...getTools(this.owner).filter(item => item.symbol === 'screenshot'));
         if (this.foldersButton) {
             this.foldersButton.visible = this.mode === 0 && !visitors && !this.answer;
             const showApps = folderMode(term);
@@ -515,13 +528,17 @@ export class Launcher {
         });
         if (!reuse && this.mode === toolsMode && !this.entry.get_text().trim() &&
             this.cols === 6 && this.rows === 3) {
+            // Keep tips inside the third row when tools fill two full rows.
+            const inline = this.items.length > this.cols * 2;
             const hints = new St.BoxLayout({style_class: 'tl-tips', x_align: center, y_align: center,
-                y_expand: true});
-            for (const [key, hint] of [['timer 15m', 'Start focus'], ['=', 'Calculate'], [':', 'Find visitors']]) {
+                x_expand: inline, y_expand: !inline});
+            const examples = [['timer 15m', 'Start focus'], ['time Tokyo', 'World time']];
+            if (!inline) examples.push([':', 'Find visitors']);
+            for (const [key, hint] of examples) {
                 hints.add_child(new St.Label({text: key, style_class: 'tl-key'}));
                 hints.add_child(new St.Label({text: hint, style_class: 'tl-tip'}));
             }
-            layer.add_child(hints);
+            (inline ? row : layer).add_child(hints);
         }
         this.update();
         if (this.progress < 1) this.pose(this.progress);
@@ -549,6 +566,11 @@ export class Launcher {
         layer.ease({opacity: 255, translation_x: 0, duration, mode: glide});
     }
 
+    clearWorldClock() {
+        if (this.worldClock) GLib.Source.remove(this.worldClock);
+        this.worldClock = 0;
+    }
+
     paintAnswer(layer) {
         const {answer, guide, problem, kind} = this.answer;
         const panel = new St.BoxLayout({orientation: vertical, x_align: center, y_align: center,
@@ -566,7 +588,8 @@ export class Launcher {
             const px = Math.max(14, Math.min(this.rows > 1 ? 54 : 30,
                 Math.floor(width / (answer.length * .65))));
             label(answer, 'tl-value', 'font-size: ' + px + 'px;');
-            label(this.cols > 2 ? 'Press Enter to copy the result' : 'Enter to copy', 'tl-help');
+            const help = this.cols > 2 ? 'Press Enter to copy the result' : 'Enter to copy';
+            label(this.answer.date ?? help, 'tl-help');
         } else if (guide) {
             label('64 × 1.25', 'tl-guide');
             label('2 GiB to MB', 'tl-guide');
@@ -625,7 +648,7 @@ export class Launcher {
         this.secondary.visible = (!!item?.path || !!app?.can_open_new_window()) && this.cols > 3;
         this.secondary.label = item?.path ? 'Copy path' : 'New window';
         this.secondary.accessible_name = item?.path ? 'Copy path, Control + C' : 'New window';
-        const name = this.secret?.detail ?? (this.answer ? 'Calculator' : item?.detail ?? item?.title ?? '');
+        const name = this.secret?.detail ?? (this.answer?.world ? 'World time' : this.answer ? 'Calculator' : item?.detail ?? item?.title ?? '');
         const detail = item?.liveTimer ? this.timerDetail(item) : name;
         if (detail !== this.detail.text) {
             this.detail.text = detail;
@@ -671,7 +694,7 @@ export class Launcher {
             return;
         }
         if (this.answer?.answer) {
-            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this.answer.answer);
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this.answer.copy ?? this.answer.answer);
             this.run.label = this.run.accessible_name = 'Copied';
             if (St.Settings.get().enable_animations) {
                 this.run.set_pivot_point(.5, .5);
@@ -699,6 +722,7 @@ export class Launcher {
             return;
         }
         if (item.visitor) return this.query(':' + item.symbol);
+        if (item.presets) return this.query('timer');
         if (item.timerVerb) {
             if (runFocus(this.owner.drawer, item)) this.close();
             else this.search();
@@ -706,6 +730,11 @@ export class Launcher {
         }
         if (item.symbol === 'visitors') return this.query(':');
         if (item.symbol === 'calculator') return this.query('= ');
+        if (item.symbol === 'world') {
+            this.query('time 9am London to New York');
+            this.entry.clutter_text.set_selection(5, -1);
+            return;
+        }
         if (item.symbol === 'units') {
             this.query('= 1 GiB to MB');
             this.entry.clutter_text.set_selection(2, -1);
@@ -713,7 +742,7 @@ export class Launcher {
         }
         if (item.symbol) {
             // Release our modal grab before GNOME opens another one.
-            if (item.symbol !== 'quiet') this.close();
+            if (item.symbol !== 'quiet') this.close(item.symbol === 'screenshot');
             runTool(this.owner, item.symbol);
             return;
         }
@@ -758,6 +787,7 @@ export class Launcher {
             return;
         }
         this.isOpen = false;
+        this.clearWorldClock();
         this.restoreKeys?.();
         this.restoreKeys=null;
         this.showDesktop(true);

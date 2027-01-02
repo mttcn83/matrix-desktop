@@ -12,6 +12,12 @@
 - [ ] Recheck peak and steady memory on longer sessions. Confirm the worker exits after pausing, closing Lyrics or revoking playback access.
 - [ ] Verify the native audio decoder's patch status for the pinned SoundFile wheel. Use trusted recordings for local matching.
 
+## Espelette Pepper · 1.2.0
+
+- [x] Switch windows from the dock and test window selection in nested GNOME, LXDE and Sway.
+- [x] Add offline launcher time conversions, handle daylight-saving transitions and open screenshot controls.
+- [x] Jump between unchecked tasks in Notes and fit window controls on narrow displays.
+
 ## Dill Seed · 1.1.0
 
 - [x] Add on-demand updates to both editions. Verify the release, preserve installed components, back up replaced files and test an interrupted install.

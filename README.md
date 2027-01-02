@@ -2,19 +2,19 @@
 
 Matrix brings a dot clock, an app launcher and a compact activity panel to GNOME. Full adds Notes, Clock, Files, a GTK theme and a koi for your terminal. Shell Only fits into your existing setup.
 
-**[v1.1.1 · Dill Seed](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.1.1)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
+**[v1.2.0 · Espelette Pepper](https://github.com/mttcn83/matrix-desktop/releases/tag/rolling-v1.2.0)** · One installer for GNOME 50 and 51 · [Experimental distributions](#experimental)
 
-[v1.1.1 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
+[v1.2.0 release notes](CHANGELOG.md) · [Quick install](#install-everything) · [Uninstall](#uninstall-matrix) · [Update](#update-matrix) · [Screenshots](#screenshots) · [Guided setup](#guided-setup) · [CC BY-NC 4.0](LICENSE) · [Report a vulnerability](SECURITY.md)
 
 ![Matrix Desktop with the dot clock, compact activity panel and monochrome dock over the dark Series of Tubes wallpaper](docs/screenshots/desktop.png)
 
-**New in 1.1.1** · [Experimental desktop support](#other-desktops-and-window-managers), dock fixes and screenshot confirmations. [See what’s new](CHANGELOG.md)
+**New in 1.2.0** · Dock window switching, world time, screenshot shortcuts and checklist navigation. [See what’s new](CHANGELOG.md)
 
 Each minor series gets a spice, in alphabetical order. Patches keep the same name. Look for yours in Matrix Tour and **About Matrix**.
 
-| 0.1.x | 0.2.x | 1.0.x | 1.1.x |
-| --- | --- | --- | --- |
-| Allspice | Black Pepper | Cardamom | **Dill Seed** |
+| 0.1.x | 0.2.x | 1.0.x | 1.1.x | 1.2.x |
+| --- | --- | --- | --- | --- |
+| Allspice | Black Pepper | Cardamom | Dill Seed | **Espelette Pepper** |
 
 ## Install everything
 
@@ -43,7 +43,7 @@ In the terminal press **Enter** for Full or enter **2** for Shell Only. For unat
 
 ### Other desktops and window managers
 
-[Download Matrix Portable for X11 and Wayland](https://github.com/mttcn83/matrix-desktop/releases/download/rolling-v1.1.1/Matrix-Portable-Experimental.tar.gz) · [Requirements and controls](desktop/portable/README.md)
+[Download Matrix Portable for X11 and Wayland](https://github.com/mttcn83/matrix-desktop/releases/download/rolling-v1.2.0/Matrix-Portable-Experimental.tar.gz) · [Requirements and controls](desktop/portable/README.md)
 
 Extract the archive, then run `./portable/matrix-portable` inside the Matrix-Portable folder. Add `--autohide` for bottom-edge reveal. Run `./portable/matrix-portable --quit` to exit. Your existing panels stay in place unless you hide them.
 
@@ -65,7 +65,7 @@ Installing with **Matrix dock** enabled switches off Ubuntu Dock for your accoun
 
 ## Update Matrix
 
-**Coming from 1.0.x or earlier?** Use the [installation command](#install-everything) once and choose your current edition. For a custom install, select the same components in [guided setup](#guided-setup). Sign out and back in to load v1.1.1.
+**Coming from 1.0.x or earlier?** Use the [installation command](#install-everything) once and choose your current edition. For a custom install, select the same components in [guided setup](#guided-setup). Sign out and back in to load v1.2.0.
 
 **On v1.1.0 or later**, open **Matrix Settings → Updates**. Choose **Check** to contact GitHub. Review the release notes and size, then choose **Download & install**. You can cancel before installation begins.
 
@@ -174,6 +174,17 @@ If a selected component needs Fish, Ptyxis, desktop entry utilities, uv, Python 
 ### Choose what stays in the dock
 
 Your default browser and file manager start pinned. The [dock](desktop/tubes@local/NOTES.md#dock) fills the remaining spots using GNOME’s local app ranking when **Remember App Usage** is on. Right-click to pin, unpin or hide an app. Select it in the launcher and press **Ctrl + P** to bring it back.
+
+Right-click a running app to switch to one of its windows. The menu shows up to four titles. Choose **All windows…** for the complete window list. Middle-click opens another window if the app supports it.
+
+### World time and screenshots
+
+In **Apps** or **Tools**, type `time Tokyo` to check the current time, `time 17:30 in Paris` to convert from your local clock, or `time 9am London to New York` to compare two cities. Enter copies the time with its date and UTC offset. Use a date such as `time 2027-03-20 9am London to New York` for a future meeting. The date is read in the source city. City names from the system time zone list, zone IDs, UTC and local time work offline.
+
+Type `screenshot` to open GNOME’s capture controls. Type `screenshots` in Apps to open the folder after your first saved capture.
+
+<a href="docs/screenshots/espelette-time.png"><img width="49%" src="docs/screenshots/espelette-time.png" alt="A London morning converted to New York time"></a>
+<a href="docs/screenshots/espelette-tools.png"><img width="49%" src="docs/screenshots/espelette-tools.png" alt="Launcher Tools with World time and Screenshot"></a>
 
 ### Fit the panel and dock to your screen
 

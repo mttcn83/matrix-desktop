@@ -53,10 +53,9 @@ function askToSignOut(window) {
 function currentHighlights(version) {
     const list = new Adw.ExpanderRow({title:'What’s new in ' + version, use_markup:false});
     for (const [title, subtitle] of [
-        ['Make room on a laptop', 'Try 42 px under Island → Panel height. Reset brings you back to 54 px.'],
-        ['Give windows the right of way', 'Under Dock → Intelligent autohide, try All windows and Reveal at bottom edge.'],
-        ['Start a timer from the launcher', 'Type timer 15m and press Enter. Type timer again to pause or cancel it.'],
-        ['Play that line again', 'Ctrl + click a timed lyric to loop it. Click A–B × to stop.'],
+        ['Switch windows from the dock', 'Right-click an app and choose a window. Middle-click to open another window in supported apps.'],
+        ['Compare local times', 'Type time 9am London to New York in the launcher. Enter copies the time, date and UTC offset.'],
+        ['Take or find a screenshot', 'Type screenshot for the capture controls or screenshots to open the folder.'],
     ]) list.add_row(row(title, subtitle));
     return list;
 }

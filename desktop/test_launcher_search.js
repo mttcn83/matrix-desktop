@@ -41,6 +41,9 @@ check(places('files d').length === 2 && places('folders do').length === 2, 'fold
 check(places('downloads')[0].path === '/sample/My Downloads', 'configured directory');
 for (const term of ['files', '', 'd', 'files /tmp', 'files ..', 'folders ../../docs', 'folder x;date'])
     check(!places(term).length, term);
+check(places('screenshots')[0].path.startsWith('/sample/Docs/'), 'screenshots under Pictures');
+check(places('folders scr')[0].symbol === 'folder-pictures-symbolic', 'screenshots prefix');
+check(!places('screenshot').length, 'singular reserved for selection UI');
 const docs = app('org.example.Docs.desktop', 'Documents');
 const results = term => folderResults([docs, files], [docs, files], term, lookup);
 check(results('documents')[0] === docs, 'preserve literal app matches');

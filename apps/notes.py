@@ -17,6 +17,23 @@ TASK = re.compile(r'^([ \t]*)(☐|☑|\[[ xX]\]) ', re.MULTILINE)
 CHECKED = {'☑', '[x]', '[X]'}
 
 
+def unfinished_task(text, caret, reverse=False):
+    """Find the next unchecked line, wrapping once and skipping the current line."""
+    start = text.rfind('\n', 0, caret) + 1
+    first = last = previous = None
+    for match in TASK.finditer(text):
+        if match[2] in CHECKED:
+            continue
+        if first is None:
+            first = match.end()
+        if reverse and match.start() < start:
+            previous = match.end()
+        if not reverse and match.start() > start:
+            return match.end()
+        last = match.end()
+    return (previous or last) if reverse else first
+
+
 def next_task(line):
     match = TASK.match(line)
     if not match:
@@ -254,6 +271,8 @@ class Notes(Window):
                     self.task, button('Find in note (Ctrl+G)', self.find_note, 'edit-find'),
                     self.saved, self.actions, Gtk.WindowControls(side=Gtk.PackType.END),
                     spacing=5, css='top')
+        self.narrow.add_setter(tools, 'spacing', 0)
+        self.narrow.add_setter(self.actions, 'spacing', 0)
         self.title_entry = accessible(Gtk.Entry(placeholder_text='Untitled', css_classes=['flat', 'heading']),
                                       'Note title')
         self.body = accessible(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, pixels_below_lines=5,
@@ -273,10 +292,12 @@ class Notes(Window):
         self.body.add_controller(self.body_keys)
         self.title_entry.connect('changed', self.edited)
         self.title_entry.connect('activate', lambda *_: self.body.grab_focus())
-        self.count = label('', 'subtle', xalign=0, hexpand=True)
+        self.count = label('', 'subtle', shorten=True, xalign=0, hexpand=True)
         self.progress = Gtk.ProgressBar(valign=Gtk.Align.CENTER)
         self.progress.add_css_class('meter')
         self.tasks = label('', 'subtle')
+        self.next_open = button('Next unfinished task (F4) · Previous (Shift+F4)',
+                                self.jump_task, 'go-down')
         self.hint = label('Write here, or press Ctrl+Enter to start a checklist.', 'subtle',
                           valign=Gtk.Align.START, halign=Gtk.Align.START, margin_top=15,
                           margin_start=4, wrap=True, can_target=False)
@@ -285,7 +306,7 @@ class Notes(Window):
         writing = box(self.title_entry, canvas, css='editor', vertical=True)
         article = Adw.Clamp(child=writing, maximum_size=820, tightening_threshold=600)
         return box(Gtk.WindowHandle(child=tools), self.finder.bar, article,
-                   box(self.count, self.progress, self.tasks, spacing=10, css='status'), vertical=True)
+                   box(self.count, self.progress, self.tasks, self.next_open, spacing=8, css='status'), vertical=True)
 
     def find_note(self, direction=0):
         if self.split.get_collapsed():
@@ -425,8 +446,23 @@ class Notes(Window):
                 self.buffer.apply_tag(self.checked, check, start)
                 self.buffer.apply_tag(self.done, start, stop)
         self.tasks.set_text(f'{done} of {total} done' if total else '')
+        self.next_open.set_visible(done < total)
         self.progress.set_visible(bool(total))
         self.progress.set_fraction(done / total if total else 0)
+
+    def jump_task(self, reverse=False):
+        caret = self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_offset()
+        target = unfinished_task(self.values()[1], caret, reverse)
+        if target is None:
+            self.toast('No unfinished tasks')
+            return
+        if self.finder.bar.get_reveal_child():
+            self.finder.close(focus=False)
+        if self.split.get_collapsed():
+            self.split.set_show_sidebar(False)
+        self.body.grab_focus()
+        self.buffer.place_cursor(self.buffer.get_iter_at_offset(target))
+        self.body.scroll_to_mark(self.buffer.get_insert(), 0.15, True, 0, 0.35)
 
     def flush(self):
         if self.pending:
@@ -552,6 +588,9 @@ class Notes(Window):
         mods = state & Gtk.accelerator_get_default_mod_mask()
         ctrl = Gdk.ModifierType.CONTROL_MASK
         shift = Gdk.ModifierType.SHIFT_MASK
+        if key == Gdk.KEY_F4 and mods in (0, shift):
+            self.jump_task(bool(mods & shift))
+            return True
         searching = self.finder.bar.get_reveal_child()
         if searching and not mods and key == Gdk.KEY_Escape:
             self.finder.close()

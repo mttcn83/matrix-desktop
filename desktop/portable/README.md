@@ -10,7 +10,7 @@ Preview builds ran in virtual machines with stock panels hidden and software ren
 - X11 window managers included i3, Openbox, bspwm, awesome, Fluxbox, Qtile, XMonad and dwm.
 - Wayland sessions included KDE Plasma, Sway, Hyprland, labwc, Wayfire and niri. The niri session ran inside Sway. Wayfire’s additional window animation was off.
 
-The patch was retested on LXDE and labwc. Physical GPUs, fractional scaling and secondary displays remain unverified. Hide stock panels yourself if they cover the screen edges. To remove the preview, quit Matrix and delete the extracted folder.
+The 1.2 dock changes were retested on LXDE and Sway. Physical GPUs, fractional scaling and secondary displays remain unverified. Hide stock panels yourself if they cover the screen edges. To remove the preview, quit Matrix and delete the extracted folder.
 
 ## Run the preview
 
@@ -43,7 +43,8 @@ sudo apt install python3-gi python3-cairo python3-gi-cairo gir1.2-gtk-3.0 gir1.2
 * Click the week in the expanded clock to open the calendar. The focus timer shows a confirmation when it ends.
 * Choose **Screenshot** in Quick Settings or bind `./portable/matrix-portable --screenshot` to a shortcut while Matrix is running. X11 captures the primary monitor. On Wayland this requires grim and a compositor that allows screencopy. Grim captures all outputs. The PNG goes into the Screenshots folder under Pictures, or under Home when Pictures is unset. Matrix confirms its own saves and leaves other screenshot tools alone.
 * Hover over the top center to expand the island. Click to pin it, right-click to close it. The calendar, timer and system monitor are available from the island. Playing media uses the session's MPRIS player. Volume control appears when a working WirePlumber sink is available.
-* Click the upper-left grid or the last dock icon. Type to search, use arrows to select, Enter to open, Tab to change sections and Escape to dismiss. Ctrl+L shows configured user folders, Ctrl+K shows tools and Ctrl+P toggles a pin. Right-click an app on the dock for pinning or hiding.
+* Click the upper-left grid or the last dock icon. Type to search, use arrows to select, Enter to open, Tab to change sections and Escape to dismiss. Ctrl+L shows configured user folders, Ctrl+K shows tools and Ctrl+P toggles a pin. Type `screenshots` to open the Screenshots folder after your first capture.
+* Right-click a dock icon to pin or hide it. On X11 with libwnck, choose a window by title. On Sway, Hyprland or niri, select **Find windows…** to search by app name. Clear the search with Ctrl+U if the app uses another name. Middle-click or choose **New window** when the desktop entry supplies that action.
 * Ctrl+W opens Windows on compatible X11 desktops and on Sway, Hyprland or niri with the compositor's command-line client on PATH. F5 reloads a native Wayland window list. Buttons at the upper left switch available workspaces where supported.
 * Drag the clock, right-click to reset it, middle-click to change time format or click to animate the dial. Clock position, pins, exclusions and counts of apps launched through Matrix stay in `$XDG_CONFIG_HOME/matrix-portable` (normally `~/.config/matrix-portable`).
 

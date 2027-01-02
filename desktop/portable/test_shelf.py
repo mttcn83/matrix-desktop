@@ -201,6 +201,20 @@ class ShelfTest(unittest.TestCase):
         self.dock.pointer(self.dock.centers[0],84)
         self.assertFalse(self.dock.pending)
 
+    def test_dock_switches_exact_window(self):
+        target = Item('app', 'Editor', None)
+        rows = [Item('app','Draft',None,window=object()), Item('other','Review',None,window=object()),
+                Item('app','Second',None,window=object())]
+        catalog = self.app.catalog
+        with patch.object(catalog.windows, 'items', return_value=rows), patch.object(catalog, 'launch') as launch:
+            actions = list(self.dock.window_actions(target))
+            self.assertEqual([a[0] for a in actions], ['Draft','Second'])
+            actions[0][1]()
+            launch.assert_called_once_with(rows[0])
+            actions[1][1]()
+            launch.assert_called_with(rows[2])
+        self.assertFalse(catalog.new_window(target))
+
     def test_windows(self):
         screen = self.app.catalog.windows.screen
         if not screen:

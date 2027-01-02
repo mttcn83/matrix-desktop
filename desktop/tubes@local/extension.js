@@ -849,6 +849,26 @@ export default class Tubes extends Extension {
         Main.uiGroup.add_child(menu.actor);
         menu.actor.hide();
         this.dockMenus.addMenu(menu);
+        const windows = app.get_windows().filter(win => !win.skip_taskbar);
+        // Keep the menu usable on short displays. The Windows tab lists all
+        // matches if there are more than four open windows.
+        for (const win of windows.slice(0, 4)) {
+            const title = (win.get_title() || appTitle(app)).replace(/\s+/gu, ' ').trim();
+            const row = menu.addAction(title, () => {
+                if (app.get_windows().includes(win)) Main.activateWindow(win);
+            });
+            row.label.set_style('max-width: 300px;');
+            if (win === global.display.focus_window) row.setOrnament(PopupMenu.Ornament.DOT);
+        }
+        if (windows.length > 4)
+            menu.addAction('All windows…', () => {
+                menu.close(false);
+                this.toggleLauncher();
+                if (this.launcher.isOpen) this.launcher.changeMode(2);
+            });
+        if (windows.length) menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        if (app.can_open_new_window())
+            menu.addAction('New window', () => app.open_new_window(-1));
         menu.addAction(pinned ? 'Unpin from dock' : 'Pin to dock',
             ()=>this.dockApps.setPinned(app,!pinned));
         if (!pinned)
@@ -898,6 +918,10 @@ export default class Tubes extends Extension {
             if (app) {
                 if (running(app)) disc.add_style_class_name('alpine-running');
                 btn.connect('button-press-event',(_,event)=>{
+                    if (event.get_button()===2 && app.can_open_new_window()) {
+                        app.open_new_window(-1);
+                        return Clutter.EVENT_STOP;
+                    }
                     if (event.get_button()!==3) return Clutter.EVENT_PROPAGATE;
                     this.dockOptions(btn,app);
                     return Clutter.EVENT_STOP;

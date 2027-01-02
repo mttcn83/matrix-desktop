@@ -1,5 +1,31 @@
 # Matrix Desktop release notes
 
+## Matrix Desktop v1.2.0 — Espelette Pepper
+
+## New features
+
+- Right-click a GNOME dock icon to switch between its windows. Middle-click or choose **New window** to open another one in supported apps.
+- Type `time Tokyo` or `time 9am London to New York` in the launcher. Enter copies the destination time, date and UTC offset. Add a date to plan ahead, for example `time 2027-03-20 9am London to New York`.
+- Type `screenshot` in the GNOME launcher to select a screen, window or area. Type `screenshots` to open the folder.
+- In Matrix Notes, click the arrow beside the checklist count or press **F4** to jump to the next unfinished item. **Shift + F4** goes back.
+
+## Improvements
+
+- The time converter works offline and flags skipped or repeated local times at daylight-saving changes.
+- Matrix Portable lists windows in the dock menu on X11 with libwnck. On Sway, Hyprland and niri, **Find windows** opens a filtered search. Apps that advertise a new-window action also support middle-click.
+- Portable adds a Screenshots folder shortcut and a dark dock menu that respects high-contrast themes.
+
+## Bug fixes
+
+- A pause or cancel command for an expired timer now returns to the presets.
+- Matrix Notes keeps the window controls visible at 390 px wide.
+
+## Installation
+
+On GNOME 50 or 51, open **Matrix Settings → Updates**. Sign out and back in to load build 33. Notes is included in Full.
+
+For other desktops, download **Matrix-Portable-Experimental.tar.gz** and follow the [Portable guide](https://github.com/mttcn83/matrix-desktop/blob/rolling-v1.2.0/desktop/portable/README.md). Portable remains experimental and runs separately from the GNOME installer.
+
 ## Matrix Desktop v1.1.1 — Dill Seed
 
 ### New features

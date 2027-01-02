@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clock import Stopwatch, duration, get_zones, offset
-from notes import Gtk, Notebook, match_position, next_task, note_title, text_matches
+from notes import Gtk, Notebook, match_position, next_task, note_title, text_matches, unfinished_task
 
 
 class NotebookTests(unittest.TestCase):
@@ -25,6 +25,18 @@ class NotebookTests(unittest.TestCase):
         self.assertEqual(len(self.store.search(text='STRASSE')), 1)
         self.assertEqual(len(self.store.search(text='100%')), 1)
         self.assertFalse(self.store.search(text='_'))
+
+    def test_task_navigation(self):
+        text = "☑ Done\n  [ ] Alpha\n☐ Bravo\n[X] Charlie\n☐ Delta"
+        a, b, d = (text.index(name) for name in ('Alpha', 'Bravo', 'Delta'))
+        self.assertEqual(unfinished_task(text, 0), a)
+        self.assertEqual(unfinished_task(text, a + 2), b)
+        self.assertEqual(unfinished_task(text, d), a)
+        self.assertEqual(unfinished_task(text, a, True), d)
+        self.assertEqual(unfinished_task(text, d, True), b)
+        self.assertEqual(unfinished_task(text, b, True), a)
+        self.assertEqual(unfinished_task('☐ Only', 3), 2)
+        self.assertIsNone(unfinished_task('[X] Done\nText ☐ here', 2))
 
     def test_archive_pin_and_reopen(self):
         first = self.store.write(None, 'One', 'Title')

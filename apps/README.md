@@ -8,7 +8,7 @@ Start typing in the blank page or press **Ctrl+N**. Enter moves from the title t
 
 Press **Ctrl+G** or click the magnifier to find text inside the current note. Select a phrase first to look for other occurrences, or open a note from a library search and press **Ctrl+G** to jump to that term. **Enter** and **Shift+Enter** move through matches in either direction and wrap around. **F3** and **Shift+F3** also work while editing. Press **Esc** to return to the text.
 
-Use **Ctrl+Enter** on a line to make a checklist item or toggle its checkmark. You can also click the box. Enter continues the list and Enter on an empty item ends it. The footer tracks completed items. Existing lines starting with `[ ] ` or `[x] ` work too.
+Use **Ctrl+Enter** on a line to make a checklist item or toggle its checkmark. You can also click the box. Enter continues the list and Enter on an empty item ends it. The footer tracks completed items. Click its arrow or press **F4** for the next unchecked line and **Shift+F4** for the previous one. Both directions wrap around. Existing lines starting with `[ ] ` or `[x] ` work too.
 
 Pin important notes to the top. Archive moves a note out of the main list. Open Archive and choose Restore to bring it back.
 

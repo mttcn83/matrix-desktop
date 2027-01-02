@@ -18,6 +18,8 @@ const tools = [
     ['quiet', 'Quiet mode', 'Turn on Do Not Disturb', 'notifications silence dnd'],
     ['quick', 'Controls', 'Quick Settings', 'wireless wifi volume sound brightness bluetooth'],
     ['settings', 'Settings', 'Matrix Settings', 'preferences configuration'],
+    ['world', 'World time', 'Type “time Tokyo” or “time 9am London to NYC”', 'clock timezone cities'],
+    ['screenshot', 'Screenshot', 'Select a screen, window or area', 'capture screen snip'],
     ['visitors', 'Visitors', 'Meet the little visitors', 'koi orbit cat surprises'],
 ];
 const friends = [
@@ -29,6 +31,7 @@ const friends = [
 export function getTools(owner, visitors = false) {
     const list = visitors ? friends : tools;
     return list.filter(([symbol]) => {
+        if (symbol === 'screenshot') return owner.feedback.capture.allowed();
         if (symbol === 'lyrics') return owner.drawer.lyricsEnabled;
         if (symbol === 'quiet') return owner.feedback.settings.is_writable('show-banners');
         return true;
@@ -69,7 +72,7 @@ export function focusTools(drawer, term) {
         open.detail = running ? (minutes ? 'Focus timer already running' : 'Focus timer') : 'Timer paused';
         return [open, ...controls];
     }
-    if (request) return [{...open, detail: 'No active focus timer'}];
+    if (request) return [{...open, detail: 'No active focus timer', action: 'Presets', presets: true}];
     const canStart = n => drawer.clock.is_writable('timer-minutes') || n === drawer.clock.get_int('timer-minutes');
     const start = n => ({symbol: 'timer', title: n + ' min', detail: 'Set and start a ' + n + ' min focus timer',
         action: 'Start', timerVerb: 'start', minutes: n});
@@ -105,6 +108,10 @@ export function runTool(owner, symbol) {
     case 'quiet':
         owner.feedback.toggleQuiet();
         return;
+    case 'screenshot':
+        if (owner.feedback.capture.allowed())
+            Main.screenshotUI.open().catch(error => Main.notifyError('Screenshot unavailable', error.message));
+        return;
     case 'calendar':
         drawer.calendar();
         return;
@@ -135,6 +142,8 @@ export function runTool(owner, symbol) {
 
 // Small hand-drawn masks share the visual weight of the island controls.
 const masks = {
+    world: [56, 198, 325, 325, 511, 325, 325, 198, 56],
+    screenshot: [0, 56, 511, 257, 313, 297, 313, 257, 511],
     calculator: [0, 133, 450, 133, 0, 7, 448, 7, 0],
     units: [0, 4, 254, 4, 0, 64, 254, 64, 0],
     calendar: [68, 511, 257, 511, 257, 341, 257, 337, 511],

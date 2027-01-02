@@ -1,3 +1,4 @@
+import {dgettext} from 'gettext';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -41,6 +42,16 @@ export function folderMatches(term, directory = GLib.get_user_special_dir, home 
         if (!path || !GLib.path_is_absolute(path) || seen.has(path)) continue;
         seen.add(path);
         items.push({title, name, path, symbol: icon + '-symbolic'});
+    }
+    // Follow GNOME Shell's translated screenshot directory. Resolve it
+    // only on explicit requests, without a synchronous filesystem probe.
+    if (term === 'screenshots' || (match && prefix && 'screenshots'.startsWith(prefix))) {
+        const pictures = directory(GLib.UserDirectory.DIRECTORY_PICTURES) || home;
+        if (GLib.path_is_absolute(pictures)) {
+            const path = GLib.build_filenamev([pictures, dgettext('gnome-shell', 'Screenshots')]);
+            if (!seen.has(path))
+                items.push({title:'Screenshots', name:'screenshots', path, symbol:'folder-pictures-symbolic'});
+        }
     }
     return items;
 }

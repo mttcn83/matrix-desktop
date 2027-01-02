@@ -11,7 +11,7 @@ import unicodedata
 import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from surface import Surface, text, rounded, dots, ease, icon
 from shelf_icons import artwork, stamp, PREFERRED, ROLES
@@ -31,7 +31,7 @@ SHORT = {'Disk Usage Analyzer':'Disk Usage', 'Fedora Media Writer':'Media Writer
          'Document Scanner':'Scanner', 'Document Viewer':'PDF Viewer',
          'NVIDIA X Server Settings':'NVIDIA', 'Brave Web Browser':'Brave',
          'Color Profile Viewer':'Color Profiles', 'Parental Controls':'Family'}
-PLACE_ICONS = {'DOWNLOAD':'folder-download-symbolic', 'DESKTOP':'computer-symbolic',
+PLACE_ICONS = {'SCREENSHOTS':'folder-pictures-symbolic', 'DOWNLOAD':'folder-download-symbolic', 'DESKTOP':'computer-symbolic',
                'PICTURES':'folder-pictures-symbolic', 'MUSIC':'folder-music-symbolic',
                'VIDEOS':'folder-videos-symbolic', 'DOCUMENTS':'folder-documents-symbolic'}
 
@@ -77,6 +77,13 @@ def directories():
             seen.add(path)
             glyph = 'user-desktop' if key == 'DESKTOP' else 'folder-' + key.lower()
             yield Item(key, title, Gio.ThemedIcon.new_with_default_fallbacks(glyph), path=path)
+
+
+    pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or GLib.get_home_dir()
+    path = os.path.join(pictures, 'Screenshots')
+    if path not in seen and os.path.isabs(path):
+        yield Item('SCREENSHOTS', 'Screenshots', Gio.ThemedIcon.new_with_default_fallbacks('folder-pictures'),
+                   path=path)
 
 
 def _default(info):
@@ -168,7 +175,7 @@ class Windows:
             for win in native.rows:
                 app = lookup.get(win.app_id.lower().removesuffix('.desktop'))
                 yield Item(app.key if app else str(win.ident), win.title,
-                           app.gicon if app else None, tags=normalize(win.title+' '+win.app_id),
+                           app.gicon if app else None, tags=normalize(win.title+' '+win.app_id+' '+(app.title if app else '')),
                            window=win, role=app.role if app else '')
             return
         for win in reversed(self.screen.get_windows_stacked()):
@@ -261,6 +268,15 @@ class Catalog:
             self.excluded.discard(item.key)
         self.save()
 
+    def new_window(self, item):
+        # Only use the desktop entry's advertised new-window action.
+        if item.info and 'new-window' in (item.info.list_actions() or ()):
+            context = Gdk.Display.get_default().get_app_launch_context()
+            context.set_timestamp(Gtk.get_current_event_time())
+            item.info.launch_action('new-window', context)
+            return True
+        return False
+
     def launch(self, item, from_dock=False):
         if item.window:
             return self.windows.activate(item.window)
@@ -322,6 +338,14 @@ class Dock(Surface):
         self.clicked = -1
         self.clicked_at = 0
         self.menu = None
+        self.menu_css = Gtk.CssProvider()
+        self.menu_css.load_from_data(b"""
+            menu { background: #171717; border: 1px solid #393939; padding: 5px; }
+            menuitem { color: #f6f5f2; padding: 7px 11px; border-radius: 5px; }
+            menuitem:hover { background: #373737; color: white; }
+            label { color: inherit; font: 500 13px Geist, sans-serif; }
+            separator { background: #383838; margin: 4px 7px; min-height: 1px; }
+        """)
         self.edge = getattr(app, 'autohide', False)
         self.motion = getattr(app, 'motion', True)
         self.amount = self.origin = self.goal = int(not self.edge)
@@ -415,15 +439,50 @@ class Dock(Surface):
 
     def _menu_closed(self, menu):
         self.menu = None
+        # GTK deactivates the menu before delivering the row's activate
+        # signal. Destroying it synchronously here drops the user's click.
+        GLib.idle_add(menu.destroy)
         self.leave()
+
+    def window_actions(self, item):
+        windows = [w for w in self.catalog.windows.items(self.catalog.apps) if w.key == item.key]
+        for window in windows[:4]:
+            title = ' '.join(window.title.split()) or item.title
+            yield title, lambda *_, target=window: self.catalog.launch(target)
+        launcher = self.app.launcher
+        if launcher.native or len(windows) > 4:
+            def show_windows(*_):
+                if not launcher.opened:
+                    launcher.open()
+                launcher.change(2)
+                if launcher.native:
+                    launcher.query = item.title
+                    launcher.refresh()
+            yield ('Find windows…' if launcher.native else 'All windows…'), show_windows
 
     def click(self, x, y, button):
         i = self.hit(x,y)
         if i < 0:
             return
         item = self.items[i]
-        if item and button == 3:
+        if item and button == 2:
+            self.catalog.new_window(item)
+        elif item and button == 3:
             menu = Gtk.Menu()
+            windows = list(self.window_actions(item))
+            for title, activate in windows:
+                row = Gtk.MenuItem(label=title)
+                label = row.get_child()
+                label.set_max_width_chars(38)
+                label.set_ellipsize(Pango.EllipsizeMode.END)
+                row.connect('activate', activate)
+                menu.append(row)
+            if windows:
+                menu.append(Gtk.SeparatorMenuItem())
+            if item.info and 'new-window' in (item.info.list_actions() or ()):
+                row = Gtk.MenuItem(label='New window')
+                row.connect('activate', lambda *_: self.catalog.new_window(item))
+                menu.append(row)
             pinned = item.key in self.catalog.pins
             actions = [('Unpin from dock' if pinned else 'Pin to dock', lambda *_: self.catalog.pin(item))]
             if not pinned:
@@ -435,6 +494,12 @@ class Dock(Surface):
                 row = Gtk.MenuItem(label=label)
                 row.connect('activate', action)
                 menu.append(row)
+            if 'highcontrast' not in Gtk.Settings.get_default().get_property('gtk-theme-name').lower():
+                for widget in [menu, *menu.get_children()]:
+                    widget.get_style_context().add_provider(self.menu_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                    if isinstance(widget, Gtk.MenuItem) and widget.get_child():
+                        widget.get_child().get_style_context().add_provider(
+                            self.menu_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             self.menu = menu
             menu.connect('deactivate', self._menu_closed)
             menu.show_all()
